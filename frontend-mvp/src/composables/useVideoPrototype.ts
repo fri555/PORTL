@@ -2,7 +2,7 @@ import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import type { VideoOperator, VideoTask } from '@/types/video-generation'
 
 const STORAGE_KEY = 'tianma-video-prototype-v1'
-const operators: VideoOperator[] = ['storyboard', 'prompt-reverse', 'image-generate', 'prompt-generate', 'video-generate', 'element-replace', 'speech-synthesis']
+const operators: VideoOperator[] = ['storyboard', 'prompt-reverse', 'image-generate', 'prompt-generate', 'video-generate', 'element-replace', 'speech-synthesis', 'audio-video-merge']
 function isTask(value: unknown): value is VideoTask {
   if (!value || typeof value !== 'object') return false
   const item = value as Partial<VideoTask>

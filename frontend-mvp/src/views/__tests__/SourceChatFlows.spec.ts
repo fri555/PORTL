@@ -130,7 +130,7 @@ describe('authenticated source chat flows', () => {
 
   it('shows the M10 DingTalk authorization and write-confirmation flow in the conversation', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
-    const { wrapper } = await mountAt('/chat/dws-action')
+    const { wrapper } = await mountAt('/chat/dws-action?humanRequired=1')
     const authCard = wrapper.get('[data-testid="dws-auth-card"]')
     expect(authCard.text()).toContain('需要授权钉钉账号')
     expect(authCard.text()).toContain('日程、待办、消息和文档')
@@ -195,12 +195,12 @@ describe('authenticated source chat flows', () => {
     const row = wrapper.get('[data-testid="session-daily-auth"]')
     await row.get('button[aria-label="更多操作"]').trigger('click')
     expect(row.get('[role="menu"]').text()).toContain('重命名')
-    await row.findAll('[role="menuitem"]')[0].trigger('click')
+    await row.findAll('[role="menuitem"]').find(item => item.text().includes('重命名'))!.trigger('click')
     expect(wrapper.get('[role="dialog"][aria-label="重命名会话"]').element).toBeTruthy()
     await wrapper.get('button[aria-label="关闭重命名"]').trigger('click')
 
     await row.get('button[aria-label="更多操作"]').trigger('click')
-    await row.findAll('[role="menuitem"]')[2].trigger('click')
+    await row.findAll('[role="menuitem"]').find(item => item.text().includes('删除'))!.trigger('click')
     expect(wrapper.get('[role="alertdialog"][aria-label="删除会话"]').text()).toContain('无法恢复')
   })
 
@@ -210,15 +210,17 @@ describe('authenticated source chat flows', () => {
     const dialog = wrapper.get('[role="dialog"][aria-label="搜索会话"]')
     expect(dialog.get('.cascade-trigger').text()).toContain('全部会话')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
-    expect(dialog.find('button[aria-label="查看3个月前的消息"]').exists()).toBe(false)
+    expect(dialog.get('.filters').text()).toContain('44 条结果')
+    expect(dialog.find('button[aria-label="加载更多消息"]').exists()).toBe(true)
     await dialog.get('.results').trigger('scroll')
-    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(24)
-    await dialog.get('button[aria-label="查看3个月前的消息"]').trigger('click')
+    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(40)
+    await dialog.get('button[aria-label="加载更多消息"]').trigger('click')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(44)
 
     await dialog.get('.cascade-trigger').trigger('click')
     await dialog.findAll('.cascade-col button').find(button => button.text() === '业务专家')!.trigger('click')
-    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(12)
+    expect(dialog.get('.filters').text()).toContain('22 条结果')
+    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
     expect(dialog.findAll('[data-testid="search-result-message"]').every(row => !row.text().includes('主对话') && !row.text().includes('工作日志'))).toBe(true)
     expect(dialog.findAll('.cascade-col')[1]!.findAll('button').map(button => button.text())).toEqual([
       '数据分析师', '组货专家', '评论分析师', '营销图文设计师', '销售订单分析师', '现货销售分析师',
@@ -226,7 +228,8 @@ describe('authenticated source chat flows', () => {
       '商品信息查询助手', '运动健康专家', '门店经营分析师', '综合画像分析师', 'AI标题大师', '链接分析师',
     ])
     await dialog.findAll('.cascade-col button').find(button => button.text() === '数据分析师')!.trigger('click')
-    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(12)
+    expect(dialog.get('.filters').text()).toContain('22 条结果')
+    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
     await dialog.get('.cascade-trigger').trigger('click')
     await dialog.findAll('.cascade-col button').find(button => button.text() === '组货专家')!.trigger('click')
     expect(dialog.text()).toContain('没有找到符合筛选条件的消息')
@@ -234,7 +237,7 @@ describe('authenticated source chat flows', () => {
     await dialog.findAll('.cascade-col button').find(button => button.text() === '全部')!.trigger('click')
 
     await dialog.get('input[aria-label="搜索会话关键词"]').setValue('预约下周二')
-    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(6)
+    expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(11)
     expect(dialog.get('[data-testid="search-result-message"]').text()).toContain('工作日志')
     const matchedExcerpt = dialog.get('[data-testid="search-result-message"] .result-excerpt')
     expect(matchedExcerpt.text()).toContain('预约下周二专项培训会议')
@@ -244,6 +247,24 @@ describe('authenticated source chat flows', () => {
     expect(router.currentRoute.value.params.sessionId).toBe('daily-auth')
     expect(router.currentRoute.value.query.message).toBeTruthy()
     expect(wrapper.find('[role="dialog"][aria-label="搜索会话"]').exists()).toBe(false)
+  })
+
+  it('opens a search result without highlighting or reordering the left conversation list', async () => {
+    const { wrapper, router } = await mountAt('/chat')
+    expect(wrapper.get('select[aria-label="按时间筛选"]').findAll('option').map(option => option.text())).toContain('昨日')
+    const before = wrapper.findAll('[data-testid^="session-"]').map(row => row.attributes('data-testid'))
+    await wrapper.get('button[aria-label="搜索会话"]').trigger('click')
+    const dialog = wrapper.get('[role="dialog"][aria-label="搜索会话"]')
+    await dialog.get('[data-testid="search-result-message"]').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.params.sessionId).toBe('daily-auth')
+    expect(wrapper.findAll('[data-testid^="session-"]').map(row => row.attributes('data-testid'))).toEqual(before)
+    expect(wrapper.get('[data-testid="session-daily-auth"]').classes()).not.toContain('source-chat-sidebar__session--active')
+
+    await wrapper.get('[data-testid="session-daily-auth"] .source-chat-sidebar__session-main').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="session-daily-auth"]').classes()).toContain('source-chat-sidebar__session--active')
   })
 
   it('opens a create dialog and places the saved quick prompt before system cards', async () => {
@@ -308,7 +329,7 @@ describe('authenticated source chat flows', () => {
     expect(
       switcher.element.compareDocumentPosition(composer.element) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
-    expect(wrapper.findAll('[data-testid="daily-prompt-grid"] > button')).toHaveLength(7)
+    expect(wrapper.findAll('[data-testid="daily-prompt-grid"] > button')).toHaveLength(8)
     const productCard = wrapper.get('[data-testid="daily-card-product"]')
     expect(productCard.text()).toContain('查商品')
     expect(productCard.text()).toContain('NEW')

@@ -14,8 +14,13 @@ const artifacts = computed(() => store.artifactsForSession(props.sessionId))
 const view = ref<'list' | 'preview'>('list')
 const tabs = ref<ArtifactFile[]>([])
 const activeTabId = ref('')
-const activeFile = computed(() => tabs.value.find(file => file.id === activeTabId.value))
-const retryKey = ref(0)
+const activeFile = computed(() => {
+  const tab = tabs.value.find(file => file.id === activeTabId.value)
+  if (!tab) return undefined
+  const current = [...artifacts.value.session, ...artifacts.value.project].find(file => file.id === tab.id)
+  // 保留标签用于切换，但不继续展示已从当前可见列表撤回的文件内容。
+  return current ?? { ...tab, available: false, preview: undefined, template: undefined }
+})
 const notice = ref('')
 // 预览展开时父级把产物栏加宽到与真实产品一致的阅读宽度。
 watch(view, value => emit('preview-change', value === 'preview'), { immediate: true })
@@ -66,7 +71,6 @@ function download(file: ArtifactFile) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
   notice.value = '已开始下载'
 }
-function retry() { retryKey.value++; notice.value = '已重新加载，文件仍不可用' }
 </script>
 
 <template>
@@ -93,7 +97,7 @@ function retry() { retryKey.value++; notice.value = '已重新加载，文件仍
 
     <div class="artifact-panel__tabs">
       <button class="artifact-tab artifact-tab--list" :class="{ 'is-active': view === 'list' }" type="button" @click="backToList">
-        <ArrowLeft :size="13" />文件列表
+        <ArrowLeft :size="13" />主目录
       </button>
       <button
         v-for="file in tabs"
@@ -131,13 +135,13 @@ function retry() { retryKey.value++; notice.value = '已重新加载，文件仍
       </section>
     </div>
 
-    <div v-else class="artifact-panel__body artifact-panel__preview" :key="activeTabId + '-' + retryKey">
+    <div v-else class="artifact-panel__body artifact-panel__preview" :key="activeTabId">
       <template v-if="activeFile">
         <div v-if="!activeFile.available" class="artifact-preview__missing">
           <FileWarning :size="26" />
           <strong>该文件暂不可预览</strong>
-          <p>可切换到其他文件、重试或返回文件列表</p>
-          <div><button type="button" @click="retry">重新加载</button><button type="button" @click="backToList">返回文件列表</button></div>
+          <p>可切换到其他文件或返回主目录</p>
+          <div><button type="button" @click="backToList">返回主目录</button></div>
         </div>
         <iframe
           v-else-if="activeFile.kind === 'HTML'"
@@ -157,7 +161,7 @@ function retry() { retryKey.value++; notice.value = '已重新加载，文件仍
       <p v-if="notice" class="artifact-notice" role="status">{{ notice }}</p>
     </div>
 
-    <footer class="artifact-panel__foot">标签保留，可随时返回文件列表继续打开其他文件</footer>
+    <footer class="artifact-panel__foot">标签保留，可随时返回主目录继续打开其他文件</footer>
   </div>
 </template>
 

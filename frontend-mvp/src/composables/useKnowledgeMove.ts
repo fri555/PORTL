@@ -451,6 +451,9 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     const target = moveTargets.value.find((item) => item.id === request.targetId)
     const children = targetChildren(request.targetId)
     const results = ids.map((id) => moveOne(id, request, target, children))
+    const nextSelection = new Set(selectedIds.value)
+    results.filter((result) => result.status === 'success').forEach((result) => nextSelection.delete(result.id))
+    selectedIds.value = nextSelection
     persist()
     return results
   }

@@ -7,7 +7,7 @@ import { useTaskCenterStore } from '@/stores/taskCenter'
  * 支撑「智能体并行开展多个会话」：记录哪些会话正在执行；
  * 组件卸载（用户切走）后由本模块继续倒计时，到点把持久化快照落成 done，
  * 执行结果因此不随页面切换丢失。
- * 执行中的会话同步登记进全局任务中心（M6 联动），悬浮球角标与任务列表可见。
+ * 执行中的会话同步登记进全局任务中心（M6 联动），顶部菜单角标与任务列表可见。
  */
 
 /** 原型演示的单轮执行时长，与 SourceChatDetail 的 scheduleExecution 保持一致。 */
@@ -52,7 +52,7 @@ export function markSessionBackground(sessionId: string, startedAt: number, dura
 }
 
 /** 执行结束后清除运行时记录；result 传入时同步更新任务中心里的会话任务状态。 */
-export function clearSessionRuntime(sessionId: string, result?: 'success' | 'cancelled' | 'failed') {
+export function clearSessionRuntime(sessionId: string, result?: 'success' | 'terminated' | 'failed') {
   delete state[sessionId]
   if (result) finishTaskCenterSession(sessionId, result)
 }
@@ -72,7 +72,7 @@ function syncTaskCenter(sessionId: string, startedAt: number) {
   } catch { /* 任务中心不可用时（极端测试环境）不影响会话执行 */ }
 }
 
-function finishTaskCenterSession(sessionId: string, status: 'success' | 'cancelled' | 'failed') {
+function finishTaskCenterSession(sessionId: string, status: 'success' | 'terminated' | 'failed') {
   try {
     useTaskCenterStore().finishSessionTask(sessionId, status)
   } catch { /* 同上 */ }
@@ -93,18 +93,59 @@ function tick() {
     else backgroundLeft = true
   }
   if (!backgroundLeft) {
-    window.clearInterval(ticker)
-    ticker = undefined
+    if (Object.keys(state).length === 0) {
+      window.clearInterval(ticker)
+      ticker = undefined
+    }
   }
 }
 
 /** 后台到点：把持久化快照从 running 落成 done，结果写回原会话，并同步任务中心。 */
 function finishBackgroundSession(id: string) {
   const record = state[id]
+  if (!record) return
   const snapshot = readPrototypeChatValue<Record<string, unknown>>('plan:' + id)
   if (snapshot && typeof snapshot === 'object' && snapshot.status === 'running') {
-    writePrototypeChatValue('plan:' + id, { ...snapshot, status: 'done', finishedAt: record.finishesAt })
+    const queued = Array.isArray(snapshot.queuedMessages) ? snapshot.queuedMessages as Array<Record<string, unknown>> : []
+    const activeIndex = queued.findIndex(item => item?.deliveryStatus === 'started')
+    const activeQueued = activeIndex >= 0 ? queued[activeIndex] : null
+    if (activeQueued) {
+      activeQueued.deliveryStatus = 'processed'
+      queued.splice(activeIndex, 1)
+    }
+    const followUps = Array.isArray(snapshot.followUps) ? snapshot.followUps as Array<Record<string, unknown>> : []
+    const nextIndex = queued.findIndex(item => item?.deliveryStatus === 'queued')
+    if (nextIndex >= 0) {
+      const next = queued[nextIndex]
+      const nextId = Math.max(0, ...followUps.map(item => Number(item.id) || 0)) + 1
+      followUps.push({
+        id: nextId,
+        text: next.text,
+        expert: next.expert,
+        expertId: next.expertId,
+        usesExpert: next.usesExpert,
+        time: next.time,
+        templateLabel: next.templateLabel,
+      })
+      next.deliveryStatus = 'started'
+      state[id] = {
+        startedAt: record.finishesAt,
+        finishesAt: record.finishesAt + (record.finishesAt - record.startedAt),
+        background: true,
+      }
+      syncTaskCenter(id, record.finishesAt)
+      writePrototypeChatValue('plan:' + id, {
+        ...snapshot,
+        queuedMessages: queued,
+        followUps,
+        startedAt: record.finishesAt,
+        finishedAt: null,
+        attempt: (Number(snapshot.attempt) || 1) + 1,
+      })
+      return
+    }
+    writePrototypeChatValue('plan:' + id, { ...snapshot, queuedMessages: queued, followUps, status: 'done', finishedAt: record.finishesAt })
+    finishTaskCenterSession(id, 'success')
   }
   delete state[id]
-  finishTaskCenterSession(id, 'success')
 }

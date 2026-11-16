@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CheckCircle2, CircleSlash, RefreshCw, X, XCircle } from 'lucide-vue-next'
+import { CheckCircle2, CircleSlash, X, XCircle } from 'lucide-vue-next'
 import type { MoveResult, MoveStatus } from '@/composables/useKnowledgeMove'
 
 const props = defineProps<{
@@ -11,7 +11,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  retry: [id: string]
 }>()
 
 interface ResultGroup {
@@ -49,6 +48,9 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
         </header>
 
         <div class="result-body">
+          <p class="result-summary" data-testid="move-result-summary">
+            共 {{ results.length }} 项，成功 {{ successCount }} 项、跳过 {{ skippedCount }} 项、失败 {{ failedCount }} 项
+          </p>
           <div class="result-overview">
             <span class="overview-item success"><CheckCircle2 :size="15" />成功 {{ successCount }}</span>
             <span class="overview-item skipped"><CircleSlash :size="15" />跳过 {{ skippedCount }}</span>
@@ -65,21 +67,12 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
                   <small v-if="item.finalName">→ {{ item.finalName }}</small>
                 </span>
                 <span v-if="item.reason" class="item-reason">{{ item.reason }}</span>
-                <button
-                  v-if="group.status === 'failed'"
-                  type="button"
-                  class="retry-button"
-                  :aria-label="`重试${item.name}`"
-                  @click="emit('retry', item.id)"
-                >
-                  <RefreshCw :size="13" />重试
-                </button>
               </li>
             </ul>
           </section>
 
           <p v-if="failedCount" class="partial-note">
-            成功的项已照常生效，失败/跳过的项留在原地，不会整批回滚。可对失败项单独重试。
+            成功的项已照常生效，失败/跳过的项留在原地，不会整批回滚。关闭后失败项保持选中，可重新发起原操作。
           </p>
           <p v-else class="partial-note">全部处理完成。</p>
         </div>
@@ -147,6 +140,13 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+.result-summary {
+  margin: 0 0 12px;
+  color: #333;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
 }
 .overview-item {
   display: inline-flex;
@@ -238,22 +238,6 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
 }
 .result-group.failed .item-reason {
   color: #d92d20;
-}
-.retry-button {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid #d9dce1;
-  border-radius: 6px;
-  background: #fff;
-  padding: 3px 9px;
-  color: #1677ff;
-  font-size: 12px;
-  cursor: pointer;
-}
-.retry-button:hover {
-  background: #f2f7ff;
 }
 .partial-note {
   margin: 16px 0 0;

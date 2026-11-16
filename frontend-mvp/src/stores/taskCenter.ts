@@ -1,8 +1,9 @@
 import { computed, reactive, ref, watch, type UnwrapNestedRefs } from 'vue'
 import { EMPTY_CUSTOM_RANGE, matchesRange, type CustomRange, type QuickRange } from '@/utils/dateRange'
+import { readPrototypeChatValue, writePrototypeChatValue } from '@/utils/prototypeChatStore'
 
-/** 全局任务中心：本期只接入「商品作业系统文件下载」，字段与状态机按公共框架定义。 */
-export type TaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'cancelled'
+/** 全局任务中心：商品作业系统文件下载 + 平台内部智能体会话任务。 */
+export type TaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'terminated'
 
 export interface GlobalTask {
   id: string
@@ -25,10 +26,10 @@ export interface GlobalTask {
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   queued: '排队中',
-  running: '处理中',
+  running: '执行中',
   success: '成功',
   failed: '失败',
-  cancelled: '已取消',
+  terminated: '已终止',
 }
 
 const STORAGE_KEY = 'tianma.prototype.task-center.v1'
@@ -68,7 +69,7 @@ function seedTasks(): GlobalTask[] {
       id: 'task-download-success-2', name: '店铺重点货号销售汇总', type: DOWNLOAD_TYPE,
       sourceModule: SOURCE_MODULE, sourceLabel: '商品作业系统 · 销售汇总', sourcePath: '/portals', sourceAvailable: true,
       status: 'success', artifactName: '店铺重点货号销售汇总.xlsx', artifactSize: '42.0 KB',
-      artifactExpiresAt: isoText(31 * d + 2 * h), createdAt: nowText(-3 * d), updatedAt: nowText(-3 * d),
+      artifactExpiresAt: isoText(27 * d), createdAt: nowText(-3 * d), updatedAt: nowText(-3 * d),
     },
     {
       id: 'task-download-expired', name: '618 活动商品库存快照', type: DOWNLOAD_TYPE,
@@ -82,9 +83,9 @@ function seedTasks(): GlobalTask[] {
       status: 'failed', failureReason: '源数据拉取超时，请在来源页面重新发起', createdAt: nowText(-6 * h), updatedAt: nowText(-5 * h),
     },
     {
-      id: 'task-download-cancelled', name: '清鸿叶店铺商品主图批量下载', type: DOWNLOAD_TYPE,
+      id: 'task-download-terminated', name: '清鸿叶店铺商品主图批量下载', type: DOWNLOAD_TYPE,
       sourceModule: SOURCE_MODULE, sourceLabel: '商品作业系统 · 商品素材', sourcePath: '/portals', sourceAvailable: true,
-      status: 'cancelled', createdAt: nowText(-2 * d), updatedAt: nowText(-2 * d + 10 * 60_000),
+      status: 'terminated', createdAt: nowText(-2 * d), updatedAt: nowText(-2 * d + 10 * 60_000),
     },
     {
       id: 'task-terminate-fail', name: '全量商品类目映射表生成', type: DOWNLOAD_TYPE,
@@ -109,7 +110,7 @@ function load(): GlobalTask[] {
     return parsed.filter((item): item is GlobalTask =>
       !!item && typeof item === 'object' && typeof (item as GlobalTask).id === 'string'
       && typeof (item as GlobalTask).status === 'string',
-    )
+    ).map(item => ({ ...item, status: item.status === ('cancelled' as TaskStatus) ? 'terminated' : item.status }))
   } catch {
     return seedTasks()
   }
@@ -154,14 +155,31 @@ function createTaskCenterStore() {
     return !Number.isFinite(stamp) || stamp <= Date.now()
   }
 
-  /** 运行中删除先真正终止；终止失败或结果未知时保留任务。 */
+  function canDeleteTask(task: GlobalTask): boolean {
+    return true
+  }
+
+  function terminateSessionPrototype(task: GlobalTask) {
+    const sessionId = task.id.replace(/^session-task:/, '')
+    const snapshot = readPrototypeChatValue<Record<string, unknown>>('plan:' + sessionId)
+    writePrototypeChatValue('plan:' + sessionId, {
+      ...(snapshot ?? {}),
+      status: 'cancelled',
+      finishedAt: Date.now(),
+      terminatedByTaskCenter: true,
+    })
+    window.dispatchEvent(new CustomEvent('tianma:session-terminated', { detail: { sessionId } }))
+  }
+
+  /** 执行中任务先真实终止；终止失败或结果未知时保留记录。 */
   function terminate(taskId: string): { ok: boolean; reason?: string } {
     const task = tasks.value.find(item => item.id === taskId)
     if (!task) return { ok: false, reason: '任务不存在' }
     if (task.status === 'queued' || task.status === 'running') {
       // 原型模拟来源模块未响应终止请求的场景
-      if (task.id === 'task-terminate-fail') return { ok: false, reason: '终止失败，请稍后重试' }
-      task.status = 'cancelled'
+      if (task.id === 'task-terminate-fail') return { ok: false, reason: '终止失败，任务记录已保留' }
+      if (task.type === SESSION_TASK_TYPE) terminateSessionPrototype(task)
+      task.status = 'terminated'
       task.updatedAt = nowText()
       return { ok: true }
     }
@@ -227,9 +245,9 @@ function createTaskCenterStore() {
   }
 
   /** 会话执行结束（完成/停止/失败）时更新对应会话任务状态。 */
-  function finishSessionTask(sessionId: string, status: 'success' | 'cancelled' | 'failed', reason?: string) {
+  function finishSessionTask(sessionId: string, status: 'success' | 'terminated' | 'failed', reason?: string) {
     const task = tasks.value.find(item => item.id === sessionTaskId(sessionId))
-    if (!task || ['success', 'failed', 'cancelled'].includes(task.status)) return
+    if (!task || ['success', 'failed', 'terminated'].includes(task.status)) return
     task.status = status
     task.progress = undefined
     task.failureReason = status === 'failed' ? (reason ?? '会话执行失败') : undefined
@@ -239,7 +257,7 @@ function createTaskCenterStore() {
   return {
     tasks, open, filter, visibleTasks, filteredTasks, taskTypes,
     pendingCount, failedCount, badgeCount,
-    resetFilter, artifactExpired, terminate, removeTask, downloadArtifact,
+    resetFilter, artifactExpired, canDeleteTask, terminate, removeTask, downloadArtifact,
     registerSessionTask, finishSessionTask,
   }
 }

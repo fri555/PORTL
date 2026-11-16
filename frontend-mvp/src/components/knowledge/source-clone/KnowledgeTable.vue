@@ -22,6 +22,7 @@ const props = withDefaults(
     lockedIds?: Set<string>
     canAction?: (action: KnowledgeAction, target: KnowledgeTarget) => boolean
     selectedIds?: Set<string>
+    filtered?: boolean
   }>(),
   { detail: null, nodes: () => [], selectedIds: () => new Set<string>() },
 )
@@ -141,7 +142,7 @@ onBeforeUnmount(() => {
     <div v-if="selectedIds.size" class="knowledge-table__batch" data-testid="knowledge-batch-bar">
       <span class="knowledge-table__batch-count">
         已选 <strong>{{ selectedIds.size }}</strong> 项
-        <small v-if="hasOtherLocationSelection">（含本次会话其它位置的已选项）</small>
+        <small v-if="hasOtherLocationSelection">（含其它位置或筛选外的已选项）</small>
       </span>
       <div class="knowledge-table__batch-actions">
         <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" @click="emit('move')">移动</button>
@@ -180,6 +181,7 @@ onBeforeUnmount(() => {
 
     <div class="knowledge-table__body">
       <template v-if="!detail">
+        <div v-if="!visibleItems.length" class="knowledge-table__empty"><img :src="emptyIllustration" alt="" /><strong>{{ filtered ? '没有符合筛选条件的内容' : '暂无知识库' }}</strong></div>
         <div
           v-for="item in visibleItems"
           :key="item.id"
@@ -276,7 +278,7 @@ onBeforeUnmount(() => {
             />
           </span>
           <span class="knowledge-table__metadata knowledge-table__ellipsis">{{ node.owner }}</span>
-          <span class="knowledge-table__metadata knowledge-table__ellipsis">{{ node.updatedAt }}</span>
+          <span class="knowledge-table__metadata knowledge-table__ellipsis">{{ node.uploadedAt ?? node.updatedAt }}</span>
           <span class="knowledge-table__menu-cell">
             <button
               type="button"
@@ -308,7 +310,7 @@ onBeforeUnmount(() => {
 
         <div v-if="!nodes.length" class="knowledge-table__empty">
           <img :src="emptyIllustration" alt="" />
-          <strong>暂无文件</strong>
+          <strong>{{ filtered ? '没有符合筛选条件的内容' : '暂无文件' }}</strong>
         </div>
       </template>
     </div>

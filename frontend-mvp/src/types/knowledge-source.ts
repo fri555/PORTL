@@ -24,6 +24,8 @@ export interface SourceKnowledgeNode {
   kind: SourceKnowledgeNodeKind
   owner: string
   updatedAt: string
+  /** First local creation/upload time; later edits only change updatedAt. */
+  uploadedAt?: string
   format?: string
   size?: string
   children?: SourceKnowledgeNode[]

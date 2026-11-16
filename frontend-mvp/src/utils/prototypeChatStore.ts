@@ -27,15 +27,22 @@ function scope() {
 function key(name: string) { return CHAT_STORAGE_PREFIX + ':' + encodeURIComponent(scope()) + ':' + name }
 export function readPrototypeChatValue<T>(name: string): T | null {
   const storageKey = key(name)
+  if (unavailableStorage.has(storageKey)) return unavailableStorage.get(storageKey) as T
   try {
     const raw = localStorage.getItem(storageKey)
     return raw ? JSON.parse(raw) as T : null
   } catch { return unavailableStorage.get(storageKey) as T ?? null }
 }
-export function writePrototypeChatValue(name: string, value: unknown) {
+export function writePrototypeChatValue(name: string, value: unknown, options?: { strict?: boolean }) {
   const storageKey = key(name)
-  try { localStorage.setItem(storageKey, JSON.stringify(value)) }
-  catch { unavailableStorage.set(storageKey, value) }
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(value))
+    unavailableStorage.delete(storageKey)
+  }
+  catch (error) {
+    if (options?.strict) throw error
+    unavailableStorage.set(storageKey, value)
+  }
 }
 export function listPrototypeChatSessions(): PrototypeChatSession[] {
   const records = readPrototypeChatValue<unknown>('sessions')

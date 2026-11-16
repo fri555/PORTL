@@ -26,9 +26,11 @@ function load(): HomeAttachmentMeta[] {
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((item): item is HomeAttachmentMeta =>
-      !!item && typeof item === 'object' && typeof (item as HomeAttachmentMeta).name === 'string',
-    )
+    return parsed.filter((item): item is HomeAttachmentMeta => {
+      if (!item || typeof item !== 'object') return false
+      const attachment = item as HomeAttachmentMeta
+      return typeof attachment.name === 'string' && (attachment.kind === 'image' || attachment.kind === 'file')
+    })
   } catch {
     return []
   }

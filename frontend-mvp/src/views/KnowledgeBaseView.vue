@@ -37,6 +37,12 @@ import type { KnowledgeOwnershipTransfer } from '@/types/knowledge-source'
 import { toast } from 'vue-sonner'
 import { useModuleSidebar } from '@/composables/useModuleSidebar'
 import { useKnowledgeMove, type MoveRequest, type MoveResult } from '@/composables/useKnowledgeMove'
+import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
+import { EMPTY_CUSTOM_RANGE, matchesRange, type QuickRange } from '@/utils/dateRange'
+
+function knowledgeTimestamp() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
+}
 
 const knowledgeItemsStoreKey = 'tianma.prototype.knowledge-items.v2'
 function loadKnowledgeItems(): SourceKnowledgeBase[] {
@@ -71,7 +77,6 @@ const resultTitle = ref('移动结果')
 const resultTargetName = ref('')
 const resultKind = ref<'move' | 'delete'>('move')
 const batchResults = ref<MoveResult[]>([])
-const lastMoveRequest = ref<MoveRequest | null>(null)
 
 function toggleSelect(id: string) {
   move.toggleSelect(id)
@@ -85,12 +90,12 @@ function clearSelection() {
 function openMoveDialog() {
   if (!selectedIds.value.size) return
   closeCreateMenu()
+  closeMobileSidebar()
   dialog.value = null
   dialogTarget.value = null
   moveDialogOpen.value = true
 }
 function confirmMove(request: MoveRequest) {
-  lastMoveRequest.value = request
   batchResults.value = move.executeMove(request)
   resultKind.value = 'move'
   resultTitle.value = '移动结果'
@@ -113,14 +118,6 @@ function confirmBatchDelete() {
   resultTargetName.value = ''
   batchDeleteConfirmOpen.value = false
   resultOpen.value = true
-  pruneViewState()
-}
-function retryResult(id: string) {
-  const fresh = resultKind.value === 'move' && lastMoveRequest.value
-    ? move.executeMove(lastMoveRequest.value, [id])
-    : move.executeDelete([id])
-  const replacement = fresh[0]
-  if (replacement) batchResults.value = batchResults.value.map((item) => item.id === id ? replacement : item)
   pruneViewState()
 }
 function closeResult() {
@@ -288,6 +285,15 @@ const currentResourceRole = computed(() => {
 const dialogActorRole = computed(() => dialogTarget.value ? effectiveResourceRole(dialogTarget.value) ?? 'READER' : currentResourceRole.value ?? 'READER')
 const canRetrieveCurrentKnowledge = computed(() => canRetrieveKnowledge(currentResourceRole.value))
 const query = ref('')
+const timeFilter = ref<QuickRange>('all')
+const customRange = ref({ ...EMPTY_CUSTOM_RANGE })
+const listFiltered = computed(() => !!query.value.trim() || timeFilter.value !== 'all')
+function resetListFilters() {
+  query.value = ''
+  timeFilter.value = 'all'
+  customRange.value = { ...EMPTY_CUSTOM_RANGE }
+}
+watch(() => [activeSpace.value, selected.value?.id, nodePath.value.map(node => node.id).join('/')], resetListFilters)
 watch(() => appStore?.user?.id, (next, previous) => {
   if (next === previous) return
   items.value = loadKnowledgeItems()
@@ -311,7 +317,7 @@ watch(() => appStore?.user?.id, (next, previous) => {
 const visibleItems = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   const scoped = items.value.filter((item) => item.space === activeSpace.value)
-  return keyword ? scoped.filter((item) => item.name.toLowerCase().includes(keyword)) : scoped
+  return scoped.filter(item => (!keyword || item.name.toLowerCase().includes(keyword)) && matchesRange(item.createdAt, timeFilter.value, customRange.value))
 })
 
 const currentNodes = computed(() => {
@@ -319,6 +325,10 @@ const currentNodes = computed(() => {
   return nodePath.value.length
     ? nodePath.value[nodePath.value.length - 1].children ?? []
     : selected.value.nodes ?? []
+})
+const filteredNodes = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  return currentNodes.value.filter(node => (!keyword || node.name.toLowerCase().includes(keyword)) && matchesRange(node.uploadedAt ?? node.updatedAt, timeFilter.value, customRange.value))
 })
 
 const selectedTreeId = computed(() => nodePath.value.at(-1)?.id ?? selected.value?.id)
@@ -490,7 +500,7 @@ function completeDingTalkImport(payload: { importTaskId?: string; destinationId:
     while (existingNames.has(name)) name = document.name + '（' + suffix++ + '）.' + document.format.toLowerCase()
     existingNames.add(name)
     const localFileId = 'dingtalk-import-' + now + '-' + (importTasks.value.length + 1) + '-' + index
-    nodes.push({ id: localFileId, name, kind: 'file', owner: appStore.user!.displayName, updatedAt: '刚刚 · 钉钉导入', format: document.format, size: '钉钉转存 · 演示', sourceDocumentId: document.id,
+    nodes.push({ id: localFileId, name, kind: 'file', owner: appStore.user!.displayName, updatedAt: knowledgeTimestamp(), uploadedAt: knowledgeTimestamp(), format: document.format, size: '钉钉转存 · 演示', sourceDocumentId: document.id,
       permission })
     return { sourceDocumentId: document.id, sourceName: sourceDocumentPath(document), localFileId, status: '成功' as const,
       sourceModifiedAt: document.updatedAt, lastSuccessfulModifiedAt: document.updatedAt, contentResult: '已更新' as const,
@@ -577,7 +587,7 @@ function canResourceAction(action: string, target: SourceKnowledgeBase | SourceK
   return canConfigureKnowledge(role)
 }
 
-type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete'
+type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete'
 function sidebarDestination(target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string): SourceKnowledgeBase | SourceKnowledgeNode | null {
   const base = items.value.find(item => item.id === kbId)
   if (!base) return null
@@ -586,6 +596,7 @@ function sidebarDestination(target: SourceKnowledgeBase | SourceKnowledgeNode, k
   return path.at(-2) ?? base
 }
 function canSidebarNodeAction(action: SidebarNodeAction, target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string) {
+  if (action === 'move') return !('space' in target) && canResourceAction(action, target)
   if (action === 'folder') return 'space' in target && writableDestinations.value.some(item => item.id === target.id && !item.parentId)
   if (action === 'document' || action === 'upload' || action === 'import') {
     if (action === 'import' && !canImportDingTalk.value) return false
@@ -612,6 +623,10 @@ function handleSidebarNodeAction(payload: { kind: SidebarNodeAction; target: Sou
   else if (payload.kind === 'document') openDialog('document', payload.target)
   else if (payload.kind === 'upload' && destination) openDialog('upload', destination)
   else if (payload.kind === 'import') openDingTalkImport()
+  else if (payload.kind === 'move') {
+    move.replaceSelection([payload.target.id])
+    openMoveDialog()
+  }
   else if (payload.kind === 'preview' || payload.kind === 'edit-document' || payload.kind === 'rename' || payload.kind === 'permission' || payload.kind === 'delete') {
     handleAction({ kind: payload.kind, target: payload.target })
   }
@@ -721,7 +736,7 @@ function createKnowledge(payload: { name: string; space: KnowledgeSpace }) {
     name: payload.name,
     owner,
     permission: { owner, members: [], roles: {}, inheritParent: false, revision: 1 },
-    createdAt: '刚刚',
+    createdAt: knowledgeTimestamp(),
     space: payload.space,
     nodes: [],
   })
@@ -774,7 +789,8 @@ function createFolder(payload: { name: string; kb: string }) {
     kind: 'folder',
     owner,
     permission: { owner, members: [], roles: {}, inheritParent: true, revision: 1 },
-    updatedAt: '刚刚',
+    updatedAt: knowledgeTimestamp(),
+    uploadedAt: knowledgeTimestamp(),
     children: [],
   })
   closeDialog()
@@ -804,7 +820,8 @@ function createDocument(payload: { name: string; content: string; destinationId:
     kind: 'file',
     owner,
     permission: { owner, members: [], roles: {}, inheritParent: true, revision: 1 },
-    updatedAt: '刚刚',
+    updatedAt: knowledgeTimestamp(),
+    uploadedAt: knowledgeTimestamp(),
     format: '文档',
     size: `${payload.content.length} 字`,
     content: payload.content,
@@ -822,7 +839,8 @@ function editDocument(payload: { name: string; content: string }) {
   target.name = payload.name
   target.content = payload.content
   target.size = `${payload.content.length} 字`
-  target.updatedAt = '刚刚'
+  target.uploadedAt ??= target.updatedAt
+  target.updatedAt = knowledgeTimestamp()
   closeDialog()
 }
 
@@ -837,7 +855,8 @@ function uploadFiles(files: File[], destinationId: string, options: { monthlyRep
     kind: 'file',
     owner,
     permission: { owner, members: [], roles: {}, inheritParent: true, revision: 1 },
-    updatedAt: '刚刚',
+    updatedAt: knowledgeTimestamp(),
+    uploadedAt: knowledgeTimestamp(),
     format: file.name.split('.').pop()?.toUpperCase() ?? 'FILE',
     size: `${Math.max(1, Math.round(file.size / 1024))} KB${options.monthlyReport && /\.xlsx?$/i.test(file.name) ? ' · 月报解析' : /\.pptx?$/i.test(file.name) ? ' · PPT解析' : ''}`,
   }))
@@ -993,11 +1012,18 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
           </div>
         </header>
 
+        <div v-if="!accessOpen && !recordsOpen" class="knowledge-query-bar" data-testid="knowledge-query-bar">
+          <label class="knowledge-query-input"><Search :size="15" /><input v-model="query" aria-label="搜索当前知识列表" :placeholder="selected ? '搜索当前目录名称' : '搜索知识库名称'" /></label>
+          <DateRangeFilter v-model="timeFilter" v-model:range="customRange" :label="selected ? '上传时间' : '创建时间'" />
+          <span class="knowledge-query-count">{{ selected ? filteredNodes.length : visibleItems.length }} 项</span>
+          <button v-if="listFiltered" type="button" aria-label="重置知识列表筛选" @click="resetListFilters">重置筛选</button>
+        </div>
         <KnowledgeAccessPanel v-if="(accessOpen && canManageKnowledgeAccess) || recordsOpen" :can-manage="accessOpen && canManageKnowledgeAccess" :viewer-user-id="appStore?.user?.id" :destinations="writableDestinations" :records="visibleImportTasks" :execution-records="visibleExecutionRecords" :agent-reference-options="agentReferenceOptions" @execute-task="executeDingTalkTask" @edit-task="openDingTalkTaskEditor" @toggle-task="toggleDingTalkTask" @delete-task="deleteDingTalkTask" />
         <KnowledgeTable v-else
           :items="visibleItems"
           :detail="selected"
-          :nodes="currentNodes"
+          :nodes="filteredNodes"
+          :filtered="listFiltered"
           :can-action="canResourceAction"
           :selected-ids="selectedIds"
           @select="selectItem"
@@ -1071,7 +1097,6 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
       :title="resultTitle"
       :target-name="resultTargetName"
       @close="closeResult"
-      @retry="retryResult"
     />
     <div v-if="batchDeleteConfirmOpen" class="batch-delete-overlay" @mousedown.self="batchDeleteConfirmOpen = false">
       <section class="batch-delete-surface" role="dialog" aria-modal="true" aria-labelledby="batch-delete-title" data-testid="batch-delete-dialog">
@@ -1093,6 +1118,7 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
 </template>
 
 <style scoped>
+.knowledge-query-bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0 6px}.knowledge-query-input{display:flex;align-items:center;gap:7px;width:220px;max-width:100%;height:32px;padding:0 9px;box-sizing:border-box;border:1px solid #dce2ea;border-radius:6px;color:#8792a2;background:#fff}.knowledge-query-input input{width:100%;min-width:0;border:0;outline:0;font:inherit;font-size:12px;color:#303846}.knowledge-query-input:focus-within{outline:2px solid #85b4f6;outline-offset:2px}.knowledge-query-count{margin-left:auto;font-size:12px;color:#8792a2;white-space:nowrap}.knowledge-query-bar>button{border:0;background:transparent;color:#1677ff;font-size:12px;cursor:pointer}.knowledge-query-bar>button:focus-visible{outline:2px solid #85b4f6;outline-offset:2px}
 .knowledge-page {
   position: relative;
   height: calc(100vh - 56px);

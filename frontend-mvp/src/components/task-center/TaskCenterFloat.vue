@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle, CheckCircle2, ChevronRight, Clock3, Download, ExternalLink,
-  FileText, ListChecks, Loader2, Trash2, X,
+  FileText, Loader2, Trash2, X,
 } from 'lucide-vue-next'
 import { useTaskCenterStore, TASK_STATUS_LABEL, type GlobalTask, type TaskStatus } from '@/stores/taskCenter'
 import { rangeSummary, validateRange, type QuickRange } from '@/utils/dateRange'
@@ -12,7 +12,51 @@ const store = useTaskCenterStore()
 const router = useRouter()
 const confirmId = ref('')
 const notice = ref('')
+const drawer = ref<HTMLElement>()
+const confirmation = ref<HTMLElement>()
+let returnFocus: HTMLElement | null = null
 let noticeTimer: number | undefined
+
+watch(() => store.open, async open => {
+  if (open) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    drawer.value?.focus()
+  } else {
+    confirmId.value = ''
+    await nextTick()
+    returnFocus?.focus()
+  }
+})
+watch(confirmId, async id => {
+  await nextTick()
+  if (id) confirmation.value?.focus()
+  else if (store.open) drawer.value?.focus()
+})
+function onKeydown(event: KeyboardEvent) {
+  if (!store.open) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (confirmId.value) confirmId.value = ''
+    else store.open = false
+  } else if (event.key === 'Tab') {
+    const panel = confirmId.value ? confirmation.value : drawer.value
+    const targets = panel?.querySelectorAll<HTMLElement>('button:not(:disabled), select, input, [tabindex="0"]')
+    if (!targets?.length) return
+    const first = targets[0]
+    const last = targets[targets.length - 1]
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      event.preventDefault(); last.focus()
+    } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel)) {
+      event.preventDefault(); first.focus()
+    }
+  }
+}
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  if (noticeTimer) window.clearTimeout(noticeTimer)
+})
 
 function flash(message: string) {
   notice.value = message
@@ -45,6 +89,7 @@ const rangeText = computed(() => rangeSummary(store.filter.period, store.filter.
 function clearCustomRange() {
   store.filter.customRange.start = ''
   store.filter.customRange.end = ''
+  store.filter.period = 'all'
 }
 
 function remainingDays(task: GlobalTask): string {
@@ -84,22 +129,9 @@ function statusClass(status: TaskStatus): string {
 
 <template>
   <div class="task-center" data-testid="global-task-center">
-    <button
-      v-if="!store.open"
-      class="task-center__float"
-      type="button"
-      title="全局任务中心"
-      aria-label="打开全局任务中心"
-      @click="store.open = true"
-    >
-      <ListChecks :size="20" />
-      <span class="task-center__float-text">任务</span>
-      <span v-if="store.badgeCount" class="task-center__badge">{{ store.badgeCount }}</span>
-    </button>
-
     <template v-if="store.open">
       <div class="task-center__mask" @click="store.open = false" />
-      <aside class="task-center__drawer" role="dialog" aria-modal="true" aria-label="全局任务中心">
+      <aside id="global-task-center-drawer" ref="drawer" class="task-center__drawer" role="dialog" aria-modal="true" aria-label="全局任务中心" tabindex="-1">
         <header class="task-center__head">
           <div>
             <strong>全局任务中心</strong>
@@ -121,10 +153,10 @@ function statusClass(status: TaskStatus): string {
             <select v-model="statusFilter" aria-label="任务状态筛选">
               <option value="all">全部状态</option>
               <option value="queued">排队中</option>
-              <option value="running">处理中</option>
+              <option value="running">执行中</option>
               <option value="success">成功</option>
               <option value="failed">失败</option>
-              <option value="cancelled">已取消</option>
+              <option value="terminated">已终止</option>
             </select>
           </label>
           <label>
@@ -162,15 +194,15 @@ function statusClass(status: TaskStatus): string {
               </span>
               <time>{{ task.createdAt }}</time>
             </div>
-            <h3>{{ task.name }}</h3>
-            <p class="task-card__source">{{ task.sourceModule }} · {{ task.sourceLabel }}</p>
+            <h3><button type="button" :title="task.name" @click="goSource(task)">{{ task.name }}</button></h3>
+            <p class="task-card__source">{{ task.sourceLabel }}</p>
 
             <div v-if="task.status === 'running' && task.progress !== undefined" class="task-card__progress">
               <span :style="{ width: task.progress + '%' }" />
               <small>{{ task.progress }}%</small>
             </div>
             <p v-if="task.status === 'failed' && task.failureReason" class="task-card__reason">{{ task.failureReason }}</p>
-            <p v-if="task.status === 'success'" class="task-card__artifact">
+            <p v-if="task.status === 'success' && task.artifactName" class="task-card__artifact">
               <FileText :size="14" />{{ task.artifactName }}
               <em v-if="store.artifactExpired(task)">产物已过期，请重新发起任务</em>
               <em v-else>{{ remainingDays(task) }}</em>
@@ -178,7 +210,7 @@ function statusClass(status: TaskStatus): string {
 
             <footer class="task-card__actions">
               <button type="button" @click="goSource(task)"><ExternalLink :size="13" />回来源</button>
-              <button v-if="task.status === 'success'" type="button" :disabled="store.artifactExpired(task)" @click="download(task)">
+              <button v-if="task.status === 'success' && task.artifactName && !store.artifactExpired(task)" type="button" @click="download(task)">
                 <Download :size="13" />取文件
               </button>
               <button class="task-card__delete" type="button" @click="askDelete(task)"><Trash2 :size="13" />删除</button>
@@ -187,14 +219,14 @@ function statusClass(status: TaskStatus): string {
           </article>
         </div>
 
-        <footer class="task-center__foot">本期只接入商品作业系统文件下载 · 任务只展示本人有权限查看的内容</footer>
+        <footer class="task-center__foot">商品作业系统文件下载与智能体会话任务 · 仅展示本人有权限查看的任务</footer>
       </aside>
     </template>
 
     <div v-if="notice" class="task-center__toast" role="status">{{ notice }}</div>
 
     <div v-if="confirmId" class="task-center__overlay" @mousedown.self="confirmId = ''">
-      <section class="task-center__confirm" role="alertdialog" aria-modal="true" aria-label="删除任务确认">
+      <section ref="confirmation" class="task-center__confirm" role="alertdialog" aria-modal="true" aria-label="删除任务确认" tabindex="-1">
         <strong>删除任务</strong>
         <p>删除后将无法在任务中心恢复。运行中的任务会同时终止后台执行，是否确认删除？</p>
         <footer>
@@ -208,21 +240,6 @@ function statusClass(status: TaskStatus): string {
 
 <style scoped>
 .task-center { position: relative; z-index: 900; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
-.task-center__float {
-  position: fixed; right: 24px; bottom: 24px; z-index: 901;
-  display: flex; align-items: center; gap: 7px;
-  height: 46px; padding: 0 16px;
-  border: 0; border-radius: 24px;
-  color: #fff; background: #1c1c1e;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
-  font-size: 14px; cursor: pointer;
-}
-.task-center__float:hover { background: #333; }
-.task-center__float-text { font-size: 13px; }
-.task-center__badge {
-  display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px;
-  border-radius: 10px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 600;
-}
 .task-center__mask { position: fixed; inset: 0; z-index: 902; background: rgba(15, 18, 24, .18); }
 .task-center__drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 903;
@@ -262,10 +279,13 @@ function statusClass(status: TaskStatus): string {
 .task-status--running { color: #2469c8; background: #eaf2ff; }
 .task-status--success { color: #1d8a55; background: #e8f7ee; }
 .task-status--failed { color: #c53b3b; background: #fdecec; }
-.task-status--cancelled { color: #777; background: #f1f1f2; }
+.task-status--terminated { color: #777; background: #f1f1f2; }
 .spin { animation: task-spin 1s linear infinite; }
 @keyframes task-spin { to { transform: rotate(360deg); } }
 .task-card h3 { margin: 9px 0 4px; color: #1c1c1e; font-size: 14px; font-weight: 500; line-height: 20px; }
+.task-card h3 button { padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.task-card h3 button:hover { color:#2469c8; }
+.task-card__hint { margin:8px 0 0; color:#9298a1; font-size:11px; }
 .task-card__source { margin: 0; color: #9298a1; font-size: 11px; }
 .task-card__progress { position: relative; height: 5px; margin: 10px 0 4px; border-radius: 3px; background: #eef1f5; }
 .task-card__progress span { display: block; height: 100%; border-radius: 3px; background: #3b7ae0; }

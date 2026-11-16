@@ -53,6 +53,17 @@ describe('DingTalk background document check contract', () => {
     expect(result.file.content).toBe('更新内容')
     expect(result.mapping).toMatchObject({ status: '成功', referencedAgentIds: [], referenceRefreshResult: '无引用' })
   })
+  it.each([undefined, '2026-09-15 12:00'])('preserves the first upload date through a content sync (%s)', async uploadedAt => {
+    const original = { ...file, uploadedAt }
+    const { file: updated } = await checkDingTalkDocumentUpdate({ mapping, file: original, agents: [], checkedAt: '2026-11-13 10:00' }, {
+      async readMetadata() { return { modifiedAt: 'v2' } },
+      async exportContent() { return { content: '更新内容', contentHash: 'hash-2' } },
+      async refreshReferences() { throw new Error('unreferenced file must not refresh') },
+    })
+    expect(updated.uploadedAt).toBe(uploadedAt ?? file.updatedAt)
+    expect(updated.updatedAt).toBe('2026-11-13 10:00')
+    expect(original.updatedAt).toBe(file.updatedAt)
+  })
   it('retains the last successful file and platform permissions when export fails', async () => {
     const { result, operations } = await sync({ exportError: true })
     expect(operations).toEqual(['metadata', 'export'])

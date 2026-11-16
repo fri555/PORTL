@@ -76,6 +76,19 @@ describe('SettingsManagementView', () => {
     expect(wrapper.text()).toContain('最多选择 3 个')
   })
 
+  it('uses a wider card workspace for tool and skill selection', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    await wrapper.findAll('button').find((button) => button.text().includes('创建智能体'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find((button) => button.text().includes('能力扩展'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="agent-settings-form"]').attributes('data-layout')).toBe('wide')
+    expect(wrapper.get('[data-testid="tool-card-grid"]').attributes('data-layout')).toBe('cards')
+    expect(wrapper.get('[data-testid="skill-card-grid"]').attributes('data-layout')).toBe('cards')
+    expect(wrapper.get('[data-testid="tool-card-grid"]').findAll('button').length).toBeGreaterThan(1)
+    expect(wrapper.get('[data-testid="skill-card-grid"]').findAll('[data-testid^="settings-skill-"]').length).toBeGreaterThan(1)
+  })
+
   it('edits usage instructions as four plain labeled fields without grouped cards', async () => {
     const wrapper = await mountSettings('/settings/agents')
     const createButton = wrapper.findAll('button').find((button) => button.text().includes('创建智能体'))

@@ -138,7 +138,7 @@ const rangeText = computed(() => rangeSummary(timeFilter.value, customRange.valu
 function inTimeRange(timestamp: string): boolean {
   return matchesRange(timestamp, timeFilter.value, customRange.value)
 }
-function clearCustomRange() { customRange.value = { ...EMPTY_CUSTOM_RANGE } }
+function clearCustomRange() { customRange.value = { ...EMPTY_CUSTOM_RANGE }; timeFilter.value = 'all' }
 const filteredSessions = computed(() => looseItems.value
   .filter(item => modeFilter.value === 'all' || item.mode === modeFilter.value)
   .filter(item => inTimeRange(item.timestamp))
@@ -320,6 +320,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           <select v-model="timeFilter" aria-label="按时间筛选" title="按时间筛选">
             <option value="all">全部时间</option>
             <option value="today">今日</option>
+            <option value="yesterday">昨日</option>
             <option value="week">近一周</option>
             <option value="month">近一月</option>
             <option value="earlier">更早</option>

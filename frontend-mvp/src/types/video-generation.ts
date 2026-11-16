@@ -1,4 +1,4 @@
-export type VideoOperator = 'storyboard' | 'prompt-reverse' | 'image-generate' | 'prompt-generate' | 'video-generate' | 'element-replace' | 'speech-synthesis'
+export type VideoOperator = 'storyboard' | 'prompt-reverse' | 'image-generate' | 'prompt-generate' | 'video-generate' | 'element-replace' | 'speech-synthesis' | 'audio-video-merge'
 export type VideoTaskStatus = 'draft' | 'queued' | 'processing' | 'completed' | 'failed' | 'timeout'
 export interface VideoCapability {
   operator: VideoOperator

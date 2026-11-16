@@ -838,7 +838,13 @@ function toggleLimited(list: string[], value: string, limit: number) {
           </template>
         </div>
 
-        <section ref="formRoot" class="mx-auto mt-6 max-w-[800px]">
+        <section
+          ref="formRoot"
+          data-testid="agent-settings-form"
+          :data-layout="activeStep === 3 ? 'wide' : 'standard'"
+          class="mx-auto mt-6 w-full"
+          :class="activeStep === 3 ? 'max-w-[1100px]' : 'max-w-[800px]'"
+        >
           <div v-if="activeStep === 1" class="space-y-7">
             <section>
               <h2 class="text-lg font-semibold">基础信息</h2>
@@ -950,7 +956,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
             </section>
             <section>
               <div class="flex items-center justify-between"><div><h2 class="text-lg font-semibold">工具箱</h2><p class="mt-1 text-xs text-zinc-400">拓展智能体的操作能力</p></div><button type="button" class="inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-200 px-3 text-sm"><Plus class="h-4 w-4" />添加技能</button></div>
-              <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><button v-for="tool in tools" :key="tool.name" type="button" class="rounded-xl border p-3 text-left" :class="draft.selectedTools.includes(tool.name) ? 'border-blue-400 bg-blue-50/40' : 'border-zinc-200'" @click="toggleArray(draft.selectedTools, tool.name)"><span class="flex justify-between"><b class="text-sm">{{ tool.name }}</b><input type="checkbox" :checked="draft.selectedTools.includes(tool.name)" tabindex="-1" /></span><small class="mt-1 block text-blue-500">{{ tool.category }}</small><p class="mt-2 line-clamp-2 text-xs text-zinc-400">{{ tool.description }}</p></button></div>
+              <div data-testid="tool-card-grid" data-layout="cards" class="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3"><button v-for="tool in tools" :key="tool.name" type="button" class="rounded-xl border p-3 text-left" :class="draft.selectedTools.includes(tool.name) ? 'border-blue-400 bg-blue-50/40' : 'border-zinc-200'" @click="toggleArray(draft.selectedTools, tool.name)"><span class="flex justify-between"><b class="text-sm">{{ tool.name }}</b><input type="checkbox" :checked="draft.selectedTools.includes(tool.name)" tabindex="-1" /></span><small class="mt-1 block text-blue-500">{{ tool.category }}</small><p class="mt-2 line-clamp-2 text-xs text-zinc-400">{{ tool.description }}</p></button></div>
             </section>
 
             <section class="border-t border-zinc-100 pt-6" data-testid="settings-upload-formats">
@@ -990,7 +996,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>有 {{ blockedSkills.length }} 个技能缺少或无法解析 SKILL.md description：允许保存智能体，但这些技能不得启用或发布。{{ SKILL_DESCRIPTION_MISSING_HINT }}。</span>
               </div>
-              <div class="mt-4 space-y-3">
+              <div data-testid="skill-card-grid" data-layout="cards" class="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 <div
                   v-for="skill in skillList"
                   :key="skill.id"

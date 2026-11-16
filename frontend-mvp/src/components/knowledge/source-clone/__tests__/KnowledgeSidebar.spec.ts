@@ -97,7 +97,7 @@ describe('KnowledgeSidebar node actions', () => {
       expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ kbId: 'kb-one', nodeId: 'file-synced', kind: 'file' })
       await synced.get('button[aria-label="会议纪要.docx更多操作"]').trigger('click')
       expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '预览', '权限管理', '删除',
+        '预览', '移动', '权限管理', '删除',
       ])
     } finally {
       wrapper.unmount()
@@ -243,16 +243,22 @@ describe('KnowledgeSidebar node actions', () => {
       await wrapper.get('button[aria-label="展开集团知识库"]').trigger('click')
       await wrapper.get('button[aria-label="人事制度更多操作"]').trigger('click')
       expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '重命名', '上传文件', '从钉钉导入', '权限管理', '删除',
+        '重命名', '移动', '上传文件', '从钉钉导入', '权限管理', '删除',
       ])
+      await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+      expect(wrapper.emitted('node-action')?.at(-1)).toEqual([{ kind: 'move', target: folder, kbId: 'kb-one' }])
       await wrapper.get('button[aria-label="人事制度更多操作"]').trigger('click')
       await wrapper.get('button[aria-label="展开人事制度"]').trigger('click')
       await wrapper.get('button[aria-label="制度.pdf更多操作"]').trigger('click')
       const menu = wrapper.get('[role="menu"]')
       expect(menu.findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '预览', '权限管理', '删除',
+        '预览', '移动', '权限管理', '删除',
       ])
-      await menu.get('[role="menuitem"][aria-label="预览"]').trigger('click')
+      await menu.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+      expect(wrapper.emitted('node-action')?.at(-1)).toEqual([{ kind: 'move', target: file, kbId: 'kb-one' }])
+      await wrapper.get('button[aria-label="制度.pdf更多操作"]').trigger('click')
+      const reopenedMenu = wrapper.get('[role="menu"]')
+      await reopenedMenu.get('[role="menuitem"][aria-label="预览"]').trigger('click')
       expect(wrapper.emitted('node-action')?.at(-1)).toEqual([{ kind: 'preview', target: file, kbId: 'kb-one' }])
       await wrapper.get('.knowledge-sidebar__row[data-node-id="file-one"] .knowledge-sidebar__item').trigger('click')
       expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ kbId: 'kb-one', nodeId: 'file-one', kind: 'file' })

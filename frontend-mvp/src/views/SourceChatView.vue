@@ -21,6 +21,7 @@ const sidebarOpen = ref(route.query.sidebar === '1')
 const shareOpen = ref(route.query.share === '1' || route.query.copyFallback === '1')
 const copyFallbackOpen = ref(route.query.copyFallback === '1')
 const searchOpen = ref(false)
+const suppressSidebarSelection = ref(false)
 const renameSessionId = ref('')
 const renameValue = ref('')
 const deleteSessionId = ref('')
@@ -63,6 +64,7 @@ watch(() => [sessionId.value, route.query.agent, route.query.prompt, route.query
 
 function openSession(id: string) {
   shareOpen.value = false
+  suppressSidebarSelection.value = false
   router.push(`/chat/${id}`)
 }
 const homeSendPending = ref(false)
@@ -195,6 +197,7 @@ async function copyShareLink() {
 }
 function openSearchResult(id: string, messageId?: string) {
   searchOpen.value = false
+  suppressSidebarSelection.value = true
   router.push({ path: `/chat/${id}`, query: messageId ? { message: messageId } : {} })
 }
 
@@ -224,7 +227,7 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
     <SourceChatSidebar
       ref="sidebar"
       v-show="sidebarOpen"
-      :active-session-id="sessionId"
+      :active-session-id="suppressSidebarSelection ? '' : sessionId"
       :active-project-id="projectId"
       :additional-sessions="localSessions.filter(item => item.createdLocally).map(item => ({ id: item.id, title: item.prompt, timestamp: item.timestamp, mode: item.mode }))"
       @collapse="sidebarOpen = false"

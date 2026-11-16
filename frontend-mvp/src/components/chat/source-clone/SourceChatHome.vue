@@ -141,7 +141,7 @@ async function onFilesPicked(event: Event) {
         attachments.value.push({ ...base, kind: 'file', url: fileUrl(file) })
       }
     } catch {
-      showHint(`「${file.name}」读取失败，请重试`)
+      showHint(`「${file.name}」读取失败，文件未加入`)
     }
   }
 }
@@ -596,7 +596,10 @@ function deleteQuickPrompt(id: string) {
     >
       <button type="button" class="source-chat-home__lightbox-close" aria-label="关闭图片预览" @click="closeLightbox"><X :size="22" /></button>
       <img :src="lightbox.url" :alt="lightbox.name" data-testid="home-image-lightbox-img" />
-      <span class="source-chat-home__lightbox-caption">{{ lightbox.name }}</span>
+      <div class="source-chat-home__lightbox-footer">
+        <span class="source-chat-home__lightbox-caption">{{ lightbox.name }}</span>
+        <a :href="lightbox.url" :download="lightbox.name" data-testid="home-image-download"><Download :size="14" />下载原图</a>
+      </div>
     </div>
   </section>
 </template>
@@ -1370,6 +1373,8 @@ function deleteQuickPrompt(id: string) {
 }
 
 .source-chat-home__lightbox-caption { color: #fff; font-size: 13px; }
+.source-chat-home__lightbox-footer { display:flex; width:min(720px,calc(100vw - 72px)); align-items:center; justify-content:space-between; gap:16px; }
+.source-chat-home__lightbox-footer a { display:inline-flex; flex:0 0 auto; align-items:center; gap:5px; border-radius:7px; padding:7px 10px; color:#fff; background:rgba(255,255,255,.14); font-size:12px; text-decoration:none; }
 
 .source-chat-home__lightbox-close {
   position: absolute;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import {
   ArrowUp,
   BookOpen,
@@ -12,16 +13,19 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  GripVertical,
   Globe2,
   Image as ImageIcon,
   Link2,
   PanelRight,
+  Pencil,
   Plus,
   Play,
   Presentation,
   ShieldCheck,
   Share2,
   Timer,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-vue-next'
@@ -34,6 +38,8 @@ import { useExpertMention } from '@/composables/useExpertMention'
 import AnswerCitations from './AnswerCitations.vue'
 import ArtifactPanel from './ArtifactPanel.vue'
 import UserMessageBubble from './UserMessageBubble.vue'
+import ConversationAutomationCard from './ConversationAutomationCard.vue'
+import { getAvailableAutomationSubject, isAutomationRequest, parseAutomationSchedule } from '@/utils/conversationAutomation'
 import { getPendingHomeAttachments, type HomeAttachmentMeta } from '@/composables/useHomeAttachments'
 import InlineExecutionTrace from './InlineExecutionTrace.vue'
 import ExpertTodoProgress from './ExpertTodoProgress.vue'
@@ -50,13 +56,16 @@ import { recordExpertSuccessfulSend } from '@/utils/expertSendRecent'
 const props = defineProps<{ sessionId: string; agentId?: string; initialPrompt?: string; approvalMode?: ApprovalMode; persistState?: boolean }>()
 const emit = defineEmits<{ share: [] }>()
 
+const route = inject(routeLocationKey, null)
+const routeLocation = route?.fullPath ?? window.location.href
+const demoQuery = new URLSearchParams(routeLocation.split('?')[1]?.split('#')[0] ?? '')
 const assetBase = import.meta.env.BASE_URL
 const taskFilesOpen = ref(false)
 const artifactPreviewing = ref(false)
 const citationPanelOpen = ref(false)
 const citationExplorer = ref<InstanceType<typeof AnswerCitations> | null>(null)
 const isCitationDemo = computed(() => props.sessionId.startsWith('citation-'))
-const previewPermission = new URLSearchParams(window.location.search).get('permissionRole') as KnowledgeRole | null
+const previewPermission = demoQuery.get('permissionRole') as KnowledgeRole | null
 const knowledgePreviewRole: KnowledgeRole = ['OWNER', 'MANAGER', 'EDITOR', 'DOWNLOADER', 'READER'].includes(previewPermission ?? '') ? previewPermission! : 'DOWNLOADER'
 const answerSources = computed(() => {
   if (!isCitationDemo.value) return [{ ...dailySource, permissionRole: knowledgePreviewRole }]
@@ -124,8 +133,15 @@ function scrollToAnchor(id: string) {
 const narrowScreen = ref(false)
 const anchorExpanded = ref(false)
 function updateNarrow() { narrowScreen.value = window.innerWidth <= 900 }
-onMounted(() => { updateNarrow(); window.addEventListener('resize', updateNarrow) })
-onBeforeUnmount(() => window.removeEventListener('resize', updateNarrow))
+onMounted(() => {
+  updateNarrow()
+  window.addEventListener('resize', updateNarrow)
+  window.addEventListener('tianma:session-terminated', onSessionTerminated as EventListener)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updateNarrow)
+  window.removeEventListener('tianma:session-terminated', onSessionTerminated as EventListener)
+})
 
 // 首页发送的图片附件：会话内可点开灯箱并下载原图。
 const homeImages = computed(() => getPendingHomeAttachments().filter(item => item.kind === 'image' && !!item.dataUrl))
@@ -146,9 +162,33 @@ const { availableExperts } = useExpertCatalog()
 const pendingExpertId = ref('')
 const pendingExpert = computed(() => getHistoricalExpert(pendingExpertId.value))
 const pendingExpertName = computed(() => pendingExpert.value?.name || (pendingExpertId.value ? '历史专家（暂不可用）' : ''))
-const followUps = ref<{ id: number; text: string; expert: string; expertId?: string; usesExpert: boolean; time: string; templateLabel: string; interjected?: boolean }[]>([])
+const followUps = ref<{ id: number; text: string; expert: string; expertId?: string; usesExpert: boolean; time: string; templateLabel: string; interjected?: boolean; interjectStatus?: 'pending' | 'accepted' | 'unprocessed'; automationRequest?: string; automationSupplement?: boolean }[]>([])
+type SendMode = 'queue' | 'interject'
+type DeliveryStatus = 'queued' | 'started' | 'processed' | 'unprocessed'
+interface QueuedMessage {
+  id: number
+  text: string
+  expert: string
+  expertId?: string
+  usesExpert: boolean
+  time: string
+  templateLabel: string
+  deliveryStatus: DeliveryStatus
+}
+const sendMode = ref<SendMode>('queue')
+const queuedMessages = ref<QueuedMessage[]>([])
+const editingQueueId = ref<number | null>(null)
+const queueEditingText = ref('')
+const automationPending = ref<Record<string, boolean>>({})
+const pendingAutomationKey = computed(() => {
+  const latest = [...followUps.value].reverse().find(turn => turn.automationRequest && automationPending.value[String(turn.id)])
+  return latest ? String(latest.id) : automationPending.value.initial ? 'initial' : undefined
+})
 /** 本轮执行中收到的插话条数（执行中插入的消息）。 */
 const interjectedCount = computed(() => followUps.value.filter(turn => turn.interjected).length)
+const queuedCount = computed(() => queuedMessages.value.filter(turn => turn.deliveryStatus === 'queued').length)
+const runningSession = computed(() => planStatus.value === 'running')
+const sendActionLabel = computed(() => sendMode.value === 'interject' ? '插话' : '排队')
 const followUpRunning = ref(false)
 const followUpBlocked = ref(false)
 const mention = useExpertMention(prompt, input, availableExperts, agent => { pendingExpertId.value = agent.id })
@@ -157,7 +197,6 @@ function detailKeydown(event: KeyboardEvent) {
   if (mention.keydown(event)) return
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submitFollowUp() }
 }
-const demoQuery = new URLSearchParams(window.location.search)
 const fixtureUserTime = '2026-10-12 09:01:00'
 const fixtureAnswerTime = '2026-10-12 09:01:18'
 type PlanStatus = 'waiting' | 'paused' | 'running' | 'awaiting_clarification' | 'awaiting_confirmation' | 'unknown' | 'failed' | 'cancelled' | 'superseded' | 'done'
@@ -174,7 +213,7 @@ function demoClarifications(): PlanClarification[] {
 }
 const authorizationKind = demoQuery.get('authorization') === 'tool' ? '工具调用' : '对外分享'
 const requestedDemoState = demoQuery.get('planState') as PlanStatus
-/** 演示参数：拉长单轮执行时长（毫秒），方便演示并行会话与执行中插话；默认 1.8 秒。
+/** 演示参数：拉长单轮执行时长（毫秒），方便演示并行会话、任务中排队与插话；默认 1.8 秒。
  *  URL 参数会写入 sessionStorage，SPA 内切换会话后依然生效（整轮演示使用同一时长）。 */
 const execDurationMs = (() => {
   const parse = (raw: unknown) => {
@@ -198,15 +237,20 @@ interface PrototypePlanSnapshot {
   stoppedSteps: ExecutionStep[] | null
   draft: string
   followUps: typeof followUps.value
+  queuedMessages: QueuedMessage[]
   selectedExpertId: string
   officialTemplate: boolean
   dwsStage: 'auth' | 'confirm' | 'done' | 'cancelled'
   clarifications: PlanClarification[]
   clarificationConfirmed: boolean
   authorizationConfirmed: boolean
+  initialAutomationRequest?: string
 }
 const candidateSnapshot = props.persistState ? readPrototypeChatValue<PrototypePlanSnapshot>('plan:' + props.sessionId) : null
 const savedPlan = candidateSnapshot && typeof candidateSnapshot.status === 'string' ? candidateSnapshot : null
+const initialAutomationRequest = ref(savedPlan?.initialAutomationRequest ?? (isAutomationRequest(props.initialPrompt ?? '') ? props.initialPrompt! : ''))
+const automationMessage = computed(() => isAutomationRequest(prompt.value.trim()) || (!!pendingAutomationKey.value && (!!parseAutomationSchedule(prompt.value.trim()) || /^(?:(?:(?:时间|触发规则|执行时间)(?:是|为|[:：])|改为|改成|调整为|换成)\s*)?(?:每天|每日|工作日|每周|每星期|每礼拜|每月)|^(?:执行内容|任务内容)(?:是|为|[:：])/.test(prompt.value.trim()))))
+const sendingBlocked = computed(() => !prompt.value.trim() || planStatus.value === 'cancelled' || (!automationMessage.value && (['awaiting_clarification','awaiting_confirmation','unknown'].includes(planStatus.value) || (!runningSession.value && (followUpRunning.value || followUpBlocked.value)))))
 function initialPlanStatus(): PlanStatus {
   if (!/expert|bswjqns/.test(props.sessionId)) return 'waiting'
   if (savedPlan) {
@@ -233,9 +277,10 @@ let executionClock: number | undefined
 if (savedPlan) {
   prompt.value = typeof savedPlan.draft === 'string' ? savedPlan.draft : ''
   followUps.value = Array.isArray(savedPlan.followUps) ? savedPlan.followUps : []
+  queuedMessages.value = Array.isArray(savedPlan.queuedMessages) ? savedPlan.queuedMessages : []
   pendingExpertId.value = typeof savedPlan.selectedExpertId === 'string' ? savedPlan.selectedExpertId : ''
 }
-const planStateLabel = computed(() => ({ waiting:'等待执行', paused:'等待执行', running:'执行中', awaiting_clarification:'待补充', awaiting_confirmation:'待确认', unknown:'结果待核实', failed:'执行失败', cancelled:'已取消', superseded:'已被替代', done:'模拟完成' })[planStatus.value])
+const planStateLabel = computed(() => ({ waiting:'等待执行', paused:'等待执行', running:'执行中', awaiting_clarification:'待补充', awaiting_confirmation:'待确认', unknown:'结果待核实', failed:'执行失败', cancelled:'已终止', superseded:'已被替代', done:'模拟完成' })[planStatus.value])
 const planTitle = computed(() => ({ waiting:'执行计划已就绪', paused:'执行计划已就绪', running:'计划正在执行', awaiting_clarification:'请补充任务信息', awaiting_confirmation:'等待操作确认', unknown:'执行结果待核实', failed:'计划执行失败', cancelled:'执行已停止', superseded:'计划已被替代', done:'执行已完成' })[planStatus.value])
 const artifactFailed = ref(demoQuery.get('artifactState') === 'failed')
 const artifactRetrying = ref(false)
@@ -246,7 +291,7 @@ const uploadedTemplateName = ref('')
 const templateHintDismissed = ref(false)
 const officialTemplate = ref(savedPlan?.officialTemplate ?? (demoQuery.get('template') === 'official'))
 const draftOfficialTemplate = ref(false)
-const composingNewRequest = computed(() => !!prompt.value.length || !!followUps.value.length || ['done','cancelled','superseded'].includes(planStatus.value))
+const composingNewRequest = computed(() => !!prompt.value.length || !!followUps.value.length || ['done','superseded'].includes(planStatus.value))
 const composerTemplate = computed({get:()=>composingNewRequest.value ? draftOfficialTemplate.value : officialTemplate.value, set:value=>{if(composingNewRequest.value)draftOfficialTemplate.value=value;else officialTemplate.value=value}})
 const selectedAgent = computed(() => getHistoricalExpert(props.agentId ?? ''))
 // The suggestion belongs to the separate context-suggestions feature; this prototype consumes a supplied choice only.
@@ -365,7 +410,7 @@ const processHeadline = computed(() => {
   if (isDwsAction.value && dwsStage.value === 'confirm') return '等待操作确认'
   if (isDwsAction.value && dwsStage.value === 'cancelled') return '已取消'
   if (!isExpert.value || planStatus.value === 'done') return '处理完成'
-  return ({ failed: '执行失败', running: '执行中', cancelled: '已取消', superseded: '已被替代', awaiting_confirmation: '等待确认', awaiting_clarification: '等待补充', unknown: '结果待核实', waiting: '计划就绪', paused: '计划就绪' } as Record<PlanStatus, string>)[planStatus.value]
+  return ({ failed: '执行失败', running: '执行中', cancelled: '已终止', superseded: '已被替代', awaiting_confirmation: '等待确认', awaiting_clarification: '等待补充', unknown: '结果待核实', waiting: '计划就绪', paused: '计划就绪' } as Record<PlanStatus, string>)[planStatus.value]
 })
 const processingDuration = computed(() => durationText(executionSteps.value.reduce((total, step) => total + (parseFloat(step.duration) || 0) * 1000, 0)))
 function durationText(milliseconds: number) { return (Math.max(0, milliseconds) / 1000).toFixed(1) + ' 秒' }
@@ -383,9 +428,13 @@ const title = computed(() =>
 const expertName = computed(() =>
   isExpert.value ? selectedAgent.value?.name || '业务专家' : dailyAssistant.name,
 )
+const automationSubjectId = computed(() => props.agentId || dailyAssistant.id)
+const automationSubjectName = computed(() => selectedAgent.value?.name || (props.agentId && props.agentId !== dailyAssistant.id ? '执行对象暂不可用' : dailyAssistant.name))
 const placeholder = computed(() =>
   planStatus.value === 'running'
-    ? '任务执行中，可继续输入补充要求（插话），发送后在当前步骤结束后处理…'
+    ? sendMode.value === 'queue'
+      ? '任务执行中，补充消息将排队，当前任务完成后再处理…'
+      : '任务执行中，本条消息将作为插话，在当前步骤结束后处理…'
     : isExpert.value
       ? `向${expertName.value}补充任务要求，输入 @ 可切换专家…`
       : '描述你的任务，输入 @ 可快捷选择专家…',
@@ -419,6 +468,16 @@ function scheduleExecution() {
   const finishesAt = (executionStartedAt.value ?? Date.now()) + (execDurationMs ?? SESSION_EXECUTION_DURATION_MS)
   const complete = () => {
     if (planStatus.value !== 'running') return
+    const activeQueued = queuedMessages.value.find(turn => turn.deliveryStatus === 'started')
+    if (activeQueued) {
+      activeQueued.deliveryStatus = 'processed'
+      queuedMessages.value = queuedMessages.value.filter(turn => turn.id !== activeQueued.id)
+    }
+    const nextQueued = queuedMessages.value.find(turn => turn.deliveryStatus === 'queued')
+    if (nextQueued) {
+      startQueuedMessage(nextQueued)
+      return
+    }
     executionFinishedAt.value = finishesAt
     executionNow.value = finishesAt
     planStatus.value = 'done'
@@ -441,6 +500,26 @@ function beginExecution(startedAt = Date.now()) {
   markSessionRunning(props.sessionId, startedAt, { durationMs: execDurationMs })
   scheduleExecution()
 }
+function startQueuedMessage(turn: QueuedMessage) {
+  const startedAt = Date.now()
+  turn.deliveryStatus = 'started'
+  const nextId = Math.max(0, ...followUps.value.map(item => item.id)) + 1
+  followUps.value.push({
+    id: nextId,
+    text: turn.text,
+    expert: turn.expert,
+    expertId: turn.expertId,
+    usesExpert: turn.usesExpert,
+    time: turn.time,
+    templateLabel: turn.templateLabel,
+  })
+  executionStartedAt.value = startedAt
+  executionFinishedAt.value = null
+  executionNow.value = startedAt
+  executionAttempt.value++
+  markSessionRunning(props.sessionId, startedAt, { durationMs: execDurationMs })
+  scheduleExecution()
+}
 function runPlan() {
   if (!['waiting'].includes(planStatus.value) || followUpRunning.value || followUpBlocked.value) return
   if (prompt.value.length) {
@@ -457,7 +536,18 @@ function stopPlan() {
   finishExecutionClock()
   executionFinishedAt.value = Date.now()
   planStatus.value = 'cancelled'
-  clearSessionRuntime(props.sessionId, 'cancelled')
+  queuedMessages.value.forEach(turn => {
+    if (turn.deliveryStatus === 'queued' || turn.deliveryStatus === 'started') turn.deliveryStatus = 'unprocessed'
+  })
+  followUps.value.forEach(turn => {
+    if (turn.interjected && (!turn.interjectStatus || turn.interjectStatus === 'pending')) turn.interjectStatus = 'unprocessed'
+  })
+  prompt.value = ''
+  clearSessionRuntime(props.sessionId, 'terminated')
+}
+function onSessionTerminated(event: Event) {
+  const sessionId = (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId
+  if (sessionId === props.sessionId) stopPlan()
 }
 function confirmAuthorization() {
   if (planStatus.value !== 'awaiting_confirmation') return
@@ -497,20 +587,83 @@ function modifyPlan() {
   nextTick(() => input.value?.focus())
 }
 function submitFollowUp() {
-  // 执行中允许发送：作为插话处理，不中断当前步骤；等待类状态仍按原有交互。
-  if (!prompt.value.trim() || ['awaiting_clarification','awaiting_confirmation','unknown'].includes(planStatus.value) || followUpRunning.value || followUpBlocked.value) return
+  if (sendingBlocked.value) return
+  const text = prompt.value.trim()
+  if (automationMessage.value) {
+    const supplement = !isAutomationRequest(text) && !!pendingAutomationKey.value
+    const subject = getAvailableAutomationSubject(pendingExpertId.value || automationSubjectId.value)
+    if (!supplement && !subject) { ElMessage.error('该执行对象暂不可用，请重新选择'); return }
+    if (supplement) {
+      const key = pendingAutomationKey.value!
+      if (key === 'initial') initialAutomationRequest.value += '\n' + text
+      else {
+        const turn = followUps.value.find(item => String(item.id) === key)
+        if (turn) turn.automationRequest += '\n' + text
+      }
+    }
+    followUps.value.push({ id: followUps.value.length + 1, text, expert: subject?.name || automationSubjectName.value, expertId: subject?.id || automationSubjectId.value, usesExpert: false, time: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()), templateLabel: '', ...(supplement ? { automationSupplement: true } : { automationRequest: text }) })
+    prompt.value = ''
+    return
+  }
+  // 执行中默认排队；用户切到插话后，才立即上屏并进入后续步骤上下文。
+  if (!text || ['awaiting_clarification','awaiting_confirmation','unknown','cancelled'].includes(planStatus.value) || followUpRunning.value || followUpBlocked.value) return
   const targetExpertId = pendingExpertId.value || (isExpert.value ? props.agentId || selectedAgent.value?.id : '')
   const targetExpert = targetExpertId ? agents.find(agent => agent.id === targetExpertId) : null
   if (targetExpertId && (!targetExpert || !isExpertAvailable(targetExpert))) { ElMessage.error('该专家暂不可用，请重新选择'); return }
-  const text = prompt.value.trim()
   const choice = draftOfficialTemplate.value
-  const interjected = planStatus.value === 'running'
-  followUps.value.push({ id: followUps.value.length+1, text, expert: targetExpert?.name || expertName.value, expertId: targetExpertId || '', usesExpert: !!targetExpertId || isExpert.value, time: new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date()), templateLabel: choice ? templateLabel.value : '普通模板', interjected })
+  const metadata = {
+    expert: targetExpert?.name || expertName.value,
+    expertId: targetExpertId || '',
+    usesExpert: !!targetExpertId || isExpert.value,
+    time: new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date()),
+    templateLabel: choice ? templateLabel.value : '普通模板',
+  }
+  if (planStatus.value === 'running' && sendMode.value === 'queue') {
+    const nextId = Math.max(0, ...queuedMessages.value.map(item => item.id)) + 1
+    queuedMessages.value.push({ id: nextId, text, ...metadata, deliveryStatus: 'queued' })
+  } else {
+    const interjected = planStatus.value === 'running'
+    followUps.value.push({ id: followUps.value.length+1, text, ...metadata, interjected, ...(interjected ? { interjectStatus: 'pending' as const } : {}) })
+  }
   if (targetExpertId) recordExpertSuccessfulSend(targetExpertId)
   templateHintDismissed.value = false
   draftOfficialTemplate.value = false
   prompt.value = ''
   if (planStatus.value === 'waiting') planStatus.value='superseded'
+}
+function moveQueuedMessage(index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (target < 0 || target >= queuedMessages.value.length) return
+  if (queuedMessages.value[index]?.deliveryStatus !== 'queued' || queuedMessages.value[target]?.deliveryStatus !== 'queued') return
+  const next = [...queuedMessages.value]
+  ;[next[index], next[target]] = [next[target], next[index]]
+  queuedMessages.value = next
+}
+function startEditingQueue(turn: QueuedMessage) {
+  if (turn.deliveryStatus !== 'queued') return
+  editingQueueId.value = turn.id
+  queueEditingText.value = turn.text
+  nextTick(() => {
+    const field = document.querySelector<HTMLTextAreaElement>(`[data-testid="queue-edit-${turn.id}"]`)
+    field?.focus()
+    field?.select()
+  })
+}
+function saveQueuedEdit(turn: QueuedMessage) {
+  const text = queueEditingText.value.trim()
+  if (!text) return
+  turn.text = text
+  editingQueueId.value = null
+  queueEditingText.value = ''
+}
+function cancelQueuedEdit() {
+  editingQueueId.value = null
+  queueEditingText.value = ''
+}
+function removeQueuedMessage(turn: QueuedMessage) {
+  if (turn.deliveryStatus !== 'queued') return
+  queuedMessages.value = queuedMessages.value.filter(item => item.id !== turn.id)
+  if (editingQueueId.value === turn.id) cancelQueuedEdit()
 }
 
 function openDwsAuthorization() {
@@ -535,12 +688,15 @@ function savePrototypePlan() {
     startedAt: executionStartedAt.value, finishedAt: executionFinishedAt.value,
     attempt: executionAttempt.value, failedAttempts: failedAttempts.value,
     stoppedSteps: stoppedSteps.value, draft: prompt.value, followUps: followUps.value,
+    queuedMessages: queuedMessages.value,
     selectedExpertId: pendingExpertId.value, officialTemplate: officialTemplate.value, dwsStage: dwsStage.value,
     clarifications: clarifications.value, clarificationConfirmed: clarificationConfirmed.value, authorizationConfirmed: authorizationConfirmed.value,
+    initialAutomationRequest: initialAutomationRequest.value,
   } satisfies PrototypePlanSnapshot)
 }
-watch([planStatus, clarifications, clarificationConfirmed, authorizationConfirmed, executionStartedAt, executionFinishedAt, executionAttempt, failedAttempts, stoppedSteps, prompt, followUps, pendingExpertId, officialTemplate, dwsStage], savePrototypePlan, { deep: true, flush: 'sync' })
+watch([planStatus, clarifications, clarificationConfirmed, authorizationConfirmed, executionStartedAt, executionFinishedAt, executionAttempt, failedAttempts, stoppedSteps, prompt, followUps, queuedMessages, pendingExpertId, officialTemplate, dwsStage, initialAutomationRequest], savePrototypePlan, { deep: true, flush: 'sync' })
 onMounted(() => {
+  if (initialAutomationRequest.value) { savePrototypePlan(); return }
   if (isExpert.value && planStatus.value === 'running') {
     if (executionStartedAt.value === null) executionStartedAt.value = Date.now()
     // 回到正在执行的会话：转前台接管进度，不重新开始执行
@@ -576,7 +732,8 @@ onBeforeUnmount(() => {
             <img :src="image.dataUrl" :alt="image.name" /><span>{{ image.name }}</span>
           </button>
         </div>
-        <article class="answer">
+        <ConversationAutomationCard v-if="initialAutomationRequest" :request="initialAutomationRequest" :session-id="sessionId" request-key="initial" :subject-id="automationSubjectId" :subject-name="automationSubjectName" @pending-change="automationPending.initial = $event" />
+        <article v-else class="answer">
           <header class="answer-agent">
             <img
               :src="isExpert ? (selectedAgent?.avatarUrl || `${assetBase}assets/production-home/mascot-xiaoma.png`) : `${assetBase}assets/production-home/mascot-xiaoma.png`"
@@ -596,7 +753,7 @@ onBeforeUnmount(() => {
             :attempt="executionAttempt"
           />
           <p v-if="interjectedCount && planStatus === 'done'" class="interject-done" data-testid="interject-done">
-            <CheckCircle2 :size="13" />本轮结果已结合执行中收到的 {{ interjectedCount }} 条插话补充。
+            <CheckCircle2 :size="13" />本轮结果已结合任务中收到的 {{ interjectedCount }} 条插话。
           </p>
           <template v-if="isDwsAction">
             <TaskStallReminder v-if="isDwsAction" :task-id="sessionId" :title="title" :agent-name="expertName" :detail-url="'/PORTL/chat/' + encodeURIComponent(sessionId)" :state="dwsStage === 'auth' ? 'dws_auth' : dwsStage === 'confirm' ? 'awaiting_confirmation' : dwsStage" :progress-key="dwsStage" />
@@ -706,7 +863,7 @@ onBeforeUnmount(() => {
                     <p v-else-if="planStatus === 'awaiting_confirmation'">{{ authorizationKind }}前需要你确认，本次操作尚未执行。</p>
                     <p v-else-if="planStatus === 'unknown'">执行结果尚未核实，不能重复启动或显示成功。</p>
                     <p v-else-if="planStatus === 'failed'">资料读取暂时失败；保留本轮计划，可重试执行。</p>
-                    <p v-else-if="planStatus === 'superseded'">已被新计划替代，历史内容继续保留</p><p v-else-if="planStatus === 'cancelled'">已取消；重新执行请发送新请求</p><p v-else>模拟执行完成，以下展示文件产物的呈现方式</p>
+                    <p v-else-if="planStatus === 'superseded'">已被新计划替代，历史内容继续保留</p><p v-else-if="planStatus === 'cancelled'">任务已终止，当前会话不再接受回复</p><p v-else>模拟执行完成，以下展示文件产物的呈现方式</p>
                   </div>
                 </div>
                 <span class="plan-state" :class="planStatus">{{ planStateLabel }}</span>
@@ -875,8 +1032,10 @@ onBeforeUnmount(() => {
         </article>
         <template v-for="(turn, turnIndex) in followUps" :key="turn.id">
           <div class="user-row sent-follow-up" :id="`anchor-msg-${turnIndex + 1}`"><div class="user-message"><UserMessageBubble :text="turn.text" test-id="sent-follow-up" /><time class="message-time" :title="turn.time">{{turn.time}}</time><em v-if="turn.interjected" class="interject-tag" data-testid="interject-tag">执行中插入</em></div></div>
-          <p v-if="turn.interjected" class="interject-ack" :data-testid="'interject-ack-' + turn.id">已收到插话，当前任务继续执行；本条补充将在当前步骤结束后处理。</p>
-          <p class="follow-up-routing" data-testid="follow-up-expert">本轮专家：{{turn.expert}} · 历史回复保留原专家。</p>
+          <p v-if="turn.interjected" class="interject-ack" :class="{ 'interject-ack--unprocessed': turn.interjectStatus === 'unprocessed' }" :data-testid="'interject-ack-' + turn.id">{{ turn.interjectStatus === 'unprocessed' ? '任务已终止，本条插话未处理。' : '已收到插话，当前任务继续执行；本条补充将在当前步骤结束后处理。' }}</p>
+          <ConversationAutomationCard v-if="turn.automationRequest" :request="turn.automationRequest" :session-id="sessionId" :request-key="String(turn.id)" :subject-id="turn.expertId || dailyAssistant.id" :subject-name="turn.expert" @pending-change="automationPending[String(turn.id)] = $event" />
+          <p v-else-if="turn.automationSupplement" class="automation-supplement">已更新自动化配置，请核对后确认创建。</p>
+          <p v-else class="follow-up-routing" data-testid="follow-up-expert">本轮专家：{{turn.expert}} · 历史回复保留原专家。</p>
           <FollowUpPlan v-if="turn.usesExpert && !turn.interjected" :active="turn.id === followUps.at(-1)?.id && !['running','awaiting_clarification','awaiting_confirmation','unknown'].includes(planStatus)" :approval-mode="normalizedApprovalMode" :template-label="turn.templateLabel" :state-key="persistState ? sessionId + ':turn:' + turn.id : undefined" @running="followUpRunning = $event" @blocked="followUpBlocked = $event" @modify="input?.focus()" />
         </template>
       </div>
@@ -928,12 +1087,72 @@ onBeforeUnmount(() => {
 
     <div class="compact-composer">
       <ExpertMentionMenu v-if="mentionOpen" id="detail-expert-mentions" :experts="mentionResults" :total="mentionAllResults.length" :active-index="mentionIndex" :keyword="mentionKeyword" :has-more="mentionHasMore" @load-more="mention.loadMore" @select="mention.choose" @close="mentionOpen = false" @panel-press="mention.onPanelPress" />
+      <section v-if="queuedMessages.length" class="queued-message-list" data-testid="queued-message-list" aria-label="待发送消息队列">
+        <div class="queued-message-list__head">
+          <strong>待发送消息</strong>
+          <span>{{ queuedCount }} 条排队</span>
+        </div>
+        <article
+          v-for="(turn, queueIndex) in queuedMessages"
+          :key="turn.id"
+          class="queued-message"
+          :class="`queued-message--${turn.deliveryStatus}`"
+          :data-testid="`queued-message-${turn.id}`"
+        >
+          <GripVertical v-if="turn.deliveryStatus === 'queued'" :size="17" class="queued-message__grip" aria-hidden="true" />
+          <span v-else class="queued-message__grip" aria-hidden="true"></span>
+          <span class="queued-message__number">{{ queueIndex + 1 }}</span>
+          <div class="queued-message__content">
+            <template v-if="editingQueueId === turn.id && turn.deliveryStatus === 'queued'">
+              <textarea
+                v-model="queueEditingText"
+                :data-testid="`queue-edit-${turn.id}`"
+                aria-label="编辑排队消息"
+                rows="2"
+                @keydown.enter.exact.prevent="saveQueuedEdit(turn)"
+                @keydown.esc.prevent="cancelQueuedEdit"
+              />
+              <div class="queued-message__edit-actions">
+                <button type="button" @click="saveQueuedEdit(turn)">保存</button>
+                <button type="button" @click="cancelQueuedEdit">取消</button>
+              </div>
+            </template>
+            <p v-else>{{ turn.text }}</p>
+            <em class="queued-message__status" :data-testid="`queue-status-${turn.id}`">
+              {{ turn.deliveryStatus === 'queued' ? '排队中' : turn.deliveryStatus === 'started' ? '排队已开始' : turn.deliveryStatus === 'processed' ? '已处理' : '未处理' }}
+            </em>
+          </div>
+          <div class="queued-message__actions">
+            <button
+              v-if="turn.deliveryStatus === 'queued' && queueIndex > 0"
+              type="button"
+              title="上移"
+              aria-label="上移排队消息"
+              @click="moveQueuedMessage(queueIndex, -1)"
+            ><ArrowUp :size="15" /></button>
+            <button
+              v-if="turn.deliveryStatus === 'queued'"
+              type="button"
+              title="编辑"
+              aria-label="编辑排队消息"
+              @click="startEditingQueue(turn)"
+            ><Pencil :size="15" /></button>
+            <button
+              v-if="turn.deliveryStatus === 'queued'"
+              type="button"
+              title="删除"
+              aria-label="删除排队消息"
+              @click="removeQueuedMessage(turn)"
+            ><Trash2 :size="15" /></button>
+          </div>
+        </article>
+      </section>
       <div v-if="(isExpert || pendingExpertId) && !mentionOpen" class="template-tip ppt-skill-card" data-testid="ppt-template-skill">
         <span class="skill-icon"><Presentation :size="17" /></span>
         <span><strong>PPT 模板（技能待选型）</strong>{{ uploadedTemplateName ? uploadedTemplateName : '上传模板，演示预期入口；实际套用能力待验证' }}</span>
         <input ref="templateInput" class="visually-hidden" type="file" accept=".ppt,.pptx" @change="choosePptTemplate" />
         <button v-if="uploadedTemplateName" type="button" aria-label="移除PPT模板" @click="clearPptTemplate"><X :size="14" /></button>
-        <button type="button" :disabled="['running','awaiting_clarification','awaiting_confirmation','unknown'].includes(planStatus)||followUpRunning||followUpBlocked" @click="templateInput?.click()"><UploadCloud :size="14" />{{ uploadedTemplateName ? '更换' : '上传模板' }}</button>
+        <button type="button" :disabled="['running','awaiting_clarification','awaiting_confirmation','unknown','cancelled'].includes(planStatus)||followUpRunning||followUpBlocked" @click="templateInput?.click()"><UploadCloud :size="14" />{{ uploadedTemplateName ? '更换' : '上传模板' }}</button>
       </div>
       <div class="detail-input-line" data-testid="expert-inline-input">
         <ExpertTodoProgress v-if="isExpert && executionSteps.length" :steps="executionSteps" />
@@ -948,10 +1167,27 @@ onBeforeUnmount(() => {
         role="combobox" aria-autocomplete="list" :aria-expanded="mentionOpen" aria-controls="detail-expert-mentions" :aria-activedescendant="mentionOpen && mentionResults.length ? `detail-expert-mentions-${mentionIndex}` : undefined"
         ref="input"
         v-model="prompt"
-        :placeholder="pendingExpertId ? `向${pendingExpertName}描述下条消息的任务…` : placeholder"
+        :placeholder="planStatus === 'cancelled' ? '任务已终止，当前会话不可继续回复' : pendingExpertId ? `向${pendingExpertName}描述下条消息的任务…` : placeholder"
+        :disabled="planStatus === 'cancelled'"
         aria-label="继续对话"
         rows="1"
       />
+      </div>
+      <div v-if="runningSession" class="send-mode-control" role="group" aria-label="发送方式">
+        <button
+          type="button"
+          :class="{ 'is-active': sendMode === 'queue' }"
+          :aria-pressed="sendMode === 'queue'"
+          data-testid="send-mode-queue"
+          @click="sendMode = 'queue'"
+        ><strong>排队</strong><span>{{ queuedCount }} 条待发送</span></button>
+        <button
+          type="button"
+          :class="{ 'is-active': sendMode === 'interject' }"
+          :aria-pressed="sendMode === 'interject'"
+          data-testid="send-mode-interject"
+          @click="sendMode = 'interject'"
+        ><strong>插话</strong><span>当前步骤后处理</span></button>
       </div>
       <ApprovalModeControl v-if="isExpert" v-model="normalizedApprovalMode" />
       <button type="button" class="composer-globe-btn" aria-label="联网搜索" title="联网搜索">
@@ -960,8 +1196,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         aria-label="发送"
-        :title="prompt.trim() ? (planStatus === 'running' ? '发送（执行中插话）' : '发送') : '请输入内容'"
-        :disabled="!prompt.trim() || ['awaiting_clarification', 'awaiting_confirmation', 'unknown'].includes(planStatus) || followUpRunning || followUpBlocked"
+        :title="planStatus === 'cancelled' ? '任务已终止' : prompt.trim() ? `发送（${sendActionLabel}）` : '请输入内容'"
+        :disabled="sendingBlocked"
         @click="submitFollowUp"
       >
         <ArrowUp :size="16" />
@@ -1215,6 +1451,12 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: #34a853;
 }
+.interject-ack--unprocessed {
+  color: #a34d45;
+}
+.interject-ack--unprocessed::before {
+  background: #c45a51;
+}
 .interject-done {
   display: flex;
   align-items: center;
@@ -1230,6 +1472,147 @@ onBeforeUnmount(() => {
 .interject-done svg {
   flex: 0 0 13px;
   color: #c98a1e;
+}
+.queued-message-list {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: -2px 0 5px;
+  overflow: hidden;
+  border: 1px solid #cfe7f8;
+  border-radius: 11px;
+  background: #f5fbff;
+}
+.queued-message-list__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px 6px;
+  color: #54687c;
+  font-size: 11px;
+}
+.queued-message-list__head strong {
+  color: #25384c;
+  font-size: 12px;
+  font-weight: 600;
+}
+.queued-message {
+  display: grid;
+  grid-template-columns: 18px 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 7px 8px;
+  border-top: 1px solid #deedf8;
+}
+.queued-message__grip {
+  color: #aeb9c5;
+}
+.queued-message__number {
+  color: #2a4057;
+  font-size: 12px;
+  font-weight: 600;
+}
+.queued-message__content {
+  min-width: 0;
+}
+.queued-message__content p {
+  overflow: hidden;
+  margin: 0;
+  color: #384959;
+  font-size: 12px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queued-message__status {
+  display: inline-block;
+  margin-top: 2px;
+  color: #6b849a;
+  font-size: 10px;
+  font-style: normal;
+}
+.queued-message--unprocessed .queued-message__status {
+  color: #c45a51;
+}
+.queued-message__content textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  resize: vertical;
+  padding: 7px 8px;
+  border: 1px solid #b9d9ef;
+  border-radius: 6px;
+  background: #fff;
+  color: #263746;
+  font: 12px/1.5 inherit;
+}
+.queued-message__edit-actions {
+  display: flex;
+  gap: 5px;
+  margin-top: 5px;
+}
+.queued-message__edit-actions button,
+.queued-message__actions button {
+  display: flex;
+  width: auto;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: #5f7182;
+  font-size: 11px;
+}
+.queued-message__edit-actions button:first-child {
+  background: #1d6fd1;
+  color: #fff;
+}
+.queued-message__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.queued-message__actions button {
+  width: 24px;
+  padding: 0;
+}
+.queued-message__actions button:hover,
+.queued-message__edit-actions button:hover {
+  background: #e5f2fb;
+  color: #245f91;
+}
+.send-mode-control {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: #f1f3f5;
+}
+.send-mode-control button {
+  display: flex;
+  width: auto;
+  min-width: 78px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: #687482;
+}
+.send-mode-control button strong {
+  font-size: 11px;
+  font-weight: 600;
+}
+.send-mode-control button span {
+  font-size: 9px;
+  white-space: nowrap;
+}
+.send-mode-control button.is-active {
+  background: #fff;
+  color: #1d5f99;
+  box-shadow: 0 1px 3px rgba(30, 60, 90, 0.1);
 }
 /* 消息导航轨：贴右缘的一条窄轨，每条提问一个短横，悬停出预览卡。 */
 .anchor-rail {
@@ -1327,7 +1710,7 @@ onBeforeUnmount(() => {
   width: min(800px, calc(100% - 152px));
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: end;
   gap: 5px;
   padding: 12px 12px 9px;
@@ -1335,6 +1718,9 @@ onBeforeUnmount(() => {
   border-radius: 15px;
   background: #fff;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.06);
+}
+.compact-composer > .detail-input-line {
+  grid-column: 1 / -1;
 }
 .compact-composer textarea {
   height: 42px;
@@ -1353,6 +1739,10 @@ onBeforeUnmount(() => {
 .compact-composer > button:last-of-type {
   background: #111;
   color: #fff;
+}
+.compact-composer > .send-mode-control {
+  grid-column: 1 / 2;
+  justify-self: start;
 }
 .compact-composer button:disabled {
   background: #ddd;

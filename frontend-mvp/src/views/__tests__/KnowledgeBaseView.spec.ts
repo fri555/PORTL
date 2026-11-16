@@ -5,6 +5,7 @@ import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
+import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
 
 describe('KnowledgeBaseView source clone', () => {
   let wrapper: ReturnType<typeof mount>
@@ -104,9 +105,22 @@ describe('KnowledgeBaseView source clone', () => {
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
     await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
     await sidebar.get('button[aria-label="考勤管理制度_v3.pdf更多操作"]').trigger('click')
-    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '权限管理', '删除'])
+    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '移动', '权限管理', '删除'])
     await wrapper.get('[role="menuitem"][aria-label="预览"]').trigger('click')
     expect(wrapper.get('[data-testid="knowledge-file-preview"]').text()).toContain('考勤管理制度_v3.pdf')
+  })
+
+  it('keeps the current sidebar knowledge base visible while choosing a move target', async () => {
+    const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
+    await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
+    await sidebar.get('button[aria-label="人事制度更多操作"]').trigger('click')
+    await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+
+    expect(wrapper.getComponent(MoveFilesDialog).props('selections')).toEqual([
+      expect.objectContaining({ id: 'policy-hr', name: '人事制度', kind: 'folder' }),
+    ])
+    expect(sidebar.text()).toContain('集团制度知识库')
+    expect(sidebar.text()).toContain('人事制度')
   })
 
   it('matches the create, upload, and folder dialog copy and disabled states', async () => {

@@ -47,7 +47,7 @@ function taskTime(task: VideoTask) {
 async function openCreate(event: Event) {
   nameTrigger.value = event.currentTarget as HTMLElement
   name.value = `${props.meta.namePrefix}-${new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`.slice(0, 20)
-  if (['element-replace', 'speech-synthesis', 'video-generate'].includes(props.meta.operator)) { emit('create', name.value); return }
+  if (['element-replace', 'speech-synthesis', 'video-generate', 'audio-video-merge'].includes(props.meta.operator)) { emit('create', name.value); return }
   error.value = ''; creating.value = true
   await nextTick(); nameInput.value?.focus(); nameInput.value?.select()
 }

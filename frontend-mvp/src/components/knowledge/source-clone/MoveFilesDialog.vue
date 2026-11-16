@@ -41,6 +41,12 @@ const canSubmit = computed(
   () => Boolean(targetId.value) && (!needsSecondConfirm.value || acknowledged.value),
 )
 const previewSelections = computed(() => props.selections.slice(0, 6))
+const dialogTitle = computed(() => {
+  const kinds = new Set(props.selections.map((item) => item.kind))
+  if (kinds.size === 1 && kinds.has('folder')) return '移动文件夹'
+  if (kinds.size === 1 && kinds.has('file')) return '移动文件'
+  return '移动文件与文件夹'
+})
 
 function spaceLabel(space: MoveTargetOption['space']): string {
   return space === 'personal' ? '个人空间' : '公共空间'
@@ -82,7 +88,7 @@ function submit() {
       >
         <header class="dialog-header">
           <h2 :id="step === 'pick' ? 'move-pick-title' : 'move-confirm-title'">
-            {{ step === 'pick' ? '移动文件' : '确认移动' }}
+            {{ step === 'pick' ? dialogTitle : '确认移动' }}
           </h2>
           <button class="icon-button" type="button" aria-label="关闭移动弹窗" @click="emit('close')"><X :size="19" /></button>
         </header>

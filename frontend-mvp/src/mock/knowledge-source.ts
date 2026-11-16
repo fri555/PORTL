@@ -1,10 +1,10 @@
 import type { KnowledgeSpace, SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 
 const file = (id: string, name: string, owner: string, updatedAt: string, format: string, size: string): SourceKnowledgeNode =>
-  ({ id, name, kind: 'file', owner, updatedAt, format, size })
+  ({ id, name, kind: 'file', owner, updatedAt, uploadedAt: updatedAt, format, size })
 
 const folder = (id: string, name: string, owner: string, updatedAt: string, children: SourceKnowledgeNode[]): SourceKnowledgeNode =>
-  ({ id, name, kind: 'folder', owner, updatedAt, children })
+  ({ id, name, kind: 'folder', owner, updatedAt, uploadedAt: updatedAt, children })
 
 const leafNames = (nodes: SourceKnowledgeNode[]): string[] => nodes.flatMap((node) =>
   node.kind === 'file' ? [node.name] : leafNames(node.children ?? []),

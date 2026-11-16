@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRight, Clapperboard, Database, Image, LayoutGrid, LoaderCircle, Mic, Video } from 'lucide-vue-next'
+import { Archive, ChevronRight, Clapperboard, Database, Image, LayoutGrid, LoaderCircle, Mic, Video } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import VideoTaskList from '@/components/video-generation/VideoTaskList.vue'
 import StoryboardConfig from '@/components/video-generation/storyboard/StoryboardConfig.vue'
@@ -11,6 +11,7 @@ import ReverseResult from '@/components/video-generation/storyboard/ReverseResul
 import PromptConfig from '@/components/video-generation/prompt/PromptConfig.vue'
 import PromptResult from '@/components/video-generation/prompt/PromptResult.vue'
 import ImageMaterials from '@/components/video-generation/images/ImageMaterials.vue'
+import AssetLibrary from '@/components/video-generation/assets/AssetLibrary.vue'
 import DouyinHotVideo from '@/components/video-generation/DouyinHotVideo.vue'
 import ElementReplacementConfig from '@/components/video-generation/element-replace/config/ElementReplacementConfig.vue'
 import ElementReplacementResult from '@/components/video-generation/element-replace/result/ElementReplacementResult.vue'
@@ -20,6 +21,8 @@ import SpeechSynthesisProcessing from '@/components/video-generation/speech-synt
 import SpeechSynthesisResult from '@/components/video-generation/speech-synthesis/SpeechSynthesisResult.vue'
 import VideoGenerateConfig from '@/components/video-generation/video-generate/VideoGenerateConfig.vue'
 import VideoGenerateResult from '@/components/video-generation/video-generate/VideoGenerateResult.vue'
+import AudioVideoMergeConfig from '@/components/video-generation/audio-video-merge/AudioVideoMergeConfig.vue'
+import AudioVideoMergeResult from '@/components/video-generation/audio-video-merge/AudioVideoMergeResult.vue'
 import { normalizeSpeechInput, speechValidationMessage } from '@/composables/useSpeechSynthesis'
 import { videoCapabilities } from '@/mock/video-generation'
 import { advancePrototypeVideoQueue, enqueuePrototypeVideoTask, listVideoTasks, startPrototypeVideoQueue, updateQueuedPrototypeVideoTask, useVideoPrototype } from '@/composables/useVideoPrototype'
@@ -40,21 +43,22 @@ const section = computed(() => String(route.params.capability ?? 'capability-squ
 const isSquare = computed(() => section.value === 'capability-square')
 const isDouyin = computed(() => section.value === 'douyin-hot-video')
 const isMaterial = computed(() => section.value === 'image-generate')
-const isCapabilityArea = computed(() => !isDouyin.value && !isMaterial.value)
+const isAssetLibrary = computed(() => section.value === 'asset-library')
+const isCapabilityArea = computed(() => !isDouyin.value && !isMaterial.value && !isAssetLibrary.value)
 const capability = computed(() => videoCapabilities.find(item => item.operator === section.value))
 const view = computed(() => String(route.query.view ?? 'list'))
 const currentTask = computed(() => tasks.value.find(task => task.id === String(route.query.id) && task.operator === capability.value?.operator))
 const copySourceTask = computed(() => tasks.value.find(task => task.id === String(route.query.copyFrom) && task.operator === capability.value?.operator))
 const initialTaskName = computed(() => currentTask.value?.name ?? String(route.query.name ?? capability.value?.title ?? ''))
-const taskName = computed(() => ['element-replace', 'speech-synthesis', 'video-generate', 'prompt-generate'].includes(section.value) && view.value === 'config' && draftTaskName.value !== null ? draftTaskName.value : initialTaskName.value)
+const taskName = computed(() => ['element-replace', 'speech-synthesis', 'video-generate', 'prompt-generate', 'audio-video-merge'].includes(section.value) && view.value === 'config' && draftTaskName.value !== null ? draftTaskName.value : initialTaskName.value)
 const taskStatusLabels = computed(() => {
   const concise = ['element-replace', 'speech-synthesis'].includes(capability.value?.operator ?? '')
   return { draft: '草稿', queued: '排队中', processing: capability.value?.processingLabel ?? '处理中', completed: '已完成', failed: concise ? '失败' : '已失败', timeout: concise ? '超时' : '已超时' }
 })
 const taskStatusLabel = computed(() => currentTask.value ? taskStatusLabels.value[currentTask.value.status] : '')
 const operatorTasks = computed(() => tasks.value.filter(task => task.operator === capability.value?.operator))
-const configComponent = computed(() => section.value === 'video-generate' ? VideoGenerateConfig : section.value === 'speech-synthesis' ? SpeechSynthesisConfig : section.value === 'element-replace' ? ElementReplacementConfig : section.value === 'storyboard' ? StoryboardConfig : section.value === 'prompt-reverse' ? ReverseConfig : PromptConfig)
-const resultComponent = computed(() => section.value === 'video-generate' ? VideoGenerateResult : section.value === 'speech-synthesis' ? SpeechSynthesisResult : section.value === 'element-replace' ? ElementReplacementResult : section.value === 'storyboard' ? StoryboardResult : section.value === 'prompt-reverse' ? ReverseResult : PromptResult)
+const configComponent = computed(() => section.value === 'audio-video-merge' ? AudioVideoMergeConfig : section.value === 'video-generate' ? VideoGenerateConfig : section.value === 'speech-synthesis' ? SpeechSynthesisConfig : section.value === 'element-replace' ? ElementReplacementConfig : section.value === 'storyboard' ? StoryboardConfig : section.value === 'prompt-reverse' ? ReverseConfig : PromptConfig)
+const resultComponent = computed(() => section.value === 'audio-video-merge' ? AudioVideoMergeResult : section.value === 'video-generate' ? VideoGenerateResult : section.value === 'speech-synthesis' ? SpeechSynthesisResult : section.value === 'element-replace' ? ElementReplacementResult : section.value === 'storyboard' ? StoryboardResult : section.value === 'prompt-reverse' ? ReverseResult : PromptResult)
 function square() { router.push('/video-gen/capability-square') }
 function list() { router.push({ path: `/video-gen/${section.value}`, query: { from: 'capability-square' } }) }
 function setView(nextView: string, id?: string, name?: string) {
@@ -102,6 +106,10 @@ async function submit(input: Record<string, any>, configuredName?: string) {
     input = { ...nextInput, prototypeDemo: true }
   }
   if (capability.value.operator === 'video-generate') {
+    name = (configuredName ?? taskName.value).trim()
+    if (!name || name.length > 20) { ElMessage.error('请输入20个字符以内的任务名称'); return }
+  }
+  if (capability.value.operator === 'audio-video-merge') {
     name = (configuredName ?? taskName.value).trim()
     if (!name || name.length > 20) { ElMessage.error('请输入20个字符以内的任务名称'); return }
   }
@@ -183,6 +191,7 @@ onBeforeUnmount(() => { window.removeEventListener('tianma:video-sidebar', toggl
         <button :class="{ active: isDouyin }" @click="router.push('/video-gen/douyin-hot-video')"><Clapperboard :size="16" />爆款发现</button>
         <button :class="{ active: isCapabilityArea }" @click="square"><LayoutGrid :size="16" />能力广场</button>
         <button :class="{ active: isMaterial }" @click="router.push('/video-gen/image-generate')"><Database :size="16" />素材库</button>
+        <button :class="{ active: isAssetLibrary }" @click="router.push('/video-gen/asset-library')"><Archive :size="16" />资产库</button>
       </nav>
     </aside>
     <main class="video-surface">
@@ -190,13 +199,14 @@ onBeforeUnmount(() => { window.removeEventListener('tianma:video-sidebar', toggl
         <h1>能力广场</h1>
         <div class="capability-grid">
           <button v-for="item in videoCapabilities" :key="item.operator" class="capability-card" :data-testid="`capability-${item.operator}`" @click="router.push({ path: `/video-gen/${item.operator}`, query: { from: 'capability-square' } })">
-            <div class="capability-card__head"><span class="capability-card__icon"><Image v-if="item.operator === 'image-generate'" :size="20" /><Mic v-else-if="item.operator === 'speech-synthesis'" :size="20" /><Video v-else :size="20" /></span><strong>{{ item.title }}</strong><span class="capability-card__tag">{{ ['speech-synthesis', 'element-replace'].includes(item.operator) ? '原型演示' : '在线体验' }}</span></div>
+            <div class="capability-card__head"><span class="capability-card__icon"><Image v-if="item.operator === 'image-generate'" :size="20" /><Mic v-else-if="item.operator === 'speech-synthesis'" :size="20" /><Video v-else :size="20" /></span><strong>{{ item.title }}</strong><span class="capability-card__tag">{{ ['speech-synthesis', 'element-replace', 'audio-video-merge'].includes(item.operator) ? '原型演示' : '在线体验' }}</span></div>
             <p>{{ item.description }}</p>
           </button>
         </div>
       </section>
       <DouyinHotVideo v-else-if="isDouyin" />
       <ImageMaterials v-else-if="section === 'image-generate'" />
+      <AssetLibrary v-else-if="isAssetLibrary" />
       <template v-else-if="capability">
         <header class="video-breadcrumb"><button @click="square">能力广场</button><ChevronRight :size="12" /><button v-if="view !== 'list'" @click="list">{{ capability.title }}</button><span v-else>{{ capability.title }}</span><template v-if="view !== 'list'"><ChevronRight :size="12" /><strong>{{ taskName }}</strong><span v-if="currentTask" class="video-status">{{ taskStatusLabel }}</span></template></header>
         <VideoTaskList v-if="view === 'list'" :key="section" class="video-content" :meta="capability" :tasks="operatorTasks" @create="create" @view="open" @copy="copyTask" @remove="deleteTask" />

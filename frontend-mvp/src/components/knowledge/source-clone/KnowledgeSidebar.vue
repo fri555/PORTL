@@ -21,7 +21,7 @@ import type {
 } from '@/types/knowledge-source'
 
 type KnowledgeTarget = SourceKnowledgeBase | SourceKnowledgeNode
-type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete'
+type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete'
 const actionLabels: Record<SidebarNodeAction, string> = {
   folder: '新建文件夹',
   document: '新建文档',
@@ -30,12 +30,13 @@ const actionLabels: Record<SidebarNodeAction, string> = {
   preview: '预览',
   'edit-document': '编辑文档',
   rename: '重命名',
+  move: '移动',
   permission: '权限管理',
   delete: '删除',
 }
 const knowledgeBaseActions: SidebarNodeAction[] = ['rename', 'folder', 'upload', 'import', 'permission', 'delete']
-const folderActions: SidebarNodeAction[] = ['rename', 'upload', 'import', 'permission', 'delete']
-const fileActions: SidebarNodeAction[] = ['preview', 'permission', 'delete']
+const folderActions: SidebarNodeAction[] = ['rename', 'move', 'upload', 'import', 'permission', 'delete']
+const fileActions: SidebarNodeAction[] = ['preview', 'move', 'permission', 'delete']
 
 const props = defineProps<{
   open: boolean

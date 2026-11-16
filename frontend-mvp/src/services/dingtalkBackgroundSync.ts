@@ -59,7 +59,7 @@ export async function checkDingTalkDocumentUpdate(
       await gateway.refreshReferences({ localFileId: file.id, agentIds: referencedAgentIds, contentHash: exported.contentHash })
     }
     return {
-      file: { ...file, content: exported.content, updatedAt: checkedAt },
+      file: { ...file, content: exported.content, uploadedAt: file.uploadedAt ?? file.updatedAt, updatedAt: checkedAt },
       mapping: { ...next, status: '成功', failureReason: undefined, lastSuccessfulModifiedAt: metadata.modifiedAt,
         lastSuccessfulContentHash: exported.contentHash, contentResult: '已更新', referenceRefreshResult: referencedAgentIds.length ? '已刷新' : '无引用' },
     }

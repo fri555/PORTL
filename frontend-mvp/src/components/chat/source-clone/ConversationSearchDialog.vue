@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { ChevronDown, MessageSquareText, Search, X } from 'lucide-vue-next'
 import { expertAgents } from '@/utils/expertPrototypeStore'
 import { dailyAssistant } from '@/mock/agents'
+import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
+import { EMPTY_CUSTOM_RANGE, matchesRange, type QuickRange } from '@/utils/dateRange'
 
 type SearchItem = {
   id: string
@@ -14,12 +16,14 @@ type SearchItem = {
   sender: string
   excerpt: string
   date: string
+  timestamp: string
 }
 
 const emit = defineEmits<{ close: []; open: [sessionId: string, messageId?: string] }>()
 const query = ref('')
 const visibleCount = ref(20)
-const historyExpanded = ref(false)
+const timeFilter = ref<QuickRange>('all')
+const customRange = ref({ ...EMPTY_CUSTOM_RANGE })
 
 // 级联筛选
 const filterCategory = ref('')
@@ -63,6 +67,7 @@ const baseResults: SearchItem[] = [
     excerpt:
       '电脑、文件、夜虎辅助人物布局：中间场景插画，上方标题，下方功能区。会议相关内容需要整理成清晰结论和后续行动。',
     date: '9月15日 23:05',
+    timestamp: '2026-09-15 23:05',
   },
   {
     id: 'msg-2',
@@ -75,6 +80,7 @@ const baseResults: SearchItem[] = [
     excerpt:
       '知识润色邮件，整理会议内容、搭建汇报与方案框架，告诉小智你要写给谁、解决什么问题、希望什么语气。',
     date: '9月15日 23:05',
+    timestamp: '2026-09-15 23:05',
   },
   {
     id: 'msg-3',
@@ -86,6 +92,7 @@ const baseResults: SearchItem[] = [
     sender: '我',
     excerpt: '预约下周二专项培训会议，提前锁定培训排期，负责人朝暮，5.2 同步更新智能体介绍文档。',
     date: '9月8日 21:03',
+    timestamp: '2026-09-08 21:03',
   },
   {
     id: 'msg-4',
@@ -97,6 +104,7 @@ const baseResults: SearchItem[] = [
     sender: '数据分析师',
     excerpt: '会议摘要、穿戴式 AI 交互设备、AI 智能眼镜与竞品资料需要形成统一的分析报告。',
     date: '9月8日 15:08',
+    timestamp: '2026-09-08 15:08',
   },
 ]
 const recentResults: SearchItem[] = Array.from({ length: 24 }, (_, index) => ({
@@ -104,15 +112,17 @@ const recentResults: SearchItem[] = Array.from({ length: 24 }, (_, index) => ({
   id: `recent-${index + 1}`,
   message: `recent-message-${index + 1}`,
   date: index < 4 ? baseResults[index]!.date : `8月${28 - (index % 20)}日 ${String(20 - (index % 8)).padStart(2, '0')}:0${index % 6}`,
+  timestamp: index < 4 ? baseResults[index]!.timestamp : `2026-08-${String(28 - (index % 20)).padStart(2, '0')} ${String(20 - (index % 8)).padStart(2, '0')}:0${index % 6}`,
 }))
 const olderResults: SearchItem[] = Array.from({ length: 20 }, (_, index) => ({
-  ...baseResults[index % baseResults.length]!, id: `older-${index + 1}`, message: `older-message-${index + 1}`, date: `6月${28 - (index % 20)}日`,
+  ...baseResults[index % baseResults.length]!, id: `older-${index + 1}`, message: `older-message-${index + 1}`, date: `6月${28 - (index % 20)}日`, timestamp: `2026-06-${String(28 - (index % 20)).padStart(2, '0')} 09:00`,
 }))
-const results = computed(() => historyExpanded.value ? [...recentResults, ...olderResults] : recentResults)
+const results = [...recentResults, ...olderResults]
 
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase()
-  return results.value.filter((item) => {
+  return results.filter((item) => {
+    if (!matchesRange(item.timestamp, timeFilter.value, customRange.value)) return false
     if (keyword && !`${item.title}${item.excerpt}`.toLowerCase().includes(keyword)) return false
     if (filterCategory.value) {
       const cat = agentTree.value.find(c => c.label === filterCategory.value)
@@ -135,11 +145,10 @@ function onResultsScroll(event: Event) {
   const el = event.currentTarget as HTMLElement
   if (canLoadPage.value && el.scrollTop + el.clientHeight >= el.scrollHeight - 48) visibleCount.value += 20
 }
-function loadOlder() {
-  historyExpanded.value = true
+function loadMore() {
   visibleCount.value += 20
 }
-watch([query, filterCategory, filterAgent], () => { visibleCount.value = 20; historyExpanded.value = false })
+watch([query, filterCategory, filterAgent, timeFilter, customRange], () => { visibleCount.value = 20 }, { deep: true })
 
 function excerptData(text: string) {
   const keyword = query.value.trim()
@@ -223,6 +232,7 @@ function excerptData(text: string) {
             </div>
           </div>
         </div>
+        <DateRangeFilter v-model="timeFilter" v-model:range="customRange" label="消息时间" />
         <span>{{ filtered.length }} 条结果</span>
       </div>
 
@@ -238,7 +248,7 @@ function excerptData(text: string) {
           <span class="result-copy">
             <span class="result-title"
               ><b>{{ item.title }}</b
-              ><time>{{ item.date }}</time></span
+              ><time :datetime="item.timestamp" :title="item.timestamp">{{ item.date }}</time></span
             >
             <span class="result-excerpt">
               <span v-if="excerptData(item.excerpt).leading">…</span><template v-for="(segment, index) in excerptData(item.excerpt).segments" :key="index"><mark v-if="segment.matched">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span></template><span v-if="excerptData(item.excerpt).trailing">…</span>
@@ -246,7 +256,7 @@ function excerptData(text: string) {
           </span>
         </button>
         <p v-if="!filtered.length" class="empty">没有找到符合筛选条件的消息</p>
-        <button v-if="filtered.length && !canLoadPage && !historyExpanded" type="button" class="load-more" aria-label="查看3个月前的消息" @click="loadOlder">查看 3 个月前的消息</button>
+        <button v-if="canLoadPage" type="button" class="load-more" aria-label="加载更多消息" @click="loadMore">加载更多消息</button>
       </div>
     </section>
   </div>
@@ -265,6 +275,8 @@ function excerptData(text: string) {
   font-family: system-ui, 'PingFang SC', sans-serif;
 }
 .search-panel {
+  display: flex;
+  flex-direction: column;
   width: min(800px, calc(100vw - 40px));
   height: min(720px, calc(100vh - 72px));
   overflow: hidden;
@@ -325,6 +337,7 @@ function excerptData(text: string) {
   display: flex;
   align-items: center;
   gap: 9px;
+  flex-wrap: wrap;
   padding: 0 24px 12px;
 }
 .filters select,
@@ -365,6 +378,8 @@ function excerptData(text: string) {
   font-size: 12px;
 }
 .results {
+  flex: 1;
+  min-height: 0;
   max-height: 620px;
   overflow: auto;
   padding: 2px 22px 20px;
