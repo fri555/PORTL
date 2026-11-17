@@ -29,26 +29,36 @@ describe('video prototype complete flow', () => {
     expect(wrapper.get('.list-header h1').text()).toBe('爆款发现')
     wrapper.unmount()
   })
-  it('opens the integrated asset library in the current PORTL frame with a complete list mode', async () => {
+  it('restores the previous asset library grid as the default and keeps the comparison list as a secondary view', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     expect(wrapper.find('[data-testid="asset-library"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('资产库')
+    expect(wrapper.text()).toContain('统一管理视频、脚本、镜头、直播切片与图片资产')
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('镜头库')
+    expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(4)
+    expect(wrapper.get('[data-testid="asset-card"]').text()).toContain('AI 视频理解')
+    expect(wrapper.find('.asset-card__summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="asset-card"]').text()).not.toContain('水流冲在冲锋衣表面')
+    expect(wrapper.get('select[aria-label="授权状态"]').text()).toContain('授权：全部')
+    expect(wrapper.get('select[aria-label="标签筛选"]').text()).toContain('标签：全部')
+
+    await wrapper.get('button[aria-label="列表模式"]').trigger('click')
     expect(wrapper.find('[data-testid="asset-list"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid="asset-list-heading"]').map(item => item.text())).toEqual([
       '名称',
       '类型',
       '素材星级',
       '大小',
+      '关联货号',
       '品牌',
       '分类',
-      '审核状态',
-      'AI 状态',
       '创建人',
       '创建时间',
       '更新时间',
     ])
     expect(wrapper.findAll('[data-testid="asset-row"]').length).toBeGreaterThan(4)
+    expect(wrapper.get('[data-testid="asset-row"]').findAll(':scope > span')).toHaveLength(10)
     wrapper.unmount()
   })
   it('uses a tree directory picker and categorized multi-select tags in the upload flow', async () => {
@@ -59,14 +69,30 @@ describe('video prototype complete flow', () => {
     expect(dialog.get('[data-testid="asset-upload-file"]').attributes('accept')).toContain('.avi')
     expect(dialog.text()).toContain('关联货号')
     expect(dialog.text()).not.toContain('关联商品')
-    expect(dialog.get('[data-testid="asset-reference-field"]').text()).toContain('选填')
-    expect(dialog.get('[data-testid="asset-description-field"]').text()).toContain('选填')
-    await dialog.get('[data-testid="open-directory-picker"]').trigger('click')
+    const itemCodeField = dialog.get('[data-testid="asset-item-code-field"]')
+    expect(itemCodeField.text()).toContain('*')
+    expect(itemCodeField.get('input').attributes('placeholder')).toBe('输入货号，多个货号；间隔')
+    const authorizationDuration = dialog.get('[data-testid="asset-authorization-duration-field"]')
+    expect(authorizationDuration.text()).toContain('授权时长')
+    expect((authorizationDuration.get('select').element as HTMLSelectElement).value).toBe('永久有效')
+    expect(dialog.find('[data-testid="asset-reference-field"]').exists()).toBe(false)
+    const visibility = dialog.get('[data-testid="asset-visibility-field"]')
+    expect((visibility.get('select').element as HTMLSelectElement).value).toBe('永久可见')
+    expect(dialog.get('[data-testid="asset-description-field"]').text()).not.toContain('选填')
+
+    await authorizationDuration.get('select').setValue('限时有效')
+    await visibility.get('select').setValue('7 天')
+    await dialog.get('button[aria-label="关闭上传弹窗"]').trigger('click')
+    await wrapper.get('[data-testid="open-asset-upload"]').trigger('click')
+    const resetDialog = wrapper.get('[role="dialog"][aria-label="上传镜头"]')
+    expect((resetDialog.get('[data-testid="asset-authorization-duration-field"] select').element as HTMLSelectElement).value).toBe('永久有效')
+    expect((resetDialog.get('[data-testid="asset-visibility-field"] select').element as HTMLSelectElement).value).toBe('永久可见')
+    await resetDialog.get('[data-testid="open-directory-picker"]').trigger('click')
     const directory = wrapper.get('[role="dialog"][aria-label="选择上传目录"]')
     expect(directory.findAll('[role="treeitem"]').map(item => item.text())).toContain('冲锋衣系列')
     await directory.findAll('[role="treeitem"]').find(item => item.text().includes('冲锋衣系列'))!.trigger('click')
     await directory.get('[data-testid="confirm-directory"]').trigger('click')
-    await dialog.get('[data-testid="open-tag-picker"]').trigger('click')
+    await resetDialog.get('[data-testid="open-tag-picker"]').trigger('click')
     const tags = wrapper.get('[role="dialog"][aria-label="添加标签"]')
     expect(tags.findAll('[data-testid="tag-group-title"]').map(item => item.text())).toEqual(['用途', '业务', '场景', '品类', '平台'])
     await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '户外')!.trigger('click')
@@ -74,8 +100,8 @@ describe('video prototype complete flow', () => {
     await tags.get('[data-testid="custom-tag-input"]').setValue('冰水实测')
     await tags.get('[data-testid="add-custom-tag"]').trigger('click')
     await tags.get('[data-testid="confirm-tags"]').trigger('click')
-    expect(dialog.get('[data-testid="selected-tags"]').text()).toContain('户外')
-    expect(dialog.get('[data-testid="selected-tags"]').text()).toContain('冰水实测')
+    expect(resetDialog.get('[data-testid="selected-tags"]').text()).toContain('户外')
+    expect(resetDialog.get('[data-testid="selected-tags"]').text()).toContain('冰水实测')
     wrapper.unmount()
   })
   it('submits a supported video into the inherited review queue without exposing review actions', async () => {
@@ -95,41 +121,148 @@ describe('video prototype complete flow', () => {
     await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '可复用素材')!.trigger('click')
     await tags.get('[data-testid="confirm-tags"]').trigger('click')
     await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
+    expect(dialog.get('.form-error').text()).toContain('关联货号')
+    await dialog.get('[data-testid="asset-item-code-field"] input').setValue('PL-JF-2026-1103；PL-JF-2026-1104')
+    await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
     expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
-    const row = wrapper.findAll('[data-testid="asset-row"]').find(item => item.text().includes('冰水防水实测'))!
-    expect(row.text()).toContain('审核中')
+    const card = wrapper.findAll('[data-testid="asset-card"]').find(item => item.text().includes('冰水防水实测'))!
+    expect(card.text()).toContain('审核中')
     expect(wrapper.find('[data-testid="review-asset"]').exists()).toBe(false)
+    await card.trigger('click')
+    const drawer = wrapper.get('[role="dialog"][aria-label="镜头详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
+      '关联内容',
+      '基础信息',
+      '镜头库属性',
+      '标签',
+      '授权状态',
+    ])
+    expect(drawer.get('[data-testid="empty-relations"]').text()).toBe('暂无关联关系')
+    expect(drawer.text()).toContain('镜号')
+    expect(drawer.text()).toContain('待识别')
+    expect(drawer.text()).toContain('授权时长')
+    expect(drawer.text()).toContain('永久有效')
+    expect(drawer.text()).toContain('可见保护期')
+    expect(drawer.text()).toContain('永久可见')
     wrapper.unmount()
   })
-  it('keeps video detail fields aligned with the original asset prototype and labels every information source', async () => {
+  it('keeps video detail fields aligned with the latest asset prototype and labels every information source', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('视频库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-row"]')[0]!.trigger('click')
+    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
     const drawer = wrapper.get('[role="dialog"][aria-label="视频详情"]')
+    expect(drawer.find('[data-testid="detail-preview"]').exists()).toBe(true)
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
       '关联内容',
       '基础信息',
       '视频库属性',
-      'AI 识别内容',
       '标签',
       '授权状态',
     ])
-    const requiredFields = [
-      '视频类型', '关联脚本（含版本）', '镜头组成', '引用素材', '制作方式', '母带关系', '时长',
-      '分辨率 / 比例', '视频用途', '视频封面', '字幕 / 工程文件', '形状', '比例', '帧率',
-      '人物来源', '出镜人物', '配音来源', '命名编号', '台词内容', '画面关键帧', '画面文字',
-      '生成提示词', '负向提示词', '生成参数', '提示词来源', '生成任务号', '是否可商用', '素材描述',
-      '可见保护期', '开放日期', '内容类型', '归属库', '归属文件夹', '审核状态', '格式 / 大小',
-      '关联货号', '适用平台', '创建人 / 创建时间', '授权来源',
-    ]
-    requiredFields.forEach(label => expect(drawer.text()).toContain(label))
     const relationLabels = drawer.findAll('[data-testid="relation-field"]').map(item => item.get('[data-testid="field-label"]').text())
-    expect(relationLabels).toEqual(['关联脚本（含版本）', '镜头组成', '引用素材', '母带关系', '出镜人物'])
+    expect(relationLabels).toEqual(['关联脚本', '镜头组成', '引用素材', '出镜人物', '母带'])
     const propertyLabels = drawer.findAll('[data-testid="detail-field"]').map(item => item.get('[data-testid="field-label"]').text())
-    relationLabels.forEach(label => expect(propertyLabels).not.toContain(label))
+    expect(propertyLabels).toEqual([
+      '内容类型', '归属库', '归属文件夹', '审核状态', '格式 / 大小', '时长', '比例', '关联货号', '适用平台', '创建人',
+      '视频类型', '制作方式', '时长', '分辨率 / 比例', '视频用途', '视频封面', '字幕 / 工程文件', '帧率',
+      '人物来源', '配音来源', '命名编号', '台词内容（分段时间轴）', '画面关键帧（按镜头）',
+      '画面文字（字幕·卖点·价格）', '生成提示词', '负向提示词', '生成参数', '提示词来源',
+      '是否可商用', '素材描述', '可见保护期', '开放日期', '状态', '授权来源', '说明',
+    ])
     expect(new Set(drawer.findAll('[data-testid="field-source"]').map(item => item.text()))).toEqual(new Set(['（上传填写）', '（系统识别）', '（AI识别）', '（关联引用）']))
     expect(drawer.findAll('[data-testid="detail-field"],[data-testid="relation-field"]').every(item => item.find('[data-testid="field-source"]').exists())).toBe(true)
+    expect(drawer.findAll('.relation-list [data-testid="field-source"]').every(item => item.text() === '（关联引用）')).toBe(true)
     expect(drawer.text()).not.toContain('关联商品 / SPU')
+    wrapper.unmount()
+  })
+  it('shows the complete reference detail structure and fields for a mirror asset', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    const drawer = wrapper.get('[role="dialog"][aria-label="镜头详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
+      '关联内容',
+      '基础信息',
+      '镜头库属性',
+      '标签',
+      '授权状态',
+    ])
+    expect(drawer.findAll('[data-testid="relation-field"]').map(item => item.get('[data-testid="field-label"]').text())).toEqual([
+      '所属脚本',
+      '引用素材',
+    ])
+    const labels = drawer.findAll('[data-testid="detail-field"]').map(item => item.get('[data-testid="field-label"]').text())
+    expect(labels).toEqual([
+      '内容类型', '归属库', '归属文件夹', '审核状态', '格式 / 大小', '时长', '关联货号', '创建人',
+      '镜号', '实际时长', '景别', '运镜', '画面描述', '实现方式',
+      '口播文案（说话人·分段时间轴）', '字幕文案（画面内嵌）', '音效（AI 识别）', 'BGM（AI 识别）',
+      '生成提示词', '可复用标记', '状态', '授权来源',
+    ])
+    expect(drawer.text()).toContain('00:00–00:03')
+    expect(drawer.text()).toContain('防水 10000mm')
+    wrapper.unmount()
+  })
+  it('uses the shared complete detail structure for scripts and live clips', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('脚本库'))!.trigger('click')
+    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    let drawer = wrapper.get('[role="dialog"][aria-label="脚本详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
+      '关联内容', '基础信息', '脚本库属性', '标签', '授权状态',
+    ])
+    expect(drawer.text()).toContain('脚本族')
+    expect(drawer.text()).toContain('是否当前版本')
+    expect(drawer.text()).toContain('结构分段')
+    expect(drawer.text()).toContain('脚本正文')
+    expect(drawer.text()).toContain('镜头清单')
+    expect(drawer.text()).toContain('产出视频')
+
+    await drawer.get('button[aria-label="关闭详情"]').trigger('click')
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('直播切片库'))!.trigger('click')
+    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    drawer = wrapper.get('[role="dialog"][aria-label="直播切片详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
+      '关联内容', '基础信息', '直播切片库属性', '标签', '授权状态',
+    ])
+    expect(drawer.text()).toContain('母带时间码')
+    expect(drawer.text()).toContain('关联段落号')
+    expect(drawer.text()).toContain('口播文案（说话人·分段时间轴）')
+    expect(drawer.text()).toContain('转写脚本')
+    wrapper.unmount()
+  })
+  it('shows AIGC provenance and complete image fields for image details', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('图片库'))!.trigger('click')
+    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    const drawer = wrapper.get('[role="dialog"][aria-label="图片详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
+      '生成来源', '关联内容', '基础信息', '图片库属性', '标签', '授权状态',
+    ])
+    expect(drawer.text()).toContain('T-88231')
+    expect(drawer.text()).toContain('DreamEngine v3')
+    expect(drawer.text()).toContain('负向提示词')
+    expect(drawer.text()).toContain('模特来源')
+    expect(drawer.text()).toContain('OCR 文本')
+    expect(drawer.text()).toContain('开放日期')
+    wrapper.unmount()
+  })
+  it('shows the generation source section only for an AIGC video', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('视频库'))!.trigger('click')
+    await wrapper.findAll('[data-testid="asset-card"]')[3]!.trigger('click')
+    const drawer = wrapper.get('[role="dialog"][aria-label="视频详情"]')
+    expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())[0]).toBe('生成来源')
+    const generationField = drawer.find('[data-testid="generation-field"]')
+    expect(generationField.get('[data-testid="field-label"]').text()).toBe('生成任务')
+    expect(generationField.get('[data-testid="field-source"]').text()).toBe('（系统识别）')
+    expect(generationField.text()).toContain('T-88510')
+    expect(generationField.text()).toContain('MotionCraft v2')
+    const details = drawer.findAll('[data-testid="detail-field"]')
+    const detailValue = (label: string) => details.find(item => item.get('[data-testid="field-label"]').text() === label)!.get('dd').text()
+    expect(detailValue('格式 / 大小')).toBe('AVI · 32 MB')
+    expect(detailValue('时长')).toBe('00:15')
+    expect(detailValue('比例')).toBe('1:1')
+    expect(drawer.text()).toContain('M-1001 · 连帽卫衣男款-正面白底视图')
+    expect(drawer.text()).not.toContain('V-3001 · 冲锋衣开箱-母带-3min')
     wrapper.unmount()
   })
   it('creates a storyboard task, completes the demo and restores the task in its list', async () => {
@@ -168,25 +301,31 @@ describe('video prototype complete flow', () => {
     expect(wrapper.findComponent({ name: 'AudioVideoMergeConfig' }).exists()).toBe(true)
     expect(wrapper.text()).toContain('MP4、MOV、MKV、AVI、WEBM、M4V')
     expect(wrapper.text()).toContain('MP3、WAV、AAC、M4A、FLAC、OGG')
+    expect(wrapper.text()).not.toContain('从资产库选择')
+    expect(wrapper.get('[data-testid="fill-merge-mock"]').text()).toContain('填充 Mock 数据')
     expect((wrapper.get('input[aria-label="最大倍速"]').element as HTMLInputElement).value).toBe('1.25')
     expect(wrapper.get('[role="radiogroup"][aria-label="时长调整对象"] [aria-pressed="true"]').text()).toBe('调整音频')
 
     await wrapper.get('form.merge-config').trigger('submit')
     expect(wrapper.get('[role="alert"]').text()).toContain('请至少添加 1 个视频素材')
-    await wrapper.get('[data-testid="add-demo-video"]').trigger('click')
-    await wrapper.get('[data-testid="add-demo-audio"]').trigger('click')
+    await wrapper.get('[data-testid="fill-merge-mock"]').trigger('click')
+    expect((wrapper.get('input[aria-label="任务名称"]').element as HTMLInputElement).value).toBe('音视频合成演示')
+    expect(wrapper.get('[data-testid="merge-video-list"]').findAll('li')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="merge-audio-list"]').findAll('li')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="merge-video-list"]').text()).toContain('城市运动开场.mp4')
+    expect(wrapper.get('[data-testid="merge-audio-list"]').text()).toContain('活力旁白.mp3')
     await wrapper.get('input[aria-label="最大倍速"]').setValue('3.05')
     await wrapper.get('form.merge-config').trigger('submit')
     expect(wrapper.get('[role="alert"]').text()).toContain('最大倍速需在 1.00～3.00 之间')
     await wrapper.get('input[aria-label="最大倍速"]').setValue('1.25')
-    expect(wrapper.get('[data-testid="merge-video-list"]').text()).toContain('城市运动镜头.mp4')
-    expect(wrapper.get('[data-testid="merge-audio-list"]').text()).toContain('活力旁白.mp3')
 
     await wrapper.get('form.merge-config').trigger('submit'); await flushPromises()
     expect(listVideoTasks()[0]).toMatchObject({ operator: 'audio-video-merge', status: 'processing' })
     await wrapper.findAll('button').find(button => button.text() === '查看演示结果')!.trigger('click'); await flushPromises()
     expect(wrapper.findComponent({ name: 'AudioVideoMergeResult' }).exists()).toBe(true)
-    expect(wrapper.text()).toContain('城市运动镜头.mp4')
+    expect(wrapper.get('[data-testid="merge-result-parameters"]').attributes('open')).toBeUndefined()
+    expect(wrapper.get('[data-testid="merge-result-parameters"] summary').text()).toContain('生成参数')
+    expect(wrapper.text()).toContain('城市运动开场.mp4')
     expect(wrapper.text()).toContain('活力旁白.mp3')
     wrapper.unmount()
   })

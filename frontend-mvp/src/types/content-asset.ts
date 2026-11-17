@@ -2,6 +2,8 @@ export type AssetCategory = '视频库' | '脚本库' | '镜头库' | '直播切
 
 export type AssetFieldSource = '上传填写' | '系统识别' | 'AI识别' | '关联引用'
 
+export type AssetAuthorizationStatus = '授权生效中' | '永久授权' | '即将到期' | '授权已过期' | '无需授权'
+
 export interface AssetDetailField {
   label: string
   value: string
@@ -25,6 +27,7 @@ export interface ContentAsset {
   classification: string
   auditStatus: '已通过' | '审核中' | '已驳回'
   aiStatus: '已识别' | '识别中' | '等待识别' | '无需识别'
+  authorizationStatus: AssetAuthorizationStatus
   creator: string
   createdAt: string
   updatedAt: string
