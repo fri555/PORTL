@@ -4,7 +4,11 @@ import PromptConfig from '../PromptConfig.vue'
 import { saveVideoTask } from '@/composables/useVideoPrototype'
 
 async function addFiles(wrapper: ReturnType<typeof mount>, files: File[]) {
-  const input = wrapper.get('input[type="file"]')
+  // 本地上传入口已收敛到素材管理抽屉：先开抽屉（幂等），再操作抽屉内的 file input
+  if (!wrapper.find('[data-testid="material-drawer"]').exists()) {
+    await wrapper.get('[data-testid="asset-drawer-open"]').trigger('click')
+  }
+  const input = wrapper.get('[data-testid="material-drawer"] input[type="file"]')
   Object.defineProperty(input.element, 'files', { configurable: true, value: files })
   await input.trigger('change')
   await flushPromises()
@@ -89,7 +93,7 @@ describe('PromptConfig', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('10MB')
     await addFiles(wrapper, [new File(['image'], 'sc_snow.png', { type: 'image/png' })])
     expect(wrapper.findAll('[data-testid="reference-row"]')).toHaveLength(1)
-    expect(wrapper.get('img').attributes('src')).toMatch(/^data:image\/png/)
+    expect(wrapper.get('[data-testid="reference-row"] img').attributes('src')).toMatch(/^data:image\/png/)
     await wrapper.get('button[aria-label="移除参考图 1"]').trigger('click')
     expect(wrapper.findAll('[data-testid="reference-row"]')).toHaveLength(0)
   })
@@ -183,5 +187,63 @@ describe('PromptConfig', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.emitted('submit')).toBeUndefined()
     expect(wrapper.get('[role="alert"]').text()).toContain('重复')
+  })
+
+  // 线上实测：三颗入口共位于「创作需求」标题同一行右侧，顺序与视频生成页保持一致
+  it('keeps the three import entries on the requirement heading row in order', async () => {
+    const wrapper = mount(PromptConfig, {
+      props: {
+        initialData: {
+          references: [{ name: 'sc_snow', uri: 'data:image/png;base64,YQ==' }],
+        },
+      },
+    })
+    const row = wrapper.get('.label-row')
+    const entries = row.findAll('.pcfg__entry-btn')
+
+    expect(entries.map((btn) => btn.text())).toEqual([
+      '素材管理 (1)',
+      '从提示词任务导入',
+      '从素材库导入',
+    ])
+    expect(entries.map((btn) => btn.attributes('data-testid'))).toEqual([
+      'asset-drawer-open',
+      'import-reverse-btn',
+      'asset-library-import-btn',
+    ])
+    expect(wrapper.findAll('[data-testid="asset-drawer-open"]')).toHaveLength(1)
+    expect((row.element.nextElementSibling as HTMLElement).getAttribute('data-testid')).toBe(
+      'requirement-input',
+    )
+
+    // 第二颗入口仍复用逆向导入链路，弹窗标题跟按钮文案对齐
+    await entries[1]!.trigger('click')
+    expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('从提示词任务导入')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('暂无已完成的提示词任务')
+    await wrapper.get('[aria-label="关闭导入"]').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('imports picked images from the asset library into the reference list', async () => {
+    const wrapper = mount(PromptConfig)
+    expect(wrapper.get('[data-testid="asset-drawer-open"]').text()).toBe('素材管理 (0)')
+
+    await wrapper.get('[data-testid="asset-library-import-btn"]').trigger('click')
+    const dialog = wrapper.get('[data-testid="asset-library-import-dialog"]')
+    // prompt 模式只取图片素材，不展示字体库
+    expect(dialog.text()).not.toContain('字体库')
+    await dialog.get('input[aria-label="搜索素材库"]').setValue('冲锋衣场景图')
+    const choices = dialog.findAll('[data-testid="asset-library-choice"]')
+    expect(choices.length).toBeGreaterThan(0)
+    await choices[0]!.trigger('click')
+    await dialog.get('[data-testid="asset-library-confirm"]').trigger('click')
+
+    expect(wrapper.find('[data-testid="asset-library-import-dialog"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="reference-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="asset-drawer-open"]').text()).toBe('素材管理 (1)')
+    expect(wrapper.get('input[aria-label="参考图名称 1"]').element).toHaveProperty(
+      'value',
+      '冲锋衣场景图-雪景氛围',
+    )
   })
 })

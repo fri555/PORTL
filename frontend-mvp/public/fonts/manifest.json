@@ -1,0 +1,153 @@
+{
+  "generatedAt": "2026-11-22",
+  "fonts": [
+    {
+      "id": "smileysans",
+      "family": "得意黑",
+      "folder": "smileysans",
+      "categoryTop": "中文字体",
+      "categorySub": "黑体 / 创意体",
+      "variants": [
+        {
+          "format": "otf",
+          "weight": "Regular",
+          "style": "Italic",
+          "fileName": "SmileySans-Oblique.otf",
+          "relativePath": "smileysans/SmileySans-Oblique.otf",
+          "size": "1.9 MB"
+        },
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Italic",
+          "fileName": "SmileySans-Oblique.ttf",
+          "relativePath": "smileysans/SmileySans-Oblique.ttf",
+          "size": "2.5 MB"
+        },
+        {
+          "format": "woff2",
+          "weight": "Regular",
+          "style": "Italic",
+          "fileName": "SmileySans-Oblique.woff2",
+          "relativePath": "smileysans/SmileySans-Oblique.woff2",
+          "size": "1.1 MB"
+        }
+      ],
+      "totalSize": "5.5 MB",
+      "fontPackage": "smileysans",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "倾斜黑体风格，适合标题与年轻化版面。"
+    },
+    {
+      "id": "zcoolxiaowei",
+      "family": "站酷小薇",
+      "folder": "zcoolxiaowei",
+      "categoryTop": "中文字体",
+      "categorySub": "宋体 / 楷体 / 行书 / 手写体",
+      "variants": [
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Normal",
+          "fileName": "ZCOOLXiaoWei-Regular.ttf",
+          "relativePath": "zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf",
+          "size": "6.0 MB"
+        }
+      ],
+      "totalSize": "6.0 MB",
+      "fontPackage": "zcoolxiaowei",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "细笔画宋体，适合文艺类正文与海报小字。"
+    },
+    {
+      "id": "mashanzheng",
+      "family": "马善政楷书",
+      "folder": "mashanzheng",
+      "categoryTop": "中文字体",
+      "categorySub": "宋体 / 楷体 / 行书 / 手写体",
+      "variants": [
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Normal",
+          "fileName": "MaShanZheng-Regular.ttf",
+          "relativePath": "mashanzheng/MaShanZheng-Regular.ttf",
+          "size": "5.6 MB"
+        }
+      ],
+      "totalSize": "5.6 MB",
+      "fontPackage": "mashanzheng",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "手写楷书笔意，适合国风与书法感标题。"
+    },
+    {
+      "id": "zcoolkuaile",
+      "family": "站酷快乐体",
+      "folder": "zcoolkuaile",
+      "categoryTop": "中文字体",
+      "categorySub": "黑体 / 创意体",
+      "variants": [
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Normal",
+          "fileName": "ZCOOLKuaiLe-Regular.ttf",
+          "relativePath": "zcoolkuaile/ZCOOLKuaiLe-Regular.ttf",
+          "size": "1.4 MB"
+        }
+      ],
+      "totalSize": "1.4 MB",
+      "fontPackage": "zcoolkuaile",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "圆头创意体，适合活动海报与促销氛围。"
+    },
+    {
+      "id": "zcoolqingkehuangyou",
+      "family": "站酷庆科黄油体",
+      "folder": "zcoolqingkehuangyou",
+      "categoryTop": "中文字体",
+      "categorySub": "黑体 / 创意体",
+      "variants": [
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Normal",
+          "fileName": "ZCOOLQingKeHuangYou-Regular.ttf",
+          "relativePath": "zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf",
+          "size": "7.9 MB"
+        }
+      ],
+      "totalSize": "7.9 MB",
+      "fontPackage": "zcoolqingkehuangyou",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "厚重黄油质感创意体，适合大字号主视觉。"
+    },
+    {
+      "id": "inter",
+      "family": "Inter",
+      "folder": "inter",
+      "categoryTop": "英文字体",
+      "categorySub": "",
+      "variants": [
+        {
+          "format": "ttf",
+          "weight": "Regular",
+          "style": "Normal",
+          "fileName": "Inter-Regular.ttf",
+          "relativePath": "inter/Inter-Regular.ttf",
+          "size": "0.8 MB"
+        }
+      ],
+      "totalSize": "0.8 MB",
+      "fontPackage": "inter",
+      "authType": "永久授权",
+      "visibilityDuration": "永久可见",
+      "description": "无衬线西文正文族，英文字体不细分二级分类。"
+    }
+  ]
+}

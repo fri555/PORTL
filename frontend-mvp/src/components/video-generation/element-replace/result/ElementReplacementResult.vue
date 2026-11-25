@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, ChevronDown, Copy, Download, Film, ImageOff, Pause, Play, SlidersHorizontal } from 'lucide-vue-next'
 import type { VideoTask } from '@/types/video-generation'
-import { createElementReplacementInput, getReplacementMediaUrl, replacementModelLabels } from '@/composables/useElementReplacement'
+import { createElementReplacementInput, getReplacementGroupReferences, getReplacementMediaUrl, replacementModelLabels } from '@/composables/useElementReplacement'
 import { useComparisonPlayback } from './useComparisonPlayback'
 import { composeReplacementPrompt } from '@/utils/elementReplacementPrompt'
 
@@ -67,13 +67,12 @@ const resultDuration = computed(() => playback.value.resultDuration || measuredR
 const bothAvailable = computed(() => !!sourceUrl.value && !!resultUrl.value)
 const canSynchronize = computed(() => bothAvailable.value && playback.value.commonDuration > 0)
 const replacementTypeLabel = computed(() => ({ person: '模特', product: '商品', background: '场景' }[input.value.replacementType]))
-const finalPrompt = computed(() => composeReplacementPrompt(input.value.replacementType, input.value.groups.map(group => group.description), input.value.preservePrompt))
+const finalPrompt = computed(() => composeReplacementPrompt(input.value.replacementType, input.value.groups.map(group => group.description), input.value.preservePrompt, input.value.groups.map(group => getReplacementGroupReferences(group).length)))
 const detailMappings = computed(() => input.value.groups.map((group, index) => ({
   key: group.id,
   index: index + 1,
   description: group.description.trim() || '未填写',
-  referenceUrl: getReplacementMediaUrl(group.reference),
-  referenceName: group.reference?.name ?? '参考图',
+  references: getReplacementGroupReferences(group).map(reference => ({ url: getReplacementMediaUrl(reference), name: reference.name })),
 })))
 const configRows = computed(() => [
   { label: '替换类型', value: replacementTypeLabel.value },
@@ -163,9 +162,11 @@ watch(resultUrl, () => { measuredResult.value = 0; resultSize.value = { width: 0
             <span class="replacement-detail-mapping__index">{{ mapping.index }}</span>
             <p class="replacement-detail-mapping__source">{{ mapping.description }}</p>
             <ArrowRight class="replacement-detail-mapping__arrow" :size="18" :stroke-width="1.5" />
-            <div class="replacement-detail-mapping__target">
-              <img v-if="mapping.referenceUrl" :src="mapping.referenceUrl" :alt="mapping.referenceName" />
-              <ImageOff v-else :size="20" :stroke-width="1.2" aria-label="参考图暂不可用" />
+            <div class="replacement-detail-mapping__targets">
+              <div v-for="(reference, referenceIndex) in mapping.references" :key="`${mapping.key}-${referenceIndex}`" class="replacement-detail-mapping__target">
+                <img v-if="reference.url" :src="reference.url" :alt="reference.name" />
+                <ImageOff v-else :size="20" :stroke-width="1.2" aria-label="参考图暂不可用" />
+              </div>
             </div>
           </div>
         </section>
@@ -193,11 +194,12 @@ watch(resultUrl, () => { measuredResult.value = 0; resultSize.value = { width: 0
 .replacement-details__body{display:flex;flex-direction:column;gap:18px;margin:0;padding:16px 18px 18px}
 .replacement-details__block>h4{margin:0 0 8px;font-size:12px;font-weight:600;color:#8b8b91}
 .replacement-details__block>p{margin:0;color:#333;white-space:pre-wrap;overflow-wrap:anywhere}
-.replacement-detail-mapping{display:grid;grid-template-columns:22px minmax(0,1fr) 22px 72px;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #f0f0f2}
+.replacement-detail-mapping{display:grid;grid-template-columns:22px minmax(0,1fr) 22px minmax(72px,auto);align-items:center;gap:12px;padding:10px 0;border-top:1px solid #f0f0f2}
 .replacement-detail-mapping:first-of-type{border-top:0}
 .replacement-detail-mapping__index{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#f2f3f5;color:#777;font-size:11px}
 .replacement-detail-mapping__source{margin:0;color:#333;overflow-wrap:anywhere}
 .replacement-detail-mapping__arrow{color:#aaa}
+.replacement-detail-mapping__targets{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .replacement-detail-mapping__target{display:flex;align-items:center;justify-content:center;width:72px;height:72px;border:1px solid #eee;border-radius:8px;background:#f7f8fa;overflow:hidden}
 .replacement-detail-mapping__target img{width:100%;height:100%;object-fit:cover}
 .replacement-detail-mapping__target svg{color:#b3b7be}
@@ -206,7 +208,7 @@ watch(resultUrl, () => { measuredResult.value = 0; resultSize.value = { width: 0
 .replacement-details__config>div:last-child{border-bottom:0}
 .replacement-details__config dt{color:#8b8b91}
 .replacement-details__config dd{margin:0;color:#333;white-space:pre-wrap;overflow-wrap:anywhere}
-@media(max-width:760px){.replacement-details__body{padding-left:14px;padding-right:14px}.replacement-detail-mapping{grid-template-columns:22px minmax(0,1fr) 64px;gap:10px}.replacement-detail-mapping__arrow{display:none}.replacement-detail-mapping__target{width:64px;height:64px}.replacement-details__config>div{grid-template-columns:1fr;gap:4px}}
+@media(max-width:760px){.replacement-details__body{padding-left:14px;padding-right:14px}.replacement-detail-mapping{grid-template-columns:22px minmax(0,1fr) minmax(64px,auto);gap:10px}.replacement-detail-mapping__arrow{display:none}.replacement-detail-mapping__target{width:64px;height:64px}.replacement-details__config>div{grid-template-columns:1fr;gap:4px}}
 </style>
 
 <style scoped>

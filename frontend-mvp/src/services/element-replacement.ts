@@ -1,4 +1,4 @@
-import { getReplacementMediaUrl, isReplacementRemoteReference } from '@/composables/useElementReplacement'
+import { getReplacementGroupReferences, getReplacementMediaUrl, isReplacementRemoteReference } from '@/composables/useElementReplacement'
 import type { ElementReplacementInput, ReplacementMedia } from '@/types/element-replacement'
 import type { ElementReplacementConnection, ElementReplacementJob, UploadedReplacementMedia } from '@/types/element-replacement-job'
 
@@ -103,12 +103,18 @@ export async function prepareElementReplacementInput(input: ElementReplacementIn
     settings: { ...input.settings },
     audioUrls: [...input.audioUrls],
     sourceVideo: input.sourceVideo ? { ...input.sourceVideo } : null,
-    groups: input.groups.map(group => ({ ...group, reference: group.reference ? { ...group.reference } : null })),
+    groups: input.groups.map(group => {
+      const references = getReplacementGroupReferences(group).map(reference => ({ ...reference }))
+      return { ...group, references, reference: references[0] ?? null }
+    }),
     ...(input.resultVideo ? { resultVideo: { ...input.resultVideo } } : {}),
     prototypeDemo: false,
   }
   prepared.sourceVideo = await prepareMedia(prepared.sourceVideo, 'video')
-  for (const group of prepared.groups) group.reference = await prepareMedia(group.reference, 'image')
+  for (const group of prepared.groups) {
+    group.references = await Promise.all(group.references.map(reference => prepareMedia(reference, 'image')))
+    group.reference = group.references[0] ?? null
+  }
   return prepared
 }
 

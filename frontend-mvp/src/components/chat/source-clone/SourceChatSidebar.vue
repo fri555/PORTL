@@ -4,14 +4,21 @@ import { useRouter } from 'vue-router'
 import { readPrototypeChatValue, writePrototypeChatValue, type PrototypeChatMode } from '@/utils/prototypeChatStore'
 import { isSessionRunning } from '@/utils/sessionRuntime'
 import { useProjectsStore } from '@/stores/projects'
-import { EMPTY_CUSTOM_RANGE, matchesRange, rangeSummary, validateRange, type QuickRange } from '@/utils/dateRange'
+import { EMPTY_CUSTOM_RANGE, isEmptyRange, matchesDateRange, rangeTextOf, type CustomRange } from '@/utils/dateRange'
+import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
 import { getBusinessExpertAvatarUrl } from '@/mock/businessExpertAvatars'
 import { dailyAssistant } from '@/mock/agents'
 import {
+  ArrowUpDown,
   Bot,
+  CalendarRange,
+  Check,
   ChevronDown,
+  ChevronRight,
   Coffee,
   FolderPlus,
+  ListFilter,
+  MessagesSquare,
   MoreHorizontal,
   PanelLeftClose,
   Pin,
@@ -28,7 +35,10 @@ const router = useRouter()
 export interface SourceChatSession {
   id: string
   title: string
+  /** 更新时间：条目展示的时间，也是「按更新时间排序」的排序键。 */
   timestamp: string
+  /** 创建时间：缺省时回退到 timestamp（本地新建会话的 timestamp 即创建时间）。 */
+  createdAt?: string
   mode: PrototypeChatMode
   avatar?: string
 }
@@ -50,6 +60,8 @@ const emit = defineEmits<{
   'new-chat': []
   'new-project': []
   'open-project': [projectId: string]
+  'rename-project': [projectId: string]
+  'delete-project': [projectId: string]
   'assign-session': [sessionId: string]
   search: []
   collapse: []
@@ -79,30 +91,30 @@ function expertAvatarForSession(sessionId: string): string {
 }
 
 const capturedDaily: SourceChatSession[] = [
-  { id: 'daily-default', title: '天马智擎助手 通用助手 默认智能体 已启用 20', timestamp: '2026-08-27 13:23', mode: 'daily' },
-  { id: 'daily-auth', title: '获取下我钉钉上相关信息', timestamp: '2026-08-27 10:41', mode: 'daily' },
-  { id: 'daily-document', title: '看下这个文档和附件 你觉得有什么需要优化的地方', timestamp: '2026-08-26 15:28', mode: 'daily' },
-  { id: 'daily-message', title: '给赵伟朝发消息', timestamp: '2026-08-25 17:34', mode: 'daily' },
-  { id: 'daily-calendar', title: '给我跟清晖建一个11：30的日程 但是不要提醒', timestamp: '2026-08-24 11:24', mode: 'daily' },
-  { id: 'daily-weekly', title: '整理本周工作安排', timestamp: '2026-08-23 10:00', mode: 'daily' },
-  { id: 'daily-summary', title: '汇总会议待办事项', timestamp: '2026-08-22 09:00', mode: 'daily' },
+  { id: 'daily-default', title: '天马智擎助手 通用助手 默认智能体 已启用 20', timestamp: '2026-08-27 13:23', createdAt: '2026-08-18 09:12', mode: 'daily' },
+  { id: 'daily-auth', title: '获取下我钉钉上相关信息', timestamp: '2026-08-27 10:41', createdAt: '2026-08-27 10:05', mode: 'daily' },
+  { id: 'daily-document', title: '看下这个文档和附件 你觉得有什么需要优化的地方', timestamp: '2026-08-26 15:28', createdAt: '2026-08-19 20:41', mode: 'daily' },
+  { id: 'daily-message', title: '给赵伟朝发消息', timestamp: '2026-08-25 17:34', createdAt: '2026-08-25 16:50', mode: 'daily' },
+  { id: 'daily-calendar', title: '给我跟清晖建一个11：30的日程 但是不要提醒', timestamp: '2026-08-24 11:24', createdAt: '2026-08-24 11:02', mode: 'daily' },
+  { id: 'daily-weekly', title: '整理本周工作安排', timestamp: '2026-08-23 10:00', createdAt: '2026-08-21 08:47', mode: 'daily' },
+  { id: 'daily-summary', title: '汇总会议待办事项', timestamp: '2026-08-22 09:00', createdAt: '2026-08-22 08:30', mode: 'daily' },
 ]
 
 const capturedExpert: SourceChatSession[] = [
-  { id: 'expert-top-status', title: '分析下耶运动旗舰店的TOP款现状', timestamp: '2026-08-27 13:10', mode: 'expert', avatar: expertAvatarForSession('expert-top-status') },
-  { id: 'expert-sales-change', title: '本月销售额与上月对比如何，异常波动在哪', timestamp: '2026-08-26 15:43', mode: 'expert', avatar: expertAvatarForSession('expert-sales-change') },
-  { id: 'expert-capability', title: '你能做什么', timestamp: '2026-08-26 10:58', mode: 'expert', avatar: expertAvatarForSession('expert-capability') },
-  { id: 'expert-profit', title: '看下这个店铺的利润情况，进行分析，并给出整改建议', timestamp: '2026-08-25 18:22', mode: 'expert', avatar: expertAvatarForSession('expert-profit') },
-  { id: 'expert-time', title: '当前是什么时间', timestamp: '2026-08-25 14:32', mode: 'expert', avatar: expertAvatarForSession('expert-time') },
-  { id: 'expert-stock', title: '核对本周库存周转情况', timestamp: '2026-08-24 10:00', mode: 'expert', avatar: expertAvatarForSession('expert-stock') },
-  { id: 'expert-weekly', title: '整理经营周报', timestamp: '2026-08-23 09:00', mode: 'expert', avatar: expertAvatarForSession('expert-weekly') },
+  { id: 'expert-top-status', title: '分析下耶运动旗舰店的TOP款现状', timestamp: '2026-08-27 13:10', createdAt: '2026-08-20 14:05', mode: 'expert', avatar: expertAvatarForSession('expert-top-status') },
+  { id: 'expert-sales-change', title: '本月销售额与上月对比如何，异常波动在哪', timestamp: '2026-08-26 15:43', createdAt: '2026-08-26 15:20', mode: 'expert', avatar: expertAvatarForSession('expert-sales-change') },
+  { id: 'expert-capability', title: '你能做什么', timestamp: '2026-08-26 10:58', createdAt: '2026-08-26 10:55', mode: 'expert', avatar: expertAvatarForSession('expert-capability') },
+  { id: 'expert-profit', title: '看下这个店铺的利润情况，进行分析，并给出整改建议', timestamp: '2026-08-25 18:22', createdAt: '2026-08-23 09:38', mode: 'expert', avatar: expertAvatarForSession('expert-profit') },
+  { id: 'expert-time', title: '当前是什么时间', timestamp: '2026-08-25 14:32', createdAt: '2026-08-25 14:30', mode: 'expert', avatar: expertAvatarForSession('expert-time') },
+  { id: 'expert-stock', title: '核对本周库存周转情况', timestamp: '2026-08-24 10:00', createdAt: '2026-08-24 09:41', mode: 'expert', avatar: expertAvatarForSession('expert-stock') },
+  { id: 'expert-weekly', title: '整理经营周报', timestamp: '2026-08-23 09:00', createdAt: '2026-08-19 17:26', mode: 'expert', avatar: expertAvatarForSession('expert-weekly') },
 ]
 
 /** 智能问数是第三种对话模式，与日常办公、业务专家并列，不参与项目容器。 */
 const capturedQuery: SourceChatSession[] = [
-  { id: 'query-brand-daily', title: '2026-11-11 品牌中心销售日报', timestamp: '2026-11-12 08:25', mode: 'query' },
-  { id: 'query-gsv-compare', title: '本周各品牌 GSV 与毛利率对比', timestamp: '2026-11-11 16:40', mode: 'query' },
-  { id: 'query-stock-check', title: '11 月库存周转与退货率排查', timestamp: '2026-11-10 09:15', mode: 'query' },
+  { id: 'query-brand-daily', title: '2026-11-11 品牌中心销售日报', timestamp: '2026-11-12 08:25', createdAt: '2026-11-12 08:02', mode: 'query' },
+  { id: 'query-gsv-compare', title: '本周各品牌 GSV 与毛利率对比', timestamp: '2026-11-11 16:40', createdAt: '2026-11-09 10:18', mode: 'query' },
+  { id: 'query-stock-check', title: '11 月库存周转与退货率排查', timestamp: '2026-11-10 09:15', createdAt: '2026-11-10 09:00', mode: 'query' },
 ]
 
 const removedIds = ref(new Set<string>())
@@ -120,7 +132,7 @@ watch(pinnedOrder, ids => writePrototypeChatValue('pinned-sessions', ids), { dee
 const allItems = computed(() => [...dailyItems.value, ...expertItems.value, ...queryItems.value])
 const pinnedItems = computed(() => pinnedOrder.value.map(id => allItems.value.find(item => item.id === id)).filter((item): item is SourceChatSession => !!item))
 watch(allItems, items => { const present = new Set(items.map(item=>item.id)); pinnedOrder.value = pinnedOrder.value.filter(id=>present.has(id)) }, { immediate: true })
-// 侧栏自上而下：置顶（独立分组）→ 项目（组织容器）→ 全部会话（按模式与时间筛选）。
+// 侧栏自上而下：置顶（独立分组）→ 项目（组织容器）→ 未分组会话（按模式与时间筛选）。
 const pinnedGroupOpen = ref(true)
 const expandedProjectId = ref('')
 const projectGroupOpen = ref(true)
@@ -130,27 +142,58 @@ const projectSessionIds = computed(() => new Set(projectsStore.projects.flatMap(
 const looseItems = computed(() => allItems.value.filter(item => !projectSessionIds.value.has(item.id)))
 
 type ModeFilter = 'all' | PrototypeChatMode
+type FilterSubmenu = 'mode' | 'time' | 'sort' | null
+/** 排序方式：更新时间（默认，取 timestamp）/ 创建时间（取 createdAt）。 */
+type SessionSortMode = 'updatedAt' | 'createdAt'
+
+const modeFilterOptions: ReadonlyArray<{ value: ModeFilter; label: string }> = [
+  { value: 'all', label: '全部模式' },
+  { value: 'daily', label: '日常办公' },
+  { value: 'expert', label: '业务专家' },
+  { value: 'query', label: '智能问数' },
+]
+const sortModeOptions: ReadonlyArray<{ value: SessionSortMode; label: string; hint: string }> = [
+  { value: 'updatedAt', label: '更新时间', hint: '默认' },
+  { value: 'createdAt', label: '创建时间', hint: '会话首发' },
+]
 const modeFilter = ref<ModeFilter>('all')
-const timeFilter = ref<QuickRange>('all')
-const customRange = ref({ ...EMPTY_CUSTOM_RANGE })
-const rangeCheck = computed(() => validateRange(customRange.value))
-const rangeText = computed(() => rangeSummary(timeFilter.value, customRange.value))
+const savedSortMode = readPrototypeChatValue<SessionSortMode>('session-sort-mode')
+const sortMode = ref<SessionSortMode>(
+  sortModeOptions.some(option => option.value === savedSortMode) ? savedSortMode as SessionSortMode : 'updatedAt',
+)
+watch(sortMode, value => writePrototypeChatValue('session-sort-mode', value))
+const filterMenuOpen = ref(false)
+const filterSubmenu = ref<FilterSubmenu>(null)
+const filterMenuPosition = ref({ top: 0, left: 0 })
+const customRange = ref<CustomRange>({ ...EMPTY_CUSTOM_RANGE })
+const modeFilterLabel = computed(() => modeFilterOptions.find(option => option.value === modeFilter.value)?.label ?? '全部模式')
+const timeRangeLabel = computed(() => rangeTextOf(customRange.value))
+const sortModeLabel = computed(() => sortModeOptions.find(option => option.value === sortMode.value)?.label ?? '更新时间')
+const filterActive = computed(() => modeFilter.value !== 'all' || !isEmptyRange(customRange.value))
+const filterSummary = computed(() => `${modeFilterLabel.value}、${timeRangeLabel.value}`)
 function inTimeRange(timestamp: string): boolean {
-  return matchesRange(timestamp, timeFilter.value, customRange.value)
+  return matchesDateRange(timestamp, customRange.value)
 }
-function clearCustomRange() { customRange.value = { ...EMPTY_CUSTOM_RANGE }; timeFilter.value = 'all' }
+// 时间范围筛选始终看更新时间，只切换排序键；否则切到创建时间后旧筛选条件会按另一把尺子过滤，列表意外清空。
+function sortKeyOf(session: SourceChatSession): string {
+  return sortMode.value === 'createdAt' ? session.createdAt || session.timestamp : session.timestamp
+}
 const filteredSessions = computed(() => looseItems.value
   .filter(item => modeFilter.value === 'all' || item.mode === modeFilter.value)
   .filter(item => inTimeRange(item.timestamp))
   .sort((a, b) => {
     const pinDiff = Number(pinnedOrder.value.includes(b.id)) - Number(pinnedOrder.value.includes(a.id))
     if (pinDiff) return pinDiff
-    return b.timestamp.localeCompare(a.timestamp) || b.id.localeCompare(a.id)
+    return sortKeyOf(b).localeCompare(sortKeyOf(a)) || b.id.localeCompare(a.id)
   }))
 const sessionLimit = ref(8)
 const visibleSessions = computed(() => filteredSessions.value.slice(0, sessionLimit.value))
 function showMore() { sessionLimit.value += 10 }
 function collapseSessions() { sessionLimit.value = 8 }
+// 切时间范围与切模式对称：列表条数回到首页，避免头部徽标与实际条数错位。
+watch(customRange, () => { sessionLimit.value = 8 })
+// 换排序键同样是重排整张列表，分页位置保留没有意义，一并复位。
+watch(sortMode, () => { sessionLimit.value = 8 })
 const cursors = computed(() => {
   const last = visibleSessions.value.at(-1)
   return { sessions: last ? Date.parse(last.timestamp.replace(' ', 'T') + '+08:00') + '_' + last.id : null }
@@ -162,12 +205,70 @@ function modeLabel(mode: PrototypeChatMode): string {
 }
 
 const openMenuId = ref<string | null>(null)
-// 同一会话会同时出现在置顶组与全部会话组，菜单状态按分组隔离。
+// 同一会话会同时出现在置顶组与未分组会话组，会话菜单状态按分组隔离。
 function menuKey(scope: 'pinned' | 'all', sessionId: string): string { return scope + ':' + sessionId }
+// 项目卡片菜单用独立状态，避免与会话菜单共用 key 造成互斥与事件冲突。
+const openProjectMenuId = ref<string | null>(null)
+
+function closeFilterMenu() {
+  filterMenuOpen.value = false
+  filterSubmenu.value = null
+}
+
+function toggleFilterMenu(event: MouseEvent) {
+  event.stopPropagation()
+  openMenuId.value = null
+  if (filterMenuOpen.value) {
+    closeFilterMenu()
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  filterMenuPosition.value = {
+    top: rect.bottom + 6,
+    left: Math.max(8, rect.right - 260),
+  }
+  filterMenuOpen.value = true
+  filterSubmenu.value = null
+}
+
+function toggleFilterSubmenu(event: MouseEvent, submenu: Exclude<FilterSubmenu, null>) {
+  event.stopPropagation()
+  filterSubmenu.value = filterSubmenu.value === submenu ? null : submenu
+}
+
+function selectModeFilter(event: MouseEvent, value: ModeFilter) {
+  event.stopPropagation()
+  modeFilter.value = value
+  sessionLimit.value = 8
+  closeFilterMenu()
+}
+
+function selectSortMode(event: MouseEvent, value: SessionSortMode) {
+  event.stopPropagation()
+  sortMode.value = value
+  sessionLimit.value = 8
+  closeFilterMenu()
+}
 
 function toggleMenu(event: MouseEvent, key: string) {
   event.stopPropagation()
+  closeFilterMenu()
+  openProjectMenuId.value = null
   openMenuId.value = openMenuId.value === key ? null : key
+}
+
+function toggleProjectMenu(event: MouseEvent, projectId: string) {
+  event.stopPropagation()
+  closeFilterMenu()
+  openMenuId.value = null
+  openProjectMenuId.value = openProjectMenuId.value === projectId ? null : projectId
+}
+
+function runProjectMenuAction(event: MouseEvent, action: 'rename-project' | 'delete-project', projectId: string) {
+  event.stopPropagation()
+  if (action === 'rename-project') emit('rename-project', projectId)
+  else emit('delete-project', projectId)
+  openProjectMenuId.value = null
 }
 
 function runMenuAction(event: MouseEvent, action: 'rename-session' | 'delete-session' | 'assign-session', sessionId: string) {
@@ -188,12 +289,21 @@ function togglePin(event: MouseEvent, sessionId: string) {
 
 function closeMenu() {
   openMenuId.value = null
+  openProjectMenuId.value = null
+  closeFilterMenu()
 }
 function removeSession(id:string) { removedIds.value.add(id); pinnedOrder.value=pinnedOrder.value.filter(item=>item!==id) }
 defineExpose({ removeSession, cursors })
 
-onMounted(() => document.addEventListener('click', closeMenu))
-onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
+onMounted(() => {
+  document.addEventListener('click', closeMenu)
+  // 浮层坐标只在打开时算一次，窗口尺寸一变就和 sticky 触发按钮脱开，直接收起最稳妥。
+  window.addEventListener('resize', closeFilterMenu)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', closeMenu)
+  window.removeEventListener('resize', closeFilterMenu)
+})
 </script>
 
 <template>
@@ -286,14 +396,31 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
             :class="{ 'project-card--active': project.id === activeProjectId }"
             :data-testid="'project-' + project.id"
           >
-            <button class="project-card__main" type="button" :title="project.name" @click="emit('open-project', project.id)">
-              <FolderPlus :size="15" />
-              <span class="project-card__copy">
-                <strong>{{ project.name }}</strong>
-                <small>{{ project.sessionIds.length }} 个对话 · {{ projectsStore.projectSharedFiles(project.id).length }} 个共享文件</small>
-              </span>
-              <ChevronDown :size="12" :class="{ closed: expandedProjectId !== project.id }" @click.stop="toggleProject(project.id)" />
-            </button>
+            <div class="project-card__row">
+              <button class="project-card__main" type="button" :title="project.name" @click="emit('open-project', project.id)">
+                <FolderPlus :size="15" />
+                <span class="project-card__copy">
+                  <strong>{{ project.name }}</strong>
+                  <small>{{ project.sessionIds.length }} 个对话 · {{ projectsStore.projectSharedFiles(project.id).length }} 个资源</small>
+                </span>
+                <ChevronDown :size="12" :class="{ closed: expandedProjectId !== project.id }" @click.stop="toggleProject(project.id)" />
+              </button>
+              <button
+                class="project-card__more"
+                type="button"
+                aria-label="项目更多操作"
+                title="项目更多操作"
+                :data-testid="'project-menu-trigger-' + project.id"
+                :aria-expanded="openProjectMenuId === project.id"
+                @click="toggleProjectMenu($event, project.id)"
+              >
+                <MoreHorizontal :size="16" />
+              </button>
+            </div>
+            <div v-if="openProjectMenuId === project.id" class="project-card__menu" role="menu" :data-testid="'project-menu-' + project.id" @click.stop>
+              <button role="menuitem" data-testid="project-rename-entry" @click="runProjectMenuAction($event, 'rename-project', project.id)"><Pencil :size="14" />重命名</button>
+              <button class="project-card__delete" role="menuitem" data-testid="project-delete-entry" @click="runProjectMenuAction($event, 'delete-project', project.id)"><Trash2 :size="14" />删除</button>
+            </div>
             <div v-if="expandedProjectId === project.id" class="project-card__sessions">
               <button v-for="sid in project.sessionIds" :key="sid" type="button" :title="sessionTitle(sid)" @click="emit('open-session', sid)">
                 {{ sessionTitle(sid) }}<em v-if="isSessionRunning(sid)" class="project-session-running"> · 执行中</em>
@@ -307,34 +434,107 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 
       <section class="source-chat-sidebar__section" data-testid="all-sessions-group" aria-labelledby="daily-session-heading">
         <div class="source-chat-sidebar__heading" id="all-session-heading">
-          <!-- 兼容旧版「日常办公」分组的锚点 id，模式分组已合并为全部会话 -->
-          <span id="daily-session-heading" class="group-heading-label">全部会话 <em>{{ filteredSessions.length }}</em></span>
+          <!-- 兼容旧版「日常办公」分组的锚点 id，模式分组已合并为未分组会话 -->
+          <span id="daily-session-heading" class="group-heading-label">未分组会话 <em>{{ filteredSessions.length }}</em></span>
+          <button
+            class="session-filter-trigger"
+            :class="{ 'is-active': filterActive }"
+            type="button"
+            aria-label="筛选会话"
+            :aria-pressed="filterActive"
+            :aria-expanded="filterMenuOpen"
+            :title="`筛选会话：${filterSummary}`"
+            @click="toggleFilterMenu"
+          >
+            <ListFilter :size="15" :stroke-width="1.8" />
+          </button>
         </div>
-        <div class="session-filters">
-          <select v-model="modeFilter" aria-label="按模式筛选" title="按模式筛选">
-            <option value="all">全部模式</option>
-            <option value="daily">日常办公</option>
-            <option value="expert">业务专家</option>
-            <option value="query">智能问数</option>
-          </select>
-          <select v-model="timeFilter" aria-label="按时间筛选" title="按时间筛选">
-            <option value="all">全部时间</option>
-            <option value="today">今日</option>
-            <option value="yesterday">昨日</option>
-            <option value="week">近一周</option>
-            <option value="month">近一月</option>
-            <option value="earlier">更早</option>
-            <option value="custom">自定义范围</option>
-          </select>
-        </div>
-        <div v-if="timeFilter === 'custom'" class="session-custom-range" data-testid="session-custom-range">
-          <label><span>开始</span><input v-model="customRange.start" type="date" aria-label="开始日期" /></label>
-          <span class="session-custom-range__sep">至</span>
-          <label><span>结束</span><input v-model="customRange.end" type="date" aria-label="结束日期" /></label>
-          <button v-if="customRange.start || customRange.end" type="button" title="清空日期" @click="clearCustomRange">清空</button>
-          <small :class="{ 'is-error': !rangeCheck.ok }">{{ rangeCheck.ok ? '当前范围：' + rangeText : rangeCheck.reason }}</small>
-        </div>
-        <p v-else-if="timeFilter !== 'all'" class="session-range-note">当前范围：{{ rangeText }}</p>
+        <Teleport to="body">
+          <div
+            v-if="filterMenuOpen"
+            class="session-filter-popover"
+            :style="{ top: filterMenuPosition.top + 'px', left: filterMenuPosition.left + 'px' }"
+            role="group"
+            aria-label="会话筛选"
+            @click.stop
+          >
+            <button type="button" aria-label="选择会话模式" :aria-expanded="filterSubmenu === 'mode'" @click="toggleFilterSubmenu($event, 'mode')">
+              <MessagesSquare :size="15" />
+              <span><strong>会话模式</strong><small>{{ modeFilterLabel }}</small></span>
+              <ChevronRight :size="14" />
+            </button>
+            <button type="button" aria-label="选择时间范围" :aria-expanded="filterSubmenu === 'time'" @click="toggleFilterSubmenu($event, 'time')">
+              <CalendarRange :size="15" />
+              <span><strong>时间范围</strong><small>{{ timeRangeLabel }}</small></span>
+              <ChevronRight :size="14" />
+            </button>
+            <span class="session-filter-sep" role="presentation"></span>
+            <button
+              type="button"
+              class="session-filter-sort"
+              :class="{ 'is-custom': sortMode !== 'updatedAt' }"
+              aria-label="选择排序方式"
+              :aria-expanded="filterSubmenu === 'sort'"
+              data-testid="filter-sort-trigger"
+              @click="toggleFilterSubmenu($event, 'sort')"
+            >
+              <ArrowUpDown :size="15" />
+              <span><strong>排序方式</strong><small>{{ sortModeLabel }}·最新在前</small></span>
+              <ChevronRight :size="14" />
+            </button>
+
+            <div
+              v-if="filterSubmenu === 'mode'"
+              class="session-filter-submenu session-filter-submenu--mode"
+              role="menu"
+              aria-label="选择会话模式"
+            >
+              <button
+                v-for="option in modeFilterOptions"
+                :key="option.value"
+                type="button"
+                role="menuitemradio"
+                :aria-checked="modeFilter === option.value"
+                @click="selectModeFilter($event, option.value)"
+              >
+                <span class="session-filter-check"><Check v-if="modeFilter === option.value" :size="13" /></span>
+                <span>{{ option.label }}</span>
+              </button>
+            </div>
+
+            <div
+              v-if="filterSubmenu === 'time'"
+              class="session-filter-submenu session-filter-submenu--time"
+              role="group"
+              aria-label="选择时间范围"
+              @click.stop
+            >
+              <DateRangeFilter v-model="customRange" variant="compact" label="时间" />
+            </div>
+
+            <div
+              v-if="filterSubmenu === 'sort'"
+              class="session-filter-submenu session-filter-submenu--sort"
+              role="menu"
+              aria-label="选择排序方式"
+              data-testid="filter-sort-menu"
+            >
+              <button
+                v-for="option in sortModeOptions"
+                :key="option.value"
+                type="button"
+                role="menuitemradio"
+                :aria-checked="sortMode === option.value"
+                :data-testid="'filter-sort-option-' + option.value"
+                @click="selectSortMode($event, option.value)"
+              >
+                <span class="session-filter-check"><Check v-if="sortMode === option.value" :size="13" /></span>
+                <span>{{ option.label }}</span>
+                <em>{{ option.hint }}</em>
+              </button>
+            </div>
+          </div>
+        </Teleport>
         <div class="source-chat-sidebar__list">
           <article
             v-for="session in visibleSessions"
@@ -387,7 +587,6 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 </template>
 
 <style scoped>
-.session-expand { border: 0; padding: 0; background: transparent; color: #64748b; cursor: pointer; font-size: 12px; }
 .source-chat-sidebar {
   box-sizing: border-box;
   display: flex;
@@ -570,7 +769,6 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
   text-align: left;
 }
 
-.source-chat-sidebar__daily-avatar,
 .source-chat-sidebar__expert-avatar {
   position: relative;
   display: flex;
@@ -580,23 +778,6 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-}
-
-.source-chat-sidebar__daily-avatar {
-  border: 1px solid #ededed;
-  color: #a3a3a3;
-  background: #fff;
-}
-
-.source-chat-sidebar__daily-avatar i {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  width: 6px;
-  height: 6px;
-  border: 1px solid #fff;
-  border-radius: 50%;
-  background: #67d84b;
 }
 
 .source-chat-sidebar__expert-avatar {
@@ -748,10 +929,21 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 .pinned-count{font-size:10px;color:#a0a5ad}.pinned-group{margin-bottom:18px}
 .source-chat-sidebar__heading{position:sticky;top:0;z-index:3;background:#f7f8fa;min-height:32px}.source-chat-sidebar__section{position:relative}.group-toggle{display:flex;align-items:center;gap:5px;width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:4px 0}.group-toggle svg.closed{transform:rotate(-90deg)}.group-pagination{display:flex;gap:14px;padding:7px 10px}.group-pagination button{border:0;background:transparent;color:#87909f;font-size:11px;cursor:pointer}.source-chat-sidebar__session-copy time small{font-size:9px;color:#a0a7b3}
 /* 项目模式：项目容器 + 其余会话按模式/时间筛选 */
-.project-card { margin: 0 0 6px; border: 1px solid #ededf0; border-radius: 10px; background: #fff; }
+.project-card { position: relative; margin: 0 0 6px; border: 1px solid #ededf0; border-radius: 10px; background: #fff; }
 .project-card--active { border-color: #c9d8f0; background: #f6f9ff; }
-.project-card__main { display: flex; width: 100%; align-items: center; gap: 9px; padding: 10px; border: 0; border-radius: 10px; color: #222; background: transparent; cursor: pointer; text-align: left; }
+.project-card__row { display: flex; align-items: center; }
+.project-card__main { display: flex; min-width: 0; flex: 1; align-items: center; gap: 9px; padding: 10px; border: 0; border-radius: 10px; color: #222; background: transparent; cursor: pointer; text-align: left; }
 .project-card__main:hover { background: #f7f8fa; }
+.project-card__more { display: grid; width: 22px; height: 22px; flex: 0 0 22px; margin-right: 8px; place-items: center; border: 0; border-radius: 6px; color: #8a9099; background: transparent; opacity: 0; cursor: pointer; transition: opacity 0.15s ease, background-color 0.15s ease; }
+.project-card:hover .project-card__more,
+.project-card:focus-within .project-card__more,
+.project-card__more:focus-visible,
+.project-card:has(.project-card__menu) .project-card__more { opacity: 1; }
+.project-card__more:hover { color: #333; background: #e9ebef; }
+.project-card__menu { position: absolute; z-index: 50; top: 34px; right: 8px; width: 118px; padding: 5px; border: 1px solid #ededed; border-radius: 9px; background: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
+.project-card__menu button { display: flex; width: 100%; height: 30px; align-items: center; gap: 8px; padding: 0 9px; border: 0; border-radius: 6px; color: #333; background: #fff; font-size: 12px; cursor: pointer; }
+.project-card__menu button:hover { background: #f7f7f7; }
+.project-card__menu .project-card__delete { color: #dc2626; }
 .project-card__main > svg:first-child { flex: 0 0 15px; color: #6c7a8c; }
 .project-card__main > svg:last-child { flex: 0 0 12px; color: #9aa0a8; }
 .project-card__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
@@ -763,17 +955,33 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
 .project-card__sessions p, .sidebar-empty { margin: 6px 0; color: #a0a5ad; font-size: 11px; line-height: 18px; }
 .group-heading-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #777; }
 .group-heading-label em { color: #9aa0a8; font-size: 11px; font-style: normal; }
-.session-filters { display: flex; gap: 5px; padding: 4px 12px 10px; }
-.session-filters select { min-width: 0; flex: 1; height: 28px; padding: 0 5px; border: 1px solid #e8e9ec; border-radius: 7px; color: #555; background: #fff; font-size: 11px; }
-.session-custom-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px; padding: 2px 12px 10px; }
-.session-custom-range label { display: flex; min-width: 0; flex: 1 1 96px; flex-direction: column; gap: 3px; }
-.session-custom-range label span { color: #9aa0a8; font-size: 10px; }
-.session-custom-range input { width: 100%; height: 27px; padding: 0 4px; border: 1px solid #e8e9ec; border-radius: 6px; color: #555; background: #fff; font-size: 11px; }
-.session-custom-range__sep { padding-bottom: 5px; color: #9aa0a8; font-size: 11px; }
-.session-custom-range button { height: 27px; padding: 0 7px; border: 1px solid #e8e9ec; border-radius: 6px; color: #777; background: #fff; font-size: 11px; cursor: pointer; }
-.session-custom-range small { flex: 1 1 100%; color: #9298a1; font-size: 10px; line-height: 16px; }
-.session-custom-range small.is-error { color: #c53b3b; }
-.session-range-note { margin: 0; padding: 0 12px 8px; color: #9aa0a8; font-size: 10px; }
+.session-filter-trigger { display: grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; border: 0; border-radius: 7px; color: #8a9099; background: transparent; cursor: pointer; }
+.session-filter-trigger:hover, .session-filter-trigger[aria-expanded="true"] { color: #1f2329; background: #eef0f3; }
+.session-filter-trigger.is-active { color: #1677ff; background: #eaf3ff; }
+.session-filter-popover { position: fixed; z-index: 1200; min-width: 178px; padding: 6px; border: 1px solid #e6e8eb; border-radius: 8px; background: #fff; box-shadow: 0 10px 28px rgba(31, 35, 41, 0.14); }
+.session-filter-popover > button { display: grid; width: 100%; min-height: 42px; grid-template-columns: 18px minmax(0, 1fr) 14px; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; color: #31363f; background: transparent; text-align: left; cursor: pointer; }
+.session-filter-popover > button:hover, .session-filter-popover > button[aria-expanded="true"] { background: #f3f4f6; }
+.session-filter-popover > button > svg:first-child { color: #6b7280; }
+.session-filter-popover > button > span { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+.session-filter-popover > button strong { font-size: 12px; font-weight: 500; line-height: 17px; }
+.session-filter-popover > button small { overflow: hidden; color: #9298a1; font-size: 10px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.session-filter-popover > button > svg:last-child { color: #a1a6ad; }
+.session-filter-submenu { position: absolute; left: calc(100% + 6px); width: 152px; padding: 6px; border: 1px solid #e6e8eb; border-radius: 8px; background: #fff; box-shadow: 0 10px 28px rgba(31, 35, 41, 0.14); }
+.session-filter-submenu--mode { top: 0; }
+.session-filter-submenu--time { top: 44px; width: auto; }
+/* 偏移量跟浮层里的行高（padding 6 + min-height 42）对齐：分隔线又把排序行单独往下推了 5px。 */
+.session-filter-submenu--sort { top: 91px; width: 168px; }
+.session-filter-sep { display: block; height: 1px; margin: 2px 6px; background: #eef0f3; }
+.session-filter-sort.is-custom { box-shadow: inset 2px 0 0 #111; }
+.session-filter-sort.is-custom > svg { color: #111; }
+.session-filter-sort.is-custom > span small { color: #5b6169; }
+.session-filter-submenu > button { display: flex; width: 100%; height: 32px; align-items: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 6px; color: #31363f; background: transparent; font-size: 12px; text-align: left; cursor: pointer; }
+.session-filter-submenu > button:hover { background: #f3f4f6; }
+.session-filter-submenu > button[aria-checked="true"] { color: #1677ff; background: #f2f7ff; }
+/* 排序是中性偏好不是筛选条件，选中态用 #111 + #f7f7f9，避免和蓝色激活混淆。 */
+.session-filter-submenu--sort > button[aria-checked="true"] { color: #111; background: #f7f7f9; }
+.session-filter-submenu > button em { margin-left: auto; color: #a1a6ad; font-size: 10px; font-style: normal; }
+.session-filter-check { display: grid; width: 14px; flex: 0 0 14px; place-items: center; }
 /* 并行会话：执行中的会话在侧栏条目上挂「执行中」标识 */
 .session-running-badge { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: #fff4e8; color: #d9730d; font-size: 10px; font-weight: 400; line-height: 15px; }
 .session-running-badge i { width: 5px; height: 5px; border-radius: 50%; background: #f08c00; animation: session-running-pulse 1.2s ease-in-out infinite; }

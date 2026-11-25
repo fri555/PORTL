@@ -1,10 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+// 以原始文本引入组件源码，用于校验 jsdom 无法求值的样式声明（vite/client 已声明 *?raw）。
+import assetLibrarySource from '@/components/video-generation/assets/AssetLibrary.vue?raw'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import VideoGenerationView from '../VideoGenerationView.vue'
 import { listVideoTasks } from '@/composables/useVideoPrototype'
 import { getDemoElementReplacementInput } from '@/composables/useElementReplacement'
 import { ElMessage } from 'element-plus'
+
+// Mock useFontLibrary：测试环境下用 initialFontAssets 作为静态数据源，避免真实 fetch/IndexedDB。
+vi.mock('@/composables/useFontLibrary', async () => {
+  const { ref } = await import('vue')
+  const { initialFontAssets: mockData } = await import('@/mock/content-assets')
+  const fontsRef = ref(mockData.map((f: any) => ({ ...f })))
+  const loadingRef = ref(false)
+  const errorRef = ref('')
+  return {
+    useFontLibrary: () => ({
+      fonts: fontsRef,
+      loading: loadingRef,
+      error: errorRef,
+      loadManifest: vi.fn(async () => {}),
+      loadFont: vi.fn(async (font: any) => font.name),
+      extractFontMeta: vi.fn(async () => ({ family: 'Test', weight: 'Regular', style: 'Normal', derived: false })),
+      downloadFont: vi.fn(async () => {}),
+      saveUploadedFont: vi.fn(async () => fontsRef.value[0]!),
+      deleteUploadedFont: vi.fn(async () => {}),
+      getVariants: vi.fn(() => []),
+      // AssetLibrary 从同一模块取 variantPath 定位主文件路径，mock 必须一并补齐该导出
+      variantPath: (variant: any) => variant?.relativePath ?? variant?.fileName ?? '',
+      topCategories: ['中文字体', '英文字体'],
+      subCategories: (top: string) => top === '中文字体' ? ['黑体 / 创意体', '宋体 / 楷体 / 行书 / 手写体'] : [],
+    })
+  }
+})
 
 async function open(path = '/video-gen/capability-square') {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/video-gen/:capability', component: VideoGenerationView }] })
@@ -13,6 +42,28 @@ async function open(path = '/video-gen/capability-square') {
   await flushPromises()
   return { wrapper, router }
 }
+type PrototypeWrapper = Awaited<ReturnType<typeof open>>['wrapper']
+
+/** 资产库上传弹窗填满必填项并提交一次，返回弹窗容器（供名称推导类用例复用） */
+async function uploadAssetFile(wrapper: PrototypeWrapper, fileName: string) {
+  await wrapper.get('[data-testid="open-asset-upload"]').trigger('click')
+  const dialog = wrapper.get('[role="dialog"][aria-label="上传镜头"]')
+  const input = dialog.get('[data-testid="asset-upload-file"]')
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['video'], fileName, { type: 'video/mp4' })] })
+  await input.trigger('change')
+  await dialog.get('[data-testid="open-directory-picker"]').trigger('click')
+  const directory = wrapper.get('[role="dialog"][aria-label="选择上传目录"]')
+  await directory.findAll('[role="treeitem"]').find(item => item.text().includes('冲锋衣系列'))!.trigger('click')
+  await directory.get('[data-testid="confirm-directory"]').trigger('click')
+  await dialog.get('[data-testid="open-tag-picker"]').trigger('click')
+  const tags = wrapper.get('[role="dialog"][aria-label="添加标签"]')
+  await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '可复用素材')!.trigger('click')
+  await tags.get('[data-testid="confirm-tags"]').trigger('click')
+  await dialog.get('[data-testid="asset-item-code-field"] input').setValue('PL-JF-2026-1103')
+  await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
+  return dialog
+}
+
 describe('video prototype complete flow', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -29,36 +80,45 @@ describe('video prototype complete flow', () => {
     expect(wrapper.get('.list-header h1').text()).toBe('爆款发现')
     wrapper.unmount()
   })
-  it('restores the previous asset library grid as the default and keeps the comparison list as a secondary view', async () => {
+  it('shows 资产库 title when entering via ?only=shot', async () => {
+    const { wrapper } = await open('/video-gen/asset-library?only=shot')
+    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('资产库')
+    expect(wrapper.get('.asset-header').text()).toBe('资产库')
+    wrapper.unmount()
+  })
+  it('keeps the asset library focused on a single grid view without secondary header and toolbar controls', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     expect(wrapper.find('[data-testid="asset-library"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('资产库')
-    expect(wrapper.text()).toContain('统一管理视频、脚本、镜头、直播切片与图片资产')
+    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('素材库')
+    expect(wrapper.get('.asset-header').text()).toBe('素材库')
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('镜头库')
     expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="asset-list"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(4)
-    expect(wrapper.get('[data-testid="asset-card"]').text()).toContain('AI 视频理解')
+    const firstCard = wrapper.get('[data-testid="asset-card"]')
+    expect(firstCard.get('.asset-card__body>strong').text()).toBe('防水测试特写.MP4')
+    expect(firstCard.find('.format-badge').exists()).toBe(false)
+    expect(firstCard.find('.asset-card__tags').exists()).toBe(false)
+    expect(firstCard.text()).not.toContain('AI 视频理解')
+    expect(firstCard.find('.asset-card__preview .authorization-badge').exists()).toBe(true)
+    expect(firstCard.get('.authorization-badge').text()).toBe('无需授权')
+    const cardMeta = firstCard.findAll('.asset-card__meta .meta-item')
+    expect(cardMeta.map(item => item.get('.meta-label').text())).toEqual(['货号', '时长'])
+    expect(cardMeta.map(item => item.get('.meta-value').text())).toEqual(['PL-JF-2026-1103', '3.4s'])
+    expect(firstCard.findAll('.asset-card__meta .meta-divider')).toHaveLength(1)
+    // 宽度契约：只允许首项（货号，值可能很长）收缩并走省略号，时长这类短值必须完整可读，两项的 flex 修饰类不得互换。
+    expect(cardMeta.map(item => item.classes().filter(name => name.startsWith('meta-item--')))).toEqual([['meta-item--lead'], ['meta-item--fixed']])
+    // 状态标记不得回到元数据行（同行争位会把两个 value 压成不可读宽度，并把 meta 行高抬到 22px 造成卡片高度不齐）。
+    expect(firstCard.find('.asset-card__meta .status-chip').exists()).toBe(false)
+    // 基线 8 张 mock 卡全是「已通过」，卡片上不应出现任何状态胶囊（与参考图一致）。
+    expect(firstCard.find('.status-chip').exists()).toBe(false)
+    expect(firstCard.text()).not.toContain('12 MB')
+    expect(firstCard.text()).not.toContain('SH-4101')
     expect(wrapper.find('.asset-card__summary').exists()).toBe(false)
     expect(wrapper.get('[data-testid="asset-card"]').text()).not.toContain('水流冲在冲锋衣表面')
     expect(wrapper.get('select[aria-label="授权状态"]').text()).toContain('授权：全部')
-    expect(wrapper.get('select[aria-label="标签筛选"]').text()).toContain('标签：全部')
-
-    await wrapper.get('button[aria-label="列表模式"]').trigger('click')
-    expect(wrapper.find('[data-testid="asset-list"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="asset-list-heading"]').map(item => item.text())).toEqual([
-      '名称',
-      '类型',
-      '素材星级',
-      '大小',
-      '关联货号',
-      '品牌',
-      '分类',
-      '创建人',
-      '创建时间',
-      '更新时间',
-    ])
-    expect(wrapper.findAll('[data-testid="asset-row"]').length).toBeGreaterThan(4)
-    expect(wrapper.get('[data-testid="asset-row"]').findAll(':scope > span')).toHaveLength(10)
+    expect(wrapper.find('select[aria-label="标签筛选"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="视图切换"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('uses a tree directory picker and categorized multi-select tags in the upload flow', async () => {
@@ -68,6 +128,8 @@ describe('video prototype complete flow', () => {
     expect(dialog.text()).toContain('MP4、AVI、MOV、WMV、FLV')
     expect(dialog.get('[data-testid="asset-upload-file"]').attributes('accept')).toContain('.avi')
     expect(dialog.text()).toContain('关联货号')
+    expect(dialog.find('[data-testid="asset-name-input"]').exists()).toBe(false)
+    expect(dialog.text()).not.toContain('素材名称')
     expect(dialog.text()).not.toContain('关联商品')
     const itemCodeField = dialog.get('[data-testid="asset-item-code-field"]')
     expect(itemCodeField.text()).toContain('*')
@@ -79,6 +141,17 @@ describe('video prototype complete flow', () => {
     const visibility = dialog.get('[data-testid="asset-visibility-field"]')
     expect((visibility.get('select').element as HTMLSelectElement).value).toBe('永久可见')
     expect(dialog.get('[data-testid="asset-description-field"]').text()).not.toContain('选填')
+    const gridFields = dialog.findAll('.form-grid > .form-field')
+    expect(gridFields).toHaveLength(7)
+    // 两列网格（grid-template-columns:1fr 1fr）逐行摆放：跨列字段（.form-field--full → grid-column:1/-1）必须整行，
+    // 半格字段必须成对，任何一行都不允许只剩半格空洞。
+    let usedColumns = 0
+    for (const [index, field] of gridFields.entries()) {
+      const span = field.classes().includes('form-field--full') ? 2 : 1
+      if (span === 2) expect(usedColumns, `第 ${index + 1} 个字段前残留半格空洞`).toBe(0)
+      usedColumns = (usedColumns + span) % 2
+    }
+    expect(usedColumns, '最后一行残留半格空洞').toBe(0)
 
     await authorizationDuration.get('select').setValue('限时有效')
     await visibility.get('select').setValue('7 天')
@@ -111,7 +184,6 @@ describe('video prototype complete flow', () => {
     const input = dialog.get('[data-testid="asset-upload-file"]')
     Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['video'], 'waterproof.avi', { type: 'video/x-msvideo' })] })
     await input.trigger('change')
-    await dialog.get('[data-testid="asset-name-input"]').setValue('冰水防水实测')
     await dialog.get('[data-testid="open-directory-picker"]').trigger('click')
     const directory = wrapper.get('[role="dialog"][aria-label="选择上传目录"]')
     await directory.findAll('[role="treeitem"]').find(item => item.text().includes('冲锋衣系列'))!.trigger('click')
@@ -125,11 +197,17 @@ describe('video prototype complete flow', () => {
     await dialog.get('[data-testid="asset-item-code-field"] input').setValue('PL-JF-2026-1103；PL-JF-2026-1104')
     await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
     expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
-    const card = wrapper.findAll('[data-testid="asset-card"]').find(item => item.text().includes('冰水防水实测'))!
+    const card = wrapper.findAll('[data-testid="asset-card"]')[0]!
+    expect(card.get('.asset-card__body>strong').text()).toBe('waterproof.AVI')
+    expect(card.findAll('.asset-card__meta .meta-value').map(item => item.text())).toEqual(['PL-JF-2026-1103；PL-JF-2026-1104', '待识别'])
     expect(card.text()).toContain('审核中')
+    expect(card.find('.asset-card__meta .status-chip').exists()).toBe(false)
+    expect(card.get('.asset-card__preview .status-chip').text()).toBe('审核中')
     expect(wrapper.find('[data-testid="review-asset"]').exists()).toBe(false)
     await card.trigger('click')
     const drawer = wrapper.get('[role="dialog"][aria-label="镜头详情"]')
+    expect(drawer.get('h2').text()).toBe('waterproof.AVI')
+    expect(drawer.get('h2').attributes('title')).toBe('waterproof.AVI')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
       '关联内容',
       '基础信息',
@@ -144,6 +222,205 @@ describe('video prototype complete flow', () => {
     expect(drawer.text()).toContain('永久有效')
     expect(drawer.text()).toContain('可见保护期')
     expect(drawer.text()).toContain('永久可见')
+    wrapper.unmount()
+  })
+  it('derives the asset name from a multi-dot file name without the trailing extension', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await uploadAssetFile(wrapper, 'a.b.c.mp4')
+    expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
+    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('a.b.c.MP4')
+    wrapper.unmount()
+  })
+  it('derives the asset name from Chinese characters and inner spaces and truncates it to 50 code points', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await uploadAssetFile(wrapper, '跑鞋 特写 01.MP4')
+    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('跑鞋 特写 01.MP4')
+    await uploadAssetFile(wrapper, `${'镜'.repeat(60)}.mp4`)
+    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe(`${'镜'.repeat(50)}.MP4`)
+    wrapper.unmount()
+  })
+  it('truncates the derived name by Unicode code point so surrogate pairs stay intact', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await uploadAssetFile(wrapper, `${'a'.repeat(49)}😀.mp4`)
+    const name = wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text().replace(/\.MP4$/, '')
+    expect(name).toBe(`${'a'.repeat(49)}😀`)
+    expect(Array.from(name)).toHaveLength(50)
+    wrapper.unmount()
+  })
+  it('falls back to the placeholder name instead of the extension when a dotted file name has no stem', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await uploadAssetFile(wrapper, '..mp4')
+    expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
+    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('未命名素材.MP4')
+    expect(wrapper.html()).not.toContain('.mp4.MP4')
+    wrapper.unmount()
+  })
+  it('blocks the upload with a rename prompt when the file name is only the extension', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    const cardsBefore = wrapper.findAll('[data-testid="asset-card"]').length
+    const dialog = await uploadAssetFile(wrapper, '.mp4')
+    expect(dialog.get('.form-error').text()).toBe('文件名无法生成素材名称，请重命名后上传')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="asset-card"]').length).toBe(cardsBefore)
+    expect(wrapper.html()).not.toContain('.mp4.MP4')
+    wrapper.unmount()
+  })
+  it('omits the duration entry and its divider when an asset has no duration', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('图片库'))!.trigger('click')
+    const card = wrapper.get('[data-testid="asset-card"]')
+    expect(card.findAll('.asset-card__meta .meta-item')).toHaveLength(1)
+    expect(card.get('.asset-card__meta .meta-label').text()).toBe('货号')
+    expect(card.get('.asset-card__meta .meta-item').classes()).toContain('meta-item--lead')
+    expect(card.findAll('.asset-card__meta .meta-divider')).toHaveLength(0)
+    expect(card.text()).not.toContain('时长')
+    expect(card.text()).not.toContain('3.6 MB')
+    wrapper.unmount()
+  })
+  it('keeps the card and drawer style contract that jsdom cannot measure', () => {
+    // vitest 不注入 SFC 的 <style scoped>，getComputedStyle 拿不到真实声明，因此这里直接校验组件源码里的关键声明。
+    // 局限：只能证明「声明存在/不存在」，无法证明实际渲染宽度、换行与像素对齐，仍需浏览器像素级复验。
+    const source = assetLibrarySource
+    const marker = source.indexOf('/* Restore the established content-center asset library layout. */')
+    expect(marker, '卡片样式覆盖块标记丢失，下方声明断言将失去意义').toBeGreaterThan(-1)
+    const style = source.slice(marker)
+    const rule = (pattern: RegExp) => style.match(pattern)?.[0] ?? ''
+
+    // P1-4 授权角标：元素本体仍是纯文字（无底色/圆角/内边距/毛玻璃/投影），靠 1px 硬描边 + 贴角局部白保证对比
+    const badge = rule(/\.authorization-badge\{[^}]*\}/)
+    expect(badge).toContain('top:10px;left:10px')
+    expect(badge).toContain('font-size:11px')
+    expect(badge).toContain('font-weight:600')
+    expect(badge).not.toMatch(/background|border-radius|padding|backdrop-filter|box-shadow/)
+    // 阴影必须是 1px 硬描边（四向偏移 alpha .95）；上一轮那种只靠 7px 柔光的写法建模后仍达不到 4.5。
+    expect(badge).toContain('1px 0 0 rgba(255,255,255,.95)')
+    expect(badge).toContain('-1px 0 0 rgba(255,255,255,.95)')
+
+    // 贴角白是「最小必要补偿」：只允许左上角一小片椭圆（76×40 锚在 34,18），必须 pointer-events:none（卡片仍可点击），不得变成线性整幅雾或回到 ::after 灰雾
+    const veil = rule(/\.asset-card__preview::before\{[^}]*\}/)
+    expect(veil).toContain('inset:0')
+    expect(veil).toContain('z-index:1')
+    expect(veil).toContain('pointer-events:none')
+    expect(veil).toMatch(/radial-gradient\(76px 40px at 34px 18px/)
+    expect(veil).toContain('rgba(255,255,255,.46)')
+    expect(veil).toContain('rgba(255,255,255,.41) 60%')
+    // 可见度预算：峰值 alpha 不得回到 .5 以上（.62/.58 那版复验判定肉眼可见：ΔL+0.249~+0.386、α>.05 覆盖预览区 31.1%），且不出现 blur
+    expect(veil).not.toMatch(/rgba\(255,255,255,\.[5-9]/)
+    expect(veil).not.toMatch(/linear-gradient|backdrop-filter|blur\(/)
+
+    // 五种授权状态：压暗后仍需彼此可区分，并在「最坏采样底 + 文字盒内最小 alpha」上守住 WCAG AA 4.5（阈值不许降）
+    const channel = (value: number) => (value / 255 <= 0.03928 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
+    const luminance = (hex: string) => 0.2126 * channel(parseInt(hex.slice(1, 3), 16)) + 0.7152 * channel(parseInt(hex.slice(3, 5), 16)) + 0.0722 * channel(parseInt(hex.slice(5, 7), 16))
+    const contrast = (a: string, b: string) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05)
+    /** source-over 把白以给定 alpha 合成到采样底上，得到角标文字真正压着的那块颜色 */
+    const wash = (background: [number, number, number], alpha: number) => `#${background.map(value => Math.round(value + (255 - value) * alpha).toString(16).padStart(2, '0')).join('')}`
+    // 复验给的最坏采样底是暗图 rgb(147,132,118)；角标文字盒（含 3px 柔光）全部落在高原区内，能吃到的最小 alpha 为 .41
+    const washedBackground = wash([147, 132, 118], 0.41)
+    const statusColors = [...style.matchAll(/\.authorization-(授权生效中|永久授权|即将到期|授权已过期|无需授权)\{color:(#[0-9a-f]{6})!important\}/g)]
+    expect(statusColors.map(item => item[1])).toEqual(['授权生效中', '永久授权', '即将到期', '授权已过期', '无需授权'])
+    const statusHexes = statusColors.map(item => item[2]!)
+    expect(new Set(statusHexes).size).toBe(5)
+    statusHexes.forEach(hex => expect(contrast(hex, washedBackground), `${hex} 对 ${washedBackground}（暗采样底 + α.41 贴角白）的对比度`).toBeGreaterThanOrEqual(4.5))
+    // 文字亮度 ≤.065 是「白雾可以只到 α.41」的前提：压不住文字就得把白雾调回去
+    statusHexes.forEach(hex => expect(luminance(hex), `${hex} 的相对亮度`).toBeLessThanOrEqual(0.065))
+    // 近黑像素带不由白雾兜底：1px .95 不透明白描边在任意底色上的合成色，字形边缘对比仍需 ≥4.5
+    const halo = wash([10, 10, 10], 0.95)
+    statusHexes.forEach(hex => expect(contrast(hex, halo), `${hex} 对近黑底上 1px 白描边 ${halo} 的对比度`).toBeGreaterThanOrEqual(4.5))
+
+    // P1-5 预览区底部暗色渐变必须移除，播放按钮自带半透明圆底保持清晰
+    expect(source).not.toMatch(/\.asset-card__preview::after/)
+    expect(rule(/\.play-button\{[^}]*\}/)).toMatch(/background:rgba\(0,0,0,\.55\)/)
+
+    // P0-1 元数据宽度预算：body 左右 10px、分隔符两侧 5px、字段名与值间 3px
+    expect(rule(/\.asset-card__body\{[^}]*\}/)).toContain('padding:10px 10px 12px')
+    expect(rule(/\.asset-card__meta\{[^}]*\}/)).toContain('gap:5px')
+    // 分隔符是无内容的空 span，行容器必须用 center 对齐（用 baseline 时空元素基线取底边，竖线会偏移）。
+    expect(rule(/\.asset-card__meta\{[^}]*\}/)).toContain('align-items:center')
+    expect(rule(/\.meta-item\{[^}]*\}/)).toContain('gap:3px')
+    expect(rule(/\.meta-item--fixed\{[^}]*\}/)).toContain('flex:0 0 auto')
+    expect(rule(/\.meta-item--lead\{[^}]*\}/)).toContain('flex:0 1 auto')
+    expect(rule(/\.meta-label\{[^}]*\}/)).toContain('flex:0 0 auto')
+
+    // P2-6 名称 14px / 元数据 11px，主次拉开且不改 meta 字号
+    expect(rule(/\.asset-card__body>strong\{[^}]*\}/)).toContain('font-size:14px')
+    expect(rule(/\.asset-card__meta\{[^}]*\}/)).toContain('font-size:11px')
+
+    // P0-2 状态胶囊改挂预览区右上角（左上已被授权角标占用），且不得残留元数据行内的定位规则
+    expect(source).not.toMatch(/\.asset-card__meta \.status-chip/)
+    expect(rule(/\.asset-card__preview \.status-chip\{[^}]*\}/)).toContain('right:10px')
+
+    // P2-8 抽屉标题：50 字上限名称实测两行只容约 38 字，clamp 提到 4 行，并禁止头部被 flex 压缩
+    const drawerTitle = rule(/\.detail-drawer>header h2\{[^}]*\}/)
+    expect(drawerTitle).toContain('-webkit-line-clamp:4')
+    expect(drawerTitle).toContain('line-height:1.4')
+    expect(drawerTitle).not.toContain('white-space:nowrap')
+    expect(rule(/\.detail-drawer>header\{[^}]*\}/)).toContain('flex:0 0 auto')
+  })
+  it('appends 字体库 as a read-only font tab without borrowing the shot-card upload and meta contract', async () => {
+    const { wrapper } = await open('/video-gen/asset-library')
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text().replace(/\d+$/, ''))).toEqual([
+      '视频库',
+      '脚本库',
+      '镜头库',
+      '直播切片库',
+      '图片库',
+      '字体库',
+    ])
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('字体库'))!.trigger('click')
+    expect(wrapper.find('[data-testid="font-grid"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(0)
+    // 字体由原内容中心维护，本页只读：既没有上传入口，也不得复用镜头卡的 .meta-label 结构
+    expect(wrapper.find('[data-testid="open-asset-upload"]').exists()).toBe(false)
+    expect(wrapper.findAll('.meta-label')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="font-card"]')).toHaveLength(6)
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('镜头库'))!.trigger('click')
+    expect(wrapper.get('[data-testid="asset-card"] .asset-card__meta .meta-label').text()).toBe('货号')
+    wrapper.unmount()
+  })
+  it('wires the hang import entry into the material drawer of both flows', async () => {
+    const { wrapper, router } = await open('/video-gen/video-generate?view=config')
+    // 入口归位：三颗按钮共位于「视频描述」标题同一行右侧，顺序固定、带计数徽标
+    expect(wrapper.findAll('[data-testid="asset-drawer-open"]')).toHaveLength(1)
+    expect(wrapper.findAll('.vg-cfg__entry-btn').map((btn) => btn.text())).toEqual([
+      '素材管理 (0)',
+      '从提示词任务导入',
+      '从素材库导入',
+    ])
+    // 入口迁移：素材动作收敛到右侧抽屉，页面默认不渲染抽屉
+    expect(wrapper.find('[data-testid="material-drawer"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="asset-drawer-open"]').trigger('click')
+    const drawer = wrapper.get('[data-testid="material-drawer"]')
+    expect(drawer.findAll('[role="tab"]').map(tab => tab.text().replace(/\d+$/, ''))).toEqual([
+      '人物', '场景', '物品', '视频', '音频',
+    ])
+    expect(drawer.find('[data-testid="local-upload-btn"]').exists()).toBe(true)
+    expect(drawer.find('[data-testid="hang-import-dialog"]').exists()).toBe(false)
+    // 图片类 tab 第 3 颗动作按钮：从货号导入（线上无此功能，本次新增）
+    await drawer.findAll('[role="tab"]').find(tab => tab.text().includes('物品'))!.trigger('click')
+    expect(drawer.findAll('[data-testid="hang-import-btn"]').length).toBe(1)
+    await drawer.get('[data-testid="hang-import-btn"]').trigger('click')
+    expect(wrapper.get('[data-testid="hang-import-dialog"]').attributes('aria-label')).toBe('从货号导入')
+    await wrapper.get('[data-testid="hang-import-dialog"] .dlg-header button[aria-label="关闭"]').trigger('click')
+    expect(wrapper.find('[data-testid="hang-import-dialog"]').exists()).toBe(false)
+
+    await router.push('/video-gen/prompt-generate?view=config'); await flushPromises()
+    expect(wrapper.findComponent({ name: 'PromptConfig' }).exists()).toBe(true)
+    // 提示词生成页用同一套入口行：创作需求标题右侧三颗，顺序与视频生成页一致
+    expect(wrapper.findAll('[data-testid="asset-drawer-open"]')).toHaveLength(1)
+    expect(wrapper.findAll('.pcfg__entry-btn').map((btn) => btn.text())).toEqual([
+      '素材管理 (0)',
+      '从提示词任务导入',
+      '从素材库导入',
+    ])
+    await wrapper.get('[data-testid="asset-drawer-open"]').trigger('click')
+    const promptDrawer = wrapper.get('[data-testid="material-drawer"]')
+    // 提示词生成只要人物/场景/物品 3 tab
+    expect(promptDrawer.findAll('[role="tab"]').map(tab => tab.text().replace(/\d+$/, ''))).toEqual([
+      '人物', '场景', '物品',
+    ])
+    await promptDrawer.get('[data-testid="hang-import-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="hang-import-dialog"]').exists()).toBe(true)
     wrapper.unmount()
   })
   it('keeps video detail fields aligned with the latest asset prototype and labels every information source', async () => {
@@ -299,6 +576,7 @@ describe('video prototype complete flow', () => {
     expect(router.currentRoute.value.path).toBe('/video-gen/audio-video-merge')
     await wrapper.get('[data-testid="new-task"]').trigger('click'); await flushPromises()
     expect(wrapper.findComponent({ name: 'AudioVideoMergeConfig' }).exists()).toBe(true)
+    expect(wrapper.get('form.merge-config footer').findAll('button').map(button => button.text())).toEqual(['开始合成'])
     expect(wrapper.text()).toContain('MP4、MOV、MKV、AVI、WEBM、M4V')
     expect(wrapper.text()).toContain('MP3、WAV、AAC、M4A、FLAC、OGG')
     expect(wrapper.text()).not.toContain('从资产库选择')
@@ -323,6 +601,7 @@ describe('video prototype complete flow', () => {
     expect(listVideoTasks()[0]).toMatchObject({ operator: 'audio-video-merge', status: 'processing' })
     await wrapper.findAll('button').find(button => button.text() === '查看演示结果')!.trigger('click'); await flushPromises()
     expect(wrapper.findComponent({ name: 'AudioVideoMergeResult' }).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('返回任务列表')
     expect(wrapper.get('[data-testid="merge-result-parameters"]').attributes('open')).toBeUndefined()
     expect(wrapper.get('[data-testid="merge-result-parameters"] summary').text()).toContain('生成参数')
     expect(wrapper.text()).toContain('城市运动开场.mp4')

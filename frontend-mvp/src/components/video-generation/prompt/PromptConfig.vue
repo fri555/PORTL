@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { FileText, Mic, Plus, Trash2, X } from 'lucide-vue-next'
+import { Boxes, FileText, Mic, Trash2, Upload, X } from 'lucide-vue-next'
 import { listVideoTasks } from '@/composables/useVideoPrototype'
+import MaterialDrawer from '../materials/MaterialDrawer.vue'
+import AssetLibraryImportDialog from '../materials/AssetLibraryImportDialog.vue'
+import type { MaterialCategory } from '../materials/material-types'
 import type { VideoTask } from '@/types/video-generation'
 
 interface ReferenceImage {
   name: string
   uri: string
+  stitching?: boolean
+  category?: MaterialCategory
+  source?: 'local' | 'task' | 'hang' | 'asset'
+  origin?: string
 }
 function stripMaterialMentions(value: string) {
   return value
@@ -27,7 +34,11 @@ const references = ref<ReferenceImage[]>(
   (Array.isArray(props.initialData?.references) ? props.initialData.references : [])
     .filter((item: any) => typeof item?.name === 'string' && typeof item?.uri === 'string')
     .slice(0, 9)
-    .map((item: any) => ({ name: item.name, uri: item.uri })),
+    .map((item: any) => ({
+      name: item.name,
+      uri: item.uri,
+      ...(item.category ? { category: item.category as MaterialCategory } : {}),
+    })),
 )
 const convertedFrom = ref(props.initialData?.convertedFrom ?? null)
 const error = ref('')
@@ -48,6 +59,10 @@ const normalizedPrompt = ref(
   ),
 )
 const importOpen = ref(false)
+/** 素材管理抽屉：添加/货号导入收敛到抽屉内，与 references 共享同一响应式数组 */
+const materialDrawerOpen = ref(false)
+/** 入口行第 3 颗按钮：从素材库导入 */
+const assetImportOpen = ref(false)
 const reverseTasks = ref<VideoTask[]>([])
 const canSubmit = computed(
   () =>
@@ -55,7 +70,10 @@ const canSubmit = computed(
     !reading.value,
 )
 const mentionGroups = computed(() => {
-  const matches = references.value.filter((item) => item.name.includes(mentionQuery.value))
+  // R5: 拼接占位行（stitching=true）内容尚未就继，不得出现在 @ 候选列表
+  const matches = references.value.filter(
+    (item) => !item.stitching && item.name.includes(mentionQuery.value),
+  )
   return [
     { label: '场景', prefix: 'sc_' },
     { label: '人物', prefix: 'char_' },
@@ -71,51 +89,6 @@ const mentionGroups = computed(() => {
     .filter((group) => group.items.length)
 })
 
-function readImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('读取失败'))
-    reader.readAsDataURL(file)
-  })
-}
-async function addReferences(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  error.value = ''
-  reading.value = true
-  const errors: string[] = []
-  try {
-    for (const file of files) {
-      if (references.value.length >= 9) {
-        errors.push('参考图最多 9 张')
-        break
-      }
-      if (!/\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(file.name)) {
-        errors.push(`${file.name}：仅支持 jpg/jpeg/png/webp/gif/bmp 图片`)
-        continue
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        errors.push(`${file.name}：图片大小不能超过 10MB`)
-        continue
-      }
-      try {
-        const uri = await readImage(file)
-        const baseName = file.name.replace(/\.[^.]+$/, '')
-        let name = baseName
-        let suffix = 2
-        while (references.value.some((item) => item.name === name)) name = `${baseName}_${suffix++}`
-        references.value.push({ name, uri })
-      } catch {
-        errors.push(`${file.name}：读取失败，请重新选择`)
-      }
-    }
-  } finally {
-    reading.value = false
-    input.value = ''
-    error.value = errors.join('；')
-  }
-}
 function updateMention() {
   if (composing.value) return
   const input = requirementInput.value
@@ -189,13 +162,24 @@ function importTask(task: VideoTask) {
   error.value = ''
   importOpen.value = false
 }
+/** 从素材库导入：图片按弹窗选定分类入档，同名同图不重复加（避开提交时的「参考图名称不能重复」校验） */
+function importLibraryAssets(
+  items: Array<{ name: string; uri: string; type: string; category: MaterialCategory }>,
+) {
+  for (const item of items) {
+    if (references.value.length >= 9) break
+    if (references.value.some((image) => image.uri === item.uri && image.name === item.name)) continue
+    references.value.push({ name: item.name, uri: item.uri, category: item.category, source: 'asset', origin: item.name })
+  }
+}
 function submit() {
   if (!canSubmit.value) return
-  if (references.value.some((item) => !item.name.trim())) {
+  const activeRefs = references.value.filter((item) => !item.stitching)
+  if (activeRefs.some((item) => !item.name.trim())) {
     error.value = '请填写参考图名称'
     return
   }
-  if (new Set(references.value.map((item) => item.name.trim())).size !== references.value.length) {
+  if (new Set(activeRefs.map((item) => item.name.trim())).size !== activeRefs.length) {
     error.value = '参考图名称不能重复'
     return
   }
@@ -209,7 +193,7 @@ function submit() {
         ? { normalizedPrompt: normalizedPrompt.value.trim() }
         : {}),
     },
-    references: references.value.map((item, index) => ({
+    references: activeRefs.map((item, index) => ({
       referenceId: `ref-${index + 1}`,
       position: index + 1,
       type: 'image',
@@ -262,14 +246,33 @@ function submit() {
     <section class="config-section requirement-section">
       <div class="label-row">
         <h2><label for="prompt-requirement">创作需求</label></h2>
-        <button
-          type="button"
-          class="text-button"
-          data-testid="import-reverse-btn"
-          @click="openImport"
-        >
-          从视频逆向提示词导入
-        </button>
+        <!-- 线上实测：提示词输入区上方右对齐三颗入口——素材管理 (N) / 从提示词任务导入 / 从素材库导入 -->
+        <div class="pcfg__import-btns">
+          <button
+            type="button"
+            class="pcfg__entry-btn"
+            data-testid="asset-drawer-open"
+            @click="materialDrawerOpen = true"
+          >
+            <Boxes :size="15" />素材管理 ({{ references.length }})
+          </button>
+          <button
+            type="button"
+            class="pcfg__entry-btn"
+            data-testid="import-reverse-btn"
+            @click="openImport"
+          >
+            <FileText :size="15" />从提示词任务导入
+          </button>
+          <button
+            type="button"
+            class="pcfg__entry-btn"
+            data-testid="asset-library-import-btn"
+            @click="assetImportOpen = true"
+          >
+            <Upload :size="15" />从素材库导入
+          </button>
+        </div>
       </div>
       <textarea
         id="prompt-requirement"
@@ -324,37 +327,39 @@ function submit() {
       />
     </section>
     <section class="config-section">
-      <h2>参考图片</h2>
+      <div class="section-heading">
+        <h2>参考图片</h2>
+        <span class="reference-count">{{ references.length }}/9</span>
+      </div>
       <div
         v-for="(image, index) in references"
         :key="index"
         class="reference-row"
+        :class="{ 'is-stitching': image.stitching }"
         data-testid="reference-row"
       >
-        <img :src="image.uri" alt="参考图片" /><input
-          v-model="image.name"
-          :aria-label="`参考图名称 ${index + 1}`"
-          maxlength="80"
-        /><button
-          type="button"
-          class="icon-button"
-          :aria-label="`移除参考图 ${index + 1}`"
-          @click="references.splice(index, 1)"
-        >
-          <Trash2 :size="15" />
-        </button>
+        <template v-if="image.stitching">
+          <div class="stitching-preview">
+            <span class="loading-dot" />
+          </div>
+          <span class="stitching-label">拼接中…</span>
+        </template>
+        <template v-else>
+          <img :src="image.uri" alt="参考图片" /><input
+            v-model="image.name"
+            :aria-label="`参考图名称 ${index + 1}`"
+            maxlength="80"
+          /><button
+            type="button"
+            class="icon-button"
+            :aria-label="`移除参考图 ${index + 1}`"
+            @click="references.splice(index, 1)"
+          >
+            <Trash2 :size="15" />
+          </button>
+        </template>
       </div>
-      <label class="add-reference" :class="{ disabled: references.length >= 9 || reading }"
-        ><Plus :size="16" />{{ reading ? '正在读取…' : '添加参考图'
-        }}<input
-          type="file"
-          aria-label="添加参考图"
-          accept=".jpg,.jpeg,.png,.webp,.gif,.bmp"
-          multiple
-          :disabled="reading"
-          @change="addReferences"
-      /></label>
-      <p class="field-hint">最多 9 张，每张不超过 10MB；输入 @ 可引用参考图。</p>
+      <p class="field-hint">最多 9 张，每张不超过 10MB；输入 @ 可引用参考图；添加与导入均在「素材管理」抽屉中完成。</p>
       <p class="material-notice">如果是提示词逆向任务导入的素材，在素材被替换后再删除原素材。</p>
     </section>
     <p v-if="error" role="alert" class="form-error">{{ error }}</p>
@@ -375,11 +380,11 @@ function submit() {
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="从视频逆向提示词导入"
+        aria-label="从提示词任务导入"
         class="import-dialog"
       >
         <header>
-          <h2>从视频逆向提示词导入</h2>
+          <h2>从提示词任务导入</h2>
           <button
             type="button"
             class="icon-button"
@@ -402,24 +407,46 @@ function submit() {
             ><small>{{ reverseResults(task).length }} 个片段 Prompt</small>
           </button>
         </div>
-        <p v-if="!reverseTasks.length" class="empty-text">暂无已完成的逆向任务</p>
+        <p v-if="!reverseTasks.length" class="empty-text">暂无已完成的提示词任务</p>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <footer>
           <button type="button" class="secondary-button" @click="importOpen = false">取消</button>
         </footer>
       </section>
     </div>
+
+    <!-- 素材管理右侧抽屉：人物/场景/物品 3 tab，货号导入入口在其内 -->
+    <MaterialDrawer
+      :open="materialDrawerOpen"
+      mode="prompt"
+      :items="references"
+      :limit="9"
+      :current-count="() => references.length"
+      strict-images
+      @close="materialDrawerOpen = false"
+    />
+
+    <!-- 入口行第 3 颗按钮：从素材库导入（prompt 模式只给图片素材） -->
+    <AssetLibraryImportDialog
+      :open="assetImportOpen"
+      mode="prompt"
+      :remaining="9 - references.length"
+      @close="assetImportOpen = false"
+      @complete="importLibraryAssets"
+    />
   </form>
 </template>
 
 <style scoped>
 .prompt-config {
+  box-sizing: border-box;
   display: flex;
-  max-width: 720px;
+  width: 100%;
+  min-width: 0;
   flex-direction: column;
   gap: 24px;
   padding-bottom: 24px;
-  color: #18181b;
+  color: #0a0a0a;
   font-size: 14px;
 }
 .config-section {
@@ -444,28 +471,35 @@ function submit() {
   flex-direction: column;
   gap: 8px;
   min-height: 120px;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  padding: 12px;
+  border: 1px solid #f1f1f1;
+  border-radius: 16px;
+  padding: 16px;
   background: #fff;
+  box-shadow: 0 3px 16px 0 #f8f8f8;
   text-align: left;
   font: inherit;
   cursor: pointer;
+  transition: border-color .16s, box-shadow .16s;
+}
+.template-card:hover:not(.template-card--active):not(:disabled) {
+  border-color: #e5e5e5;
+  box-shadow: 0 4px 20px 0 rgba(0, 0, 0, .06);
 }
 .template-card--active {
-  border-color: #18181b;
+  border-color: #111;
+  box-shadow: none;
 }
 .template-card svg {
-  color: #71717a;
+  color: #737373;
 }
 .template-card small {
   font-size: 12px;
-  color: #71717a;
+  color: #999;
   line-height: 1.6;
 }
 .template-card:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 .label-row {
   display: flex;
@@ -477,17 +511,21 @@ function submit() {
   border: 0;
   background: transparent;
   padding: 4px 0;
+  color: #737373;
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+.text-button:hover {
+  color: #111;
 }
 .prompt-config textarea,
 .reference-row input,
 .task-name-input {
   box-sizing: border-box;
   width: 100%;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
+  border: 1px solid #dfe2e6;
+  border-radius: 8px;
   background: #fff;
   padding: 10px 12px;
   outline: none;
@@ -501,11 +539,11 @@ function submit() {
 .prompt-config textarea:focus,
 .reference-row input:focus,
 .task-name-input:focus {
-  border-color: #a1a1aa;
-  box-shadow: 0 0 0 2px #18181b09;
+  border-color: #111;
+  box-shadow: 0 0 0 2px rgba(17, 17, 17, .08);
 }
 .prompt-config textarea::placeholder {
-  color: #a1a1aa;
+  color: #999;
 }
 .reference-row {
   display: flex;
@@ -516,7 +554,7 @@ function submit() {
   width: 48px;
   height: 32px;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .reference-row input {
   min-width: 0;
@@ -524,68 +562,56 @@ function submit() {
   padding: 7px 10px;
 }
 .task-name-input {
-  height: 38px;
+  height: 32px;
 }
 .icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
-  color: #71717a;
+  color: #999;
   cursor: pointer;
 }
 .icon-button:hover {
-  background: #f4f4f5;
-}
-.add-reference {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  cursor: pointer;
-}
-.add-reference.disabled {
-  color: #a1a1aa;
-}
-.add-reference input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  background: #f5f5f5;
+  color: #111;
 }
 .field-hint,
 .material-notice {
   margin: 0;
-  color: #a1a1aa;
+  color: #999;
   font-size: 12px;
 }
 .material-notice {
-  color: #71717a;
+  color: #737373;
   line-height: 1.6;
 }
 .submit-button {
   height: 36px;
   border: 0;
-  border-radius: 6px;
-  background: #18181b;
+  border-radius: 8px;
+  background: #111;
   color: #fff;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
+.submit-button:hover:not(:disabled) {
+  background: #000;
+}
 .submit-button:disabled {
-  opacity: 0.45;
+  background: #e5e5e5;
+  color: #999;
   cursor: not-allowed;
 }
 .form-error {
   margin: 0;
-  color: #c24138;
+  color: #e7000b;
   font-size: 12px;
 }
 .requirement-section {
@@ -599,16 +625,16 @@ function submit() {
   min-width: 200px;
   max-height: 280px;
   overflow: auto;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
   background: #fff;
   padding: 8px;
-  box-shadow: 0 4px 12px #00000014;
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .16);
 }
 .mention-menu small {
   display: block;
   padding: 4px 8px;
-  color: #a1a1aa;
+  color: #999;
 }
 .mention-menu button {
   display: flex;
@@ -623,7 +649,7 @@ function submit() {
   cursor: pointer;
 }
 .mention-menu button:hover {
-  background: #f4f4f5;
+  background: #f5f5f5;
 }
 .mention-menu img {
   width: 24px;
@@ -634,17 +660,17 @@ function submit() {
 .mention-menu p {
   padding: 4px 12px;
   font-size: 12px;
-  color: #a1a1aa;
+  color: #999;
 }
 .imported-prompt {
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  padding: 12px;
-  background: #fafafa;
+  border: 1px solid #f1f1f1;
+  border-radius: 12px;
+  padding: 16px;
+  background: #fbfbfb;
   font-size: 12px;
 }
 .imported-prompt small {
-  color: #71717a;
+  color: #737373;
 }
 .imported-prompt p {
   white-space: pre-wrap;
@@ -657,17 +683,17 @@ function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0006;
+  background: rgba(0, 0, 0, .45);
   padding: 20px;
 }
 .import-dialog {
   box-sizing: border-box;
   width: 480px;
   max-width: 100%;
-  border-radius: 9px;
+  border-radius: 24px;
   background: #fff;
   padding: 24px;
-  box-shadow: 0 12px 40px #0002;
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .25), 0 8px 20px -8px rgba(0, 0, 0, .12);
 }
 .import-dialog header {
   display: flex;
@@ -681,17 +707,24 @@ function submit() {
   margin-top: 20px;
 }
 .secondary-button {
-  height: 34px;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  padding: 0 14px;
-  background: #fff;
+  height: 32px;
+  border: 1px solid #dfe2e6;
+  border-radius: 8px;
+  padding: 0 16px;
+  background: #fbfbfb;
+  color: #111;
+  font: inherit;
+  font-size: 14px;
   cursor: pointer;
+}
+.secondary-button:hover {
+  border-color: #d4d4d4;
+  background: #f5f5f5;
 }
 .empty-text {
   padding: 24px 0;
   text-align: center;
-  color: #a1a1aa;
+  color: #999;
   font-size: 12px;
 }
 @media (max-width: 600px) {
@@ -714,16 +747,17 @@ function submit() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid #e4e4e7;
-  border-radius: 4px;
+  border: 1px solid #e5e5e5;
+  border-radius: 6px;
   background: #fff;
   padding: 3px 6px;
+  font-size: 12px;
 }
 .imported-tags img {
   width: 20px;
   height: 20px;
   object-fit: cover;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 .reverse-list {
   display: flex;
@@ -737,20 +771,108 @@ function submit() {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
+  border: 1px solid #f1f1f1;
+  border-radius: 12px;
   background: #fff;
-  padding: 12px;
+  box-shadow: 0 3px 16px 0 #f8f8f8;
+  padding: 16px;
   text-align: left;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
+  transition: border-color .16s, box-shadow .16s;
 }
 .reverse-item:hover {
-  border-color: #71717a;
+  border-color: #e5e5e5;
+  box-shadow: 0 4px 20px 0 rgba(0, 0, 0, .06);
 }
 .reverse-item small {
   font-size: 12px;
-  color: #a1a1aa;
+  color: #999;
+}
+
+/* ── 入口行（线上实测：位于创作需求标题右侧、右对齐、h32 / 7px 14px / radius 8 / #d3d3d3）── */
+.pcfg__import-btns {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.pcfg__entry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border: 1px solid #d3d3d3;
+  border-radius: 8px;
+  background: #fff;
+  padding: 7px 14px;
+  color: #111;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color .15s, background .15s;
+}
+.pcfg__entry-btn:hover {
+  border-color: #111;
+  background: #fbfbfb;
+}
+
+/* ── section-heading: 参考图片区域的标题 + 计数 ──────────────────── */
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.reference-count {
+  font-size: 12px;
+  color: #999;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 拼接中临时行 ──────────────────────────────────────────────────────── */
+.reference-row.is-stitching {
+  opacity: .6;
+  pointer-events: none;
+}
+.stitching-preview {
+  width: 48px;
+  height: 32px;
+  border-radius: 6px;
+  background: #f5f5f5;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.loading-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d4d4d4;
+  animation: pulse-dot 1s ease-in-out infinite;
+}
+.stitching-label {
+  font-size: 12px;
+  color: #999;
+  letter-spacing: .3px;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: .35; transform: scale(.8); }
+  50%       { opacity: 1;   transform: scale(1.1); }
+}
+
+/* ── 自适应居中（线上实测：主内容列在左侧栏右边的可用区域内水平居中、左右留白对称）──
+   与视频生成页同一口径：根容器保持整块滚动区，仅内容块限宽 + margin-inline:auto。 */
+.prompt-config > .config-section,
+.prompt-config > .form-error,
+.prompt-config > .submit-button {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
 }
 </style>

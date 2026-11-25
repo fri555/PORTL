@@ -8,6 +8,7 @@ import { emailSummaryPlugin } from './server/email-summary'
 import { todoExtractionPlugin } from './server/todo-extraction'
 import { elementReplacementPlugin } from './server/element-replacement'
 import { uploadElementReplacementMedia } from './server/element-replacement-media'
+import { hangImportPlugin } from './server/hang-import'
 
 export default defineConfig(({ command, mode }) => {
   const frontendEnv = loadEnv(mode, __dirname, '')
@@ -52,12 +53,15 @@ export default defineConfig(({ command, mode }) => {
       aiApiBase: frontendEnv.AI_API_BASE || backendEnv.AI_API_BASE,
       aiModel: frontendEnv.DEFAULT_AI_MODEL || backendEnv.DEFAULT_AI_MODEL,
     }),
+    hangImportPlugin(),
     ...(command === 'serve' && !process.env.VITEST
       ? [codeInspectorPlugin({ bundler: 'vite' })]
       : []),
   ],
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
+    // 避免 Vite 预打包产生两份 Vue 运行时（refs 不同实例导致 renderSlot 'ce' 白屏）
+    dedupe: ['vue', '@vue/runtime-core', '@vue/runtime-dom', '@vue/reactivity', '@vue/shared'],
   },
   server: {
     port: 5176,

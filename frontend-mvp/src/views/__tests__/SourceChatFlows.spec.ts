@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SourceChatView from '@/views/SourceChatView.vue'
 import TaskFilesView from '@/views/TaskFilesView.vue'
+import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
 import { homeDraft } from '@/composables/useHomeDraft'
 import { agents } from '@/mock/agents'
 
@@ -54,6 +55,7 @@ describe('authenticated source chat flows', () => {
   afterEach(() => {
     wrappers.splice(0).forEach(wrapper => wrapper.unmount())
     vi.restoreAllMocks()
+    vi.useRealTimers()
     localStorage.clear()
     homeDraft.value = ''
   })
@@ -77,6 +79,83 @@ describe('authenticated source chat flows', () => {
     const { wrapper } = await mountAt('/chat?sidebar=1&action=search')
     expect(wrapper.find('[role="dialog"][aria-label="搜索会话"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="source-chat-sidebar"]').isVisible()).toBe(true)
+  })
+
+  it('switches the session mode from the icon filter submenu', async () => {
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+
+    expect(wrapper.find('select[aria-label="按模式筛选"]').exists()).toBe(false)
+    const trigger = wrapper.get('button[aria-label="筛选会话"]')
+    expect(trigger.attributes('aria-pressed')).toBe('false')
+
+    await trigger.trigger('click')
+    const filterMenu = wrapper.get('[role="group"][aria-label="会话筛选"]')
+    expect(filterMenu.text()).toContain('会话模式')
+    expect(filterMenu.text()).toContain('全部模式')
+    // 守门：侧栏筛选浮层内不再出现原生下拉与日期输入
+    expect(filterMenu.findAll('select, input[type="date"]')).toHaveLength(0)
+
+    await filterMenu.get('button[aria-label="选择会话模式"]').trigger('click')
+    const modeMenu = wrapper.get('[role="menu"][aria-label="选择会话模式"]')
+    await modeMenu.findAll('button').find(button => button.text().includes('智能问数'))!.trigger('click')
+
+    expect(wrapper.find('[data-testid="session-query-brand-daily"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-daily-auth"]').exists()).toBe(false)
+    expect(wrapper.get('button[aria-label="筛选会话"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('filters sessions by a quick time preset from the sidebar popover', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-18T12:00:00+08:00'))
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+
+    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
+    const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
+    // 守门：时间子容器里只有快捷卡片与日历，没有原生下拉/日期输入
+    expect(timeMenu.findAll('select, input[type="date"]')).toHaveLength(0)
+    // 空态：未选日期时触发按钮回显「全部时间」，区间两端皆空
+    expect(timeMenu.get('[data-testid="date-range-trigger"]').text()).toBe('全部时间')
+    expect(timeMenu.getComponent(DateRangeFilter).props('modelValue')).toEqual({ start: '', end: '' })
+    expect(timeMenu.findAll('[data-testid="date-preset"]')).toHaveLength(5)
+    await timeMenu.get('[data-testid="date-range-trigger"]').trigger('click')
+    expect(timeMenu.find('[data-testid="date-range-calendar"]').exists()).toBe(true)
+    await timeMenu.get('[data-testid="date-preset"][data-preset="month"]').trigger('click')
+
+    expect(wrapper.find('[data-testid="session-query-brand-daily"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-daily-auth"]').exists()).toBe(false)
+  })
+
+  it('resets the session page size when the sidebar time range changes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-18T12:00:00+08:00'))
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+    const group = wrapper.get('[data-testid="all-sessions-group"]')
+    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(8)
+
+    // 先展开全部会话，分页停留在第二页（「收起」可见）
+    await group.get('.group-pagination button').trigger('click')
+    expect(group.findAll('.source-chat-sidebar__session').length).toBeGreaterThan(8)
+    expect(group.get('.group-pagination').text()).toContain('收起')
+
+    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
+    const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
+    await timeMenu.get('[data-testid="date-preset"][data-preset="month"]').trigger('click')
+
+    // 切时间范围后分页与切模式一样复位：回到首页 8 条以内，不再残留「收起」
+    expect(group.findAll('.source-chat-sidebar__session').length).toBeLessThanOrEqual(8)
+    expect(group.findAll('.group-pagination button')).toHaveLength(0)
+  })
+
+  it('closes the sidebar filter popover when the window is resized', async () => {
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    expect(wrapper.find('[role="group"][aria-label="会话筛选"]').exists()).toBe(true)
+
+    window.dispatchEvent(new Event('resize'))
+    await flushPromises()
+    expect(wrapper.find('[role="group"][aria-label="会话筛选"]').exists()).toBe(false)
   })
 
   it('forwards rename and deletion to confirmations without deleting the session', async () => {
@@ -204,11 +283,19 @@ describe('authenticated source chat flows', () => {
     expect(wrapper.get('[role="alertdialog"][aria-label="删除会话"]').text()).toContain('无法恢复')
   })
 
-  it('searches message content with cascading conversation filters, loads older results, and opens the matching message', async () => {
+  it('searches message content with tab filters, loads older results, and opens the matching message', async () => {
     const { wrapper, router } = await mountAt('/chat')
     await wrapper.get('button[aria-label="搜索会话"]').trigger('click')
     const dialog = wrapper.get('[role="dialog"][aria-label="搜索会话"]')
-    expect(dialog.get('.cascade-trigger').text()).toContain('全部会话')
+    const tabs = () => dialog.findAll('.search-tabs [role="tab"]')
+    const tab = (label: string) => tabs().find(t => t.text().includes(label))!
+    // 业务专家页签文案会随选中智能体变化，固定按下标定位第三个页签
+    const expertTab = () => tabs()[2]!
+    expect(dialog.get('.search-tabs [role="tab"][aria-selected="true"]').text()).toContain('全部')
+    expect(tabs()).toHaveLength(3)
+    expect(tabs().every(button => button.attributes('aria-controls') === 'search-results-panel')).toBe(true)
+    expect(dialog.get('#search-results-panel').attributes('role')).toBe('tabpanel')
+    expect(dialog.get('#search-results-panel').attributes('aria-labelledby')).toBe('search-tab-all')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
     expect(dialog.get('.filters').text()).toContain('44 条结果')
     expect(dialog.find('button[aria-label="加载更多消息"]').exists()).toBe(true)
@@ -217,24 +304,27 @@ describe('authenticated source chat flows', () => {
     await dialog.get('button[aria-label="加载更多消息"]').trigger('click')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(44)
 
-    await dialog.get('.cascade-trigger').trigger('click')
-    await dialog.findAll('.cascade-col button').find(button => button.text() === '业务专家')!.trigger('click')
+    await tab('业务专家').trigger('click')
+    expect(dialog.get('#search-results-panel').attributes('aria-labelledby')).toBe('search-tab-expert')
     expect(dialog.get('.filters').text()).toContain('22 条结果')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
     expect(dialog.findAll('[data-testid="search-result-message"]').every(row => !row.text().includes('主对话') && !row.text().includes('工作日志'))).toBe(true)
-    expect(dialog.findAll('.cascade-col')[1]!.findAll('button').map(button => button.text())).toEqual([
+    expect(dialog.findAll('.cascade-col')[0]!.findAll('button').map(button => button.text())).toEqual([
       '数据分析师', '组货专家', '评论分析师', '营销图文设计师', '销售订单分析师', '现货销售分析师',
       '全网比价助手', 'TOP款分析师', '视频脚本大师', '企微沟通分析师', '跟进记录分析师', '商品问数/分货专家',
       '商品信息查询助手', '运动健康专家', '门店经营分析师', '综合画像分析师', 'AI标题大师', '链接分析师',
     ])
     await dialog.findAll('.cascade-col button').find(button => button.text() === '数据分析师')!.trigger('click')
+    expect(expertTab().text()).toContain('数据分析师')
     expect(dialog.get('.filters').text()).toContain('22 条结果')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(20)
-    await dialog.get('.cascade-trigger').trigger('click')
+    await expertTab().trigger('click')
     await dialog.findAll('.cascade-col button').find(button => button.text() === '组货专家')!.trigger('click')
+    expect(expertTab().text()).toContain('组货专家')
     expect(dialog.text()).toContain('没有找到符合筛选条件的消息')
-    await dialog.get('.cascade-trigger').trigger('click')
-    await dialog.findAll('.cascade-col button').find(button => button.text() === '全部')!.trigger('click')
+    await tabs()[0]!.trigger('click')
+    expect(expertTab().text()).toContain('业务专家')
+    expect(dialog.get('#search-results-panel').attributes('aria-labelledby')).toBe('search-tab-all')
 
     await dialog.get('input[aria-label="搜索会话关键词"]').setValue('预约下周二')
     expect(dialog.findAll('[data-testid="search-result-message"]')).toHaveLength(11)
@@ -251,15 +341,19 @@ describe('authenticated source chat flows', () => {
 
   it('opens a search result without highlighting or reordering the left conversation list', async () => {
     const { wrapper, router } = await mountAt('/chat')
-    expect(wrapper.get('select[aria-label="按时间筛选"]').findAll('option').map(option => option.text())).toContain('昨日')
-    const before = wrapper.findAll('[data-testid^="session-"]').map(row => row.attributes('data-testid'))
+    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
+    const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
+    expect(timeMenu.findAll('[data-testid="date-preset"]').map(card => card.text())).toEqual(['全部', '今日', '昨日', '近一周', '近一月'])
+    // 快照只取会话列表项：复合选择器避开同用 session- 前缀的浮层控件（排序触发器等）
+    const before = wrapper.findAll('.source-chat-sidebar__session[data-testid^="session-"]').map(row => row.attributes('data-testid'))
     await wrapper.get('button[aria-label="搜索会话"]').trigger('click')
     const dialog = wrapper.get('[role="dialog"][aria-label="搜索会话"]')
     await dialog.get('[data-testid="search-result-message"]').trigger('click')
     await flushPromises()
 
     expect(router.currentRoute.value.params.sessionId).toBe('daily-auth')
-    expect(wrapper.findAll('[data-testid^="session-"]').map(row => row.attributes('data-testid'))).toEqual(before)
+    expect(wrapper.findAll('.source-chat-sidebar__session[data-testid^="session-"]').map(row => row.attributes('data-testid'))).toEqual(before)
     expect(wrapper.get('[data-testid="session-daily-auth"]').classes()).not.toContain('source-chat-sidebar__session--active')
 
     await wrapper.get('[data-testid="session-daily-auth"] .source-chat-sidebar__session-main').trigger('click')

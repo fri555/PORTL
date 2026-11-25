@@ -268,7 +268,7 @@ onBeforeUnmount(() => {
               {{ node.format.toUpperCase() }}
             </span>
             <span v-if="node.kind === 'file' && node.sourceDocumentId" class="knowledge-table__sync-badge" aria-label="钉钉同步文档">
-              同步
+              钉钉
             </span>
             <LockKeyhole
               v-if="lockedIds?.has(node.id)"

@@ -44,6 +44,7 @@ const isSquare = computed(() => section.value === 'capability-square')
 const isDouyin = computed(() => section.value === 'douyin-hot-video')
 const isMaterial = computed(() => section.value === 'image-generate')
 const isAssetLibrary = computed(() => section.value === 'asset-library')
+const isOnlyShot = computed(() => route.query.only === 'shot')
 const isCapabilityArea = computed(() => !isDouyin.value && !isMaterial.value && !isAssetLibrary.value)
 const capability = computed(() => videoCapabilities.find(item => item.operator === section.value))
 const view = computed(() => String(route.query.view ?? 'list'))
@@ -190,8 +191,8 @@ onBeforeUnmount(() => { window.removeEventListener('tianma:video-sidebar', toggl
       <nav aria-label="视频生成菜单">
         <button :class="{ active: isDouyin }" @click="router.push('/video-gen/douyin-hot-video')"><Clapperboard :size="16" />爆款发现</button>
         <button :class="{ active: isCapabilityArea }" @click="square"><LayoutGrid :size="16" />能力广场</button>
-        <button :class="{ active: isMaterial }" @click="router.push('/video-gen/image-generate')"><Database :size="16" />素材库</button>
-        <button :class="{ active: isAssetLibrary }" @click="router.push('/video-gen/asset-library')"><Archive :size="16" />资产库</button>
+        <button :class="{ active: isAssetLibrary && !isOnlyShot }" @click="router.push('/video-gen/asset-library')"><Database :size="16" />素材库</button>
+        <button :class="{ active: isAssetLibrary && isOnlyShot }" @click="router.push({ path: '/video-gen/asset-library', query: { only: 'shot' } })"><Archive :size="16" />资产库</button>
       </nav>
     </aside>
     <main class="video-surface">

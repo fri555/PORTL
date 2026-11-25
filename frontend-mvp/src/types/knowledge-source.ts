@@ -64,7 +64,11 @@ export interface QaPanelMessage {
   citation?: string
 }
 
-/** A single writable knowledge-base or first-level folder destination. */
+/**
+ * A single writable knowledge-base root or one-level folder destination.
+ * This is the落点口径 shared by upload / import destination pickers (REQ-SYNC D1/D9).
+ * The move target tree reuses the same set; deeper folders are visible but not selectable.
+ */
 export interface KnowledgeDestination {
   id: string
   name: string
@@ -82,6 +86,21 @@ export interface DingTalkDocumentMapping {
   localFileId: string
   status: '成功' | '失败'
   failureReason?: string
+  /**
+   * Current landing place of THIS local copy, tracked independently from the task
+   * default destination. Absent until the first move; after a move it reflects the
+   * container the user relocated the copy into (REQ-SYNC D1/D2/D6/D10).
+   */
+  currentDestinationId?: string
+  currentDestinationPath?: string
+  /**
+   * Timestamp set when the user deletes this synced copy. Background scheduling
+   * must skip stopped mappings and never rebuild them (REQ-SYNC D3). Cleared only
+   * by an explicit “重新同步此文档” action, which then re-imports via full overwrite.
+   */
+  syncStoppedAt?: string
+  /** Why this mapping stopped tracking a live synced copy (REQ-SYNC D3/D4/D5/D8). */
+  unboundReason?: 'local_deleted' | 'task_deleted' | 'destination_missing' | 'source_inaccessible'
   sourceModifiedAt?: string
   lastSuccessfulModifiedAt?: string
   lastSuccessfulContentHash?: string
@@ -111,7 +130,9 @@ export interface DingTalkImportTask {
   agentIds?: string[]
   platformUserId: string
   userAlias: string
+  /** Default landing place (“birthplace”): only decides the initial位置 of NEWLY added documents. */
   destinationId: string
+  /** Human-readable default landing place; existing copies keep their own currentDestinationPath. */
   destinationPath: string
   /** Existing DingTalk document task schedule. The backend executes this rule. */
   frequency?: DingTalkSyncFrequency
@@ -122,5 +143,11 @@ export interface DingTalkImportTask {
   executedAt?: string
   status: '待执行' | '同步成功' | '同步中' | '部分失败' | '同步失败'
   failureReason?: string
+  /**
+   * One mapping per local copy. A single sourceDocumentId MAY appear more than once
+   * in the same task (D6 copy semantics: editing the default destination leaves the
+   * existing copy in place and adds a new one at the new location; each copy owns an
+   * independent currentDestination and syncStoppedAt marker).
+   */
   documentMappings: DingTalkDocumentMapping[]
 }

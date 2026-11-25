@@ -61,10 +61,13 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
           <section v-for="group in groups" :key="group.status" v-show="group.items.length" class="result-group" :class="group.status">
             <h3><span class="group-dot" />{{ group.label }}（{{ group.items.length }}）</h3>
             <ul>
-              <li v-for="item in group.items" :key="item.id">
+              <li v-for="item in group.items" :key="item.id" :data-testid="`result-item-${item.id}`">
                 <span class="item-name">
                   {{ item.name }}
                   <small v-if="item.finalName">→ {{ item.finalName }}</small>
+                  <span v-if="group.status === 'success' && item.syncDestinationUpdated" class="sync-tag updated">同步落点已更新</span>
+                  <span v-else-if="group.status === 'success' && item.isSyncCopy === true && !item.syncDestinationUpdated" class="sync-tag unchanged">同步落点未更新</span>
+                  <span v-if="item.mappingStopped" class="sync-tag stopped">同步已停止</span>
                 </span>
                 <span v-if="item.reason" class="item-reason">{{ item.reason }}</span>
               </li>
@@ -238,6 +241,27 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
 }
 .result-group.failed .item-reason {
   color: #d92d20;
+}
+.sync-tag {
+  display: inline-block;
+  margin-left: 6px;
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  vertical-align: middle;
+}
+.sync-tag.updated {
+  background: #eaf3ff;
+  color: #1677ff;
+}
+.sync-tag.unchanged {
+  background: #f2f3f5;
+  color: #98a2b3;
+}
+.sync-tag.stopped {
+  background: #fff4e5;
+  color: #a8640a;
 }
 .partial-note {
   margin: 16px 0 0;

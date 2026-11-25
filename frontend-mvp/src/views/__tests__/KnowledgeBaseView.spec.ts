@@ -1,11 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { toRaw } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
 import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
+import KnowledgeAccessPanel from '@/components/knowledge/source-clone/KnowledgeAccessPanel.vue'
+import DingTalkDocumentImport from '@/components/knowledge/source-clone/DingTalkDocumentImport.vue'
+import BatchMoveResultDialog from '@/components/knowledge/source-clone/BatchMoveResultDialog.vue'
+import { boundDingTalkIdentity, personalDingTalkDocuments } from '@/components/knowledge/source-clone/dingtalkPrototype'
+import type { DingTalkImportTask, SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 
 describe('KnowledgeBaseView source clone', () => {
   let wrapper: ReturnType<typeof mount>
@@ -340,5 +347,347 @@ describe('KnowledgeBaseView source clone', () => {
     await wrapper.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('[data-testid="knowledge-main-pane"]').text()).toContain('本地新增目录')
+  })
+
+  // 按映射当前落点写入：映射 currentDestinationId 与任务 destinationId 不同时，
+  // 判重/写入解析到当前落点（而非任务默认落点）。
+  it('resolves the sync write target to the mapping current destination when it differs from the task default', async () => {
+    const pinia = createPinia(); setActivePinia(pinia); useAppStore().login({ ...mockUser, role: 'admin' })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/knowledge', component: KnowledgeBaseView }] })
+    await router.push('/knowledge?kb=kb-public-1'); await router.isReady()
+    const localWrapper = mount(KnowledgeBaseView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia, router],
+        stubs: {
+          Teleport: true,
+          ElDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>' },
+          ElSelect: { props: ['modelValue'], template: '<select :value="modelValue"><slot/></select>' },
+          ElOption: { props: ['value', 'label'], template: '<option :value="value">{{ label }}</option>' },
+        },
+      },
+    })
+    await flushPromises()
+    // 修改映射当前落点到与任务默认落点不同的位置
+    const tasks = localWrapper.vm.importTasks as DingTalkImportTask[]
+    const task = tasks.find(t => t.importTaskId === 'DT-20261012-0001')!
+    task.documentMappings[0]!.currentDestinationId = 'kb-public-1'
+    await localWrapper.vm.$nextTick()
+    // 打开钉钉导入弹窗
+    await localWrapper.get('[data-testid="knowledge-action-row"]').get('[aria-label="上传"]').trigger('click')
+    await localWrapper.get('[aria-label="从钉钉导入"]').trigger('click')
+    await flushPromises()
+    const importDialog = localWrapper.getComponent(DingTalkDocumentImport)
+    const existingSourceIds = importDialog.props('existingSourceIds') as Record<string, string[]>
+    // 当前落点（kb-public-1）应包含 onboarding 源文档（判重使用当前落点解析）
+    expect(existingSourceIds['kb-public-1']).toContain('onboarding')
+    localWrapper.unmount()
+  })
+
+  // D5：删除同步任务保留文件/权限/历史；文件转已解除关联、去钉钉标签。
+  it('deletes a sync task but keeps imported files with an unbound marker and moves the task to execution history', async () => {
+    // 使用 user 角色以显示「同步记录」按钮
+    useAppStore().login({ ...mockUser, role: 'user' })
+    await flushPromises()
+    await wrapper.get('[data-testid="knowledge-action-row"]').get('button[aria-label="同步记录"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.getComponent(KnowledgeAccessPanel)
+    const tasksBefore = panel.props('records') as DingTalkImportTask[]
+    const task = tasksBefore.find(item => item.importTaskId === 'DT-20261012-0001')!
+    expect(task).toBeDefined()
+    const mappingCount = task.documentMappings.length
+    // 删除同步任务
+    panel.vm.$emit('delete-task', task.importTaskId)
+    await flushPromises()
+    const tasksAfter = wrapper.getComponent(KnowledgeAccessPanel).props('records') as DingTalkImportTask[]
+    // 任务从活动列表移除
+    expect(tasksAfter.some(item => item.importTaskId === task.importTaskId)).toBe(false)
+    // 任务转入执行历史
+    const executionRecords = wrapper.getComponent(KnowledgeAccessPanel).props('executionRecords') as DingTalkImportTask[]
+    expect(executionRecords.some(record => record.importTaskId === task.importTaskId)).toBe(true)
+    // 文件保留，映射写入 unboundReason='task_deleted'
+    const deletedTask = executionRecords.find(record => record.importTaskId === task.importTaskId)!
+    expect(deletedTask.documentMappings).toHaveLength(mappingCount)
+    expect(deletedTask.documentMappings.every(m => m.unboundReason === 'task_deleted')).toBe(true)
+  })
+
+  // Fix #1: 整批移动成功后结果弹窗仍显示目标位置（confirmMove 链路快照）
+  it('shows the target path in the result dialog after a successful move via confirmMove', async () => {
+    const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
+    await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
+    await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
+    await sidebar.get('button[aria-label="员工手册2026版.docx更多操作"]').trigger('click')
+    await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.getComponent(MoveFilesDialog)
+    dialog.vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    await flushPromises()
+
+    const result = wrapper.getComponent(BatchMoveResultDialog)
+    expect(result.props('targetName')).toContain('行政制度')
+  })
+})
+
+// ─── 任务 #55 / F3：同步任务编辑落库与追加文档落树（评审 High 项 + 用户裁决「允许追加，补齐落树与阻断」）───
+describe('KnowledgeBaseView F3 dingtalk task editing and appended-document planting', () => {
+  const localWrappers: ReturnType<typeof mount>[] = []
+
+  afterEach(() => {
+    localWrappers.splice(0).forEach(item => item.unmount())
+    localStorage.clear()
+    vi.useRealTimers()
+  })
+
+  async function openView(url = '/knowledge', role: 'admin' | 'user' = 'user') {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAppStore().login({ ...mockUser, role })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/knowledge', component: KnowledgeBaseView }] })
+    await router.push(url)
+    await router.isReady()
+    const wrapper = mount(KnowledgeBaseView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia, router],
+        stubs: {
+          Teleport: true,
+          ElDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>' },
+          ElSelect: { props: ['modelValue'], template: '<select :value="modelValue"><slot/></select>' },
+          ElOption: { props: ['value', 'label'], template: '<option :value="value">{{ label }}</option>' },
+        },
+      },
+    })
+    localWrappers.push(wrapper)
+    await flushPromises()
+    return wrapper
+  }
+  type ViewWrapper = Awaited<ReturnType<typeof openView>>
+
+  // 读取组件内部真实状态（非 fixture 注入）：items 与 Vue 的全局组件属性名重合，类型上不可直读，此处仅做断言期转型。
+  const viewState = (wrapper: ViewWrapper) => wrapper.vm as unknown as { items: SourceKnowledgeBase[]; importTasks: DingTalkImportTask[] }
+  const liveTasks = (wrapper: ViewWrapper) => viewState(wrapper).importTasks
+  const taskOf = (wrapper: ViewWrapper, importTaskId: string) => liveTasks(wrapper).find(item => item.importTaskId === importTaskId)!
+  const knowledgeBases = (wrapper: ViewWrapper) => viewState(wrapper).items
+  function findNodeById(nodes: SourceKnowledgeNode[], id: string): SourceKnowledgeNode | null {
+    for (const node of nodes) if (node.id === id) return node
+    for (const node of nodes) {
+      const nested = node.children ? findNodeById(node.children, id) : null
+      if (nested) return nested
+    }
+    return null
+  }
+  /** 取某个知识库或知识库下一层文件夹的实际子节点集合（落树与否以此为准，不看映射）。 */
+  function childrenOf(wrapper: ViewWrapper, containerId: string): SourceKnowledgeNode[] {
+    const base = knowledgeBases(wrapper).find(item => item.id === containerId)
+    if (base) return base.nodes ?? []
+    const folder = findNodeById(knowledgeBases(wrapper).flatMap(item => item.nodes ?? []), containerId)
+    return folder?.children ?? []
+  }
+  const everyNode = (wrapper: ViewWrapper) => {
+    const walk = (nodes: SourceKnowledgeNode[]): SourceKnowledgeNode[] => nodes.flatMap(node => [node, ...(node.children ? walk(node.children) : [])])
+    return walk(knowledgeBases(wrapper).flatMap(item => item.nodes ?? []))
+  }
+  /** 影子映射自检：任务里每一份「成功」映射都必须能在知识库树上找到对应节点。 */
+  const hasShadowMapping = (wrapper: ViewWrapper, task: DingTalkImportTask) =>
+    task.documentMappings.filter(mapping => mapping.status === '成功').some(mapping => !findNodeById(everyNode(wrapper), mapping.localFileId))
+
+  async function openSyncRecords(wrapper: ViewWrapper) {
+    await wrapper.get('[data-testid="knowledge-action-row"]').get('button[aria-label="同步记录"]').trigger('click')
+    await flushPromises()
+    return wrapper.getComponent(KnowledgeAccessPanel)
+  }
+  async function openTaskEditor(wrapper: ViewWrapper, taskId: string) {
+    await openSyncRecords(wrapper)
+    await wrapper.get(`button[aria-label="任务${taskId}操作菜单"]`).trigger('click')
+    await wrapper.get(`button[aria-label="编辑任务${taskId}"]`).trigger('click')
+    await flushPromises()
+    return wrapper.getComponent(DingTalkDocumentImport)
+  }
+  /** 走真实选择器把「集团制度知识库」整档勾进来（其中仅「费用报销规范」属于新增来源）。 */
+  async function appendPolicyDocuments(importer: Awaited<ReturnType<typeof openTaskEditor>>) {
+    await importer.get('[data-testid="choose-dingtalk-documents"]').trigger('click')
+    await flushPromises()
+    await importer.get('[aria-label="进入知识库"]').trigger('click')
+    await flushPromises()
+    await importer.get('[aria-label="选择集团制度知识库"]').setValue(true)
+    await importer.get('[data-testid="confirm-document-picker"]').trigger('click')
+    await flushPromises()
+  }
+  async function saveImport(importer: Awaited<ReturnType<typeof openTaskEditor>>) {
+    vi.useFakeTimers()
+    await importer.get('[data-testid="submit-import"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    vi.useRealTimers()
+  }
+  const sourceDocument = (id: string) => personalDingTalkDocuments(boundDingTalkIdentity(mockUser)).find(item => item.id === id)!
+
+  // F3(1)+(2)：编辑已有任务时追加的文档必须与新建任务走同一条落树通道，且调度三件套真实回写。
+  it('plants the documents appended while editing a task and persists the edited schedule', async () => {
+    const wrapper = await openView()
+    const importer = await openTaskEditor(wrapper, 'T001')
+    expect(importer.props('initialTask')).toMatchObject({ importTaskId: 'DT-20261012-0001', destinationId: 'policy-hr', frequency: '每天' })
+    const hrCountBefore = childrenOf(wrapper, 'policy-hr').length
+
+    await importer.get('[aria-label="同步频率"]').setValue('每周')
+    await flushPromises()
+    await importer.get('[aria-label="同步周期"]').setValue('周三')
+    await importer.get('[aria-label="同步执行时间"]').setValue('03:30')
+    await appendPolicyDocuments(importer)
+    await saveImport(importer)
+
+    const task = taskOf(wrapper, 'DT-20261012-0001')
+    // 调度真实落库：频率、执行时间，以及只表达「是否自动同步」的 enabled（不与执行态混用）。
+    expect(task).toMatchObject({ frequency: '每周', schedule: '周三 03:30', enabled: true })
+    // 追加的文档真的落进知识库树，映射指向该节点，不产生「有映射、树上没有文档」的影子映射。
+    const appended = task.documentMappings.find(mapping => mapping.sourceDocumentId === 'expense')
+    expect(appended, 'appended document must produce a mapping').toBeDefined()
+    expect(appended).toMatchObject({ status: '成功', localFileId: 'dingtalk-import-DT-20261012-0001-expense' })
+    const planted = findNodeById(childrenOf(wrapper, 'policy-hr'), appended!.localFileId)
+    expect(planted, 'appended document must exist in the knowledge tree').toMatchObject({ name: '费用报销规范.docx', kind: 'file', sourceDocumentId: 'expense' })
+    expect(childrenOf(wrapper, 'policy-hr')).toHaveLength(hrCountBefore + 1)
+    expect(hasShadowMapping(wrapper, task)).toBe(false)
+    // 存量映射原样保留（D6：编辑不改写既有副本的当前落点）。
+    expect(task.documentMappings.find(mapping => mapping.sourceDocumentId === 'onboarding'))
+      .toMatchObject({ localFileId: 'policy-import-onboarding', currentDestinationId: 'policy-hr' })
+    expect(findNodeById(childrenOf(wrapper, 'policy-hr'), 'policy-import-onboarding')).toBeTruthy()
+    expect(knowledgeBases(wrapper).find(item => item.id === 'kb-public-1')?.count).toBe(129)
+    // 阻断与交互沿用既有链路：保存成功后关闭对话框，无额外弹窗。
+    expect(wrapper.findComponent(DingTalkDocumentImport).exists()).toBe(false)
+  })
+
+  // F3(1)：只改调度、不追加文档，同样必须落库（评审 High 的原始现象）。
+  it('persists a schedule-only edit without touching the existing documents or the tree', async () => {
+    const wrapper = await openView()
+    const importer = await openTaskEditor(wrapper, 'T001')
+    const mappingsBefore = JSON.parse(JSON.stringify(toRaw(taskOf(wrapper, 'DT-20261012-0001').documentMappings)))
+    const hrCountBefore = childrenOf(wrapper, 'policy-hr').length
+
+    await importer.get('[aria-label="同步频率"]').setValue('不自动同步')
+    await flushPromises()
+    await saveImport(importer)
+
+    const task = taskOf(wrapper, 'DT-20261012-0001')
+    expect(task.enabled).toBe(false)
+    expect(task.frequency).toBe('不自动同步')
+    expect(task.schedule).toBe('—')
+    expect(JSON.parse(JSON.stringify(toRaw(task.documentMappings)))).toEqual(mappingsBefore)
+    expect(childrenOf(wrapper, 'policy-hr')).toHaveLength(hrCountBefore)
+    expect(wrapper.findComponent(DingTalkDocumentImport).exists()).toBe(false)
+  })
+
+  // F3(2)：编辑态追加命中同名硬阻断（D7）——不落树、不覆盖同名普通文件、不加「（2）」后缀。
+  it('blocks an appended document that collides by name at the target position instead of planting a shadow copy', async () => {
+    const wrapper = await openView()
+    // 先用真实的本地上传链路在「人事制度」放一份同名普通文件（无钉钉来源，与同步文档判重键不同）。
+    wrapper.getComponent(KnowledgeDialogs).vm.$emit('upload', [new File(['local'], '费用报销规范.docx')], 'policy-hr', { monthlyReport: false })
+    await flushPromises()
+    const uploaded = childrenOf(wrapper, 'policy-hr').find(node => node.name === '费用报销规范.docx')
+    expect(uploaded?.id).toMatch(/^local-file-/)
+    const hrCountBefore = childrenOf(wrapper, 'policy-hr').length
+
+    const importer = await openTaskEditor(wrapper, 'T001')
+    await appendPolicyDocuments(importer)
+    await saveImport(importer)
+
+    const task = taskOf(wrapper, 'DT-20261012-0001')
+    const blocked = task.documentMappings.find(mapping => mapping.sourceDocumentId === 'expense')
+    expect(blocked, 'the blocked append still reports its outcome on the mapping').toMatchObject({ status: '失败', localFileId: '' })
+    expect(blocked!.failureReason).toContain('不自动重命名')
+    const sameName = childrenOf(wrapper, 'policy-hr').filter(node => node.name === '费用报销规范.docx')
+    expect(sameName).toHaveLength(1)
+    expect(sameName[0]).toMatchObject({ id: uploaded!.id })
+    expect(sameName[0]!.sourceDocumentId).toBeUndefined()
+    expect(childrenOf(wrapper, 'policy-hr')).toHaveLength(hrCountBefore)
+    expect(hasShadowMapping(wrapper, task)).toBe(false)
+  })
+
+  // F3(2)：编辑态追加命中同源硬阻断（D7）——整单不落库，绝不出现「半截编辑」。
+  it('refuses the whole edit when an appended document is already synced to the same position', async () => {
+    const wrapper = await openView('/knowledge?import=dingtalk')
+    // 新建链路先把「费用报销规范」同步到人事制度（属于另一个任务）。
+    wrapper.getComponent(DingTalkDocumentImport).vm.$emit('complete', {
+      destinationId: 'policy-hr', documents: [sourceDocument('expense')], platformUserId: mockUser.id, frequency: '每天', schedule: '00:00',
+    })
+    await flushPromises()
+    const owner = liveTasks(wrapper).find(item => item.documentMappings.some(mapping => mapping.sourceDocumentId === 'expense'))!
+    expect(owner.importTaskId).toMatch(/^DT-/)
+    expect(findNodeById(childrenOf(wrapper, 'policy-hr'), owner.documentMappings[0]!.localFileId)?.sourceDocumentId).toBe('expense')
+
+    const before = JSON.parse(JSON.stringify(toRaw(taskOf(wrapper, 'DT-20261012-0001'))))
+    const hrCountBefore = childrenOf(wrapper, 'policy-hr').length
+    const countBefore = knowledgeBases(wrapper).find(item => item.id === 'kb-public-1')?.count
+    // 再编辑 T001，把同一落点上已同步的来源当作追加项提交。
+    // 对话框自身也会拦住同一操作，这里锁定视图 handler 的兜底契约（与新建分支同一道硬阻断），
+    // 防止任何调用方（如后台登记入口）绕过对话框产生第二份副本或影子映射。
+    const importer = await openTaskEditor(wrapper, 'T001')
+    importer.vm.$emit('complete', {
+      importTaskId: 'DT-20261012-0001', destinationId: 'policy-hr',
+      documents: [sourceDocument('onboarding'), sourceDocument('attendance'), sourceDocument('expense')],
+      platformUserId: mockUser.id, frequency: '每月', schedule: '15日 10:30',
+    })
+    await flushPromises()
+
+    expect(JSON.parse(JSON.stringify(toRaw(taskOf(wrapper, 'DT-20261012-0001'))))).toEqual(before)
+    expect(childrenOf(wrapper, 'policy-hr')).toHaveLength(hrCountBefore)
+    expect(knowledgeBases(wrapper).find(item => item.id === 'kb-public-1')?.count).toBe(countBefore)
+    expect(everyNode(wrapper).filter(node => node.sourceDocumentId === 'expense')).toHaveLength(1)
+    // 静默阻断：既不新增弹窗，也不自动关闭对话框，用户可就地修正。
+    expect(wrapper.findComponent(DingTalkDocumentImport).exists()).toBe(true)
+  })
+
+  // 补齐断言(3a)：详情里的「重新同步此文档」是清除停止标记的唯一出路（D3）。
+  it('clears the stop-sync marker when the record detail asks to resync that document', async () => {
+    const wrapper = await openView()
+    await openSyncRecords(wrapper)
+    await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('button[aria-label="查看同步记录R007"]').trigger('click')
+    await flushPromises()
+
+    const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
+    expect(detail.get('[data-testid="detail-stopped-count"]').text()).toContain('1 篇已停止同步')
+    const stopped = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
+    expect(stopped).toMatchObject({ syncStoppedAt: '2026-10-06 15:00', unboundReason: 'local_deleted' })
+
+    await detail.get('button[aria-label="重新同步此文档培训中心 / 新人培训课件"]').trigger('click')
+    await flushPromises()
+
+    const resumed = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
+    expect(resumed.syncStoppedAt).toBeUndefined()
+    expect(resumed.unboundReason).toBeUndefined()
+    expect(resumed).toMatchObject({ status: '成功', contentResult: '已更新' })
+    expect(resumed.failureReason).toBeUndefined()
+  })
+
+  // 补齐断言(3b)：移动与同步停止是两个正交状态——移动只回写当前落点，不得清除停止标记。
+  it('keeps the stop-sync marker when the synced copy is moved to another position', async () => {
+    const wrapper = await openView('/knowledge', 'admin')
+    const mapping = taskOf(wrapper, 'DT-20261012-0001').documentMappings.find(item => item.localFileId === 'policy-import-onboarding')!
+    // 前提：一份「已停止同步但仍在库树上」的副本（停止 ≠ 失效）。
+    // 原型里该标记仅由删除副本写入、节点随即消失，没有任何 UI 手势能同时满足「带标记 + 仍在树上」，
+    // 因此这里把前提种进映射；移动链路本身仍走真实的侧栏移动 → 确认对话框 → executeMove。
+    mapping.syncStoppedAt = '2026-11-20 10:00'
+    mapping.unboundReason = 'local_deleted'
+    await flushPromises()
+
+    const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
+    await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
+    await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
+    await sidebar.get('button[aria-label="新员工入职指南.docx更多操作"]').trigger('click')
+    await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    await flushPromises()
+
+    // 正控制：移动确实发生了（节点换位置、映射当前落点被回写），断言不是空跑。
+    expect(findNodeById(childrenOf(wrapper, 'policy-admin'), 'policy-import-onboarding')).toMatchObject({ sourceDocumentId: 'onboarding' })
+    expect(findNodeById(childrenOf(wrapper, 'policy-hr'), 'policy-import-onboarding')).toBeNull()
+    expect(mapping).toMatchObject({ currentDestinationId: 'policy-admin' })
+    expect(mapping.currentDestinationPath).toContain('行政制度')
+    // 停止标记与来源失效原因是两回事，移动不得顺手清除。
+    expect(mapping.syncStoppedAt).toBe('2026-11-20 10:00')
+    expect(mapping.unboundReason).toBe('local_deleted')
   })
 })

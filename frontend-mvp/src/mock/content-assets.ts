@@ -1,4 +1,4 @@
-import type { AssetCategory, AssetDetailField, AssetDirectoryNode, AssetTagGroup, ContentAsset } from '@/types/content-asset'
+import type { AssetCategory, AssetDetailField, AssetDirectoryNode, AssetTagGroup, ContentAsset, FontAsset } from '@/types/content-asset'
 
 const poster = '/PORTL/assets/video-generation/element-replace/source-poster.png'
 const personA = '/PORTL/assets/video-generation/element-replace/person-a.png'
@@ -428,7 +428,7 @@ const supporting: ContentAsset[] = [
 
 export const initialContentAssets: ContentAsset[] = [...shots, ...videos, ...supporting]
 
-export const assetCategories: AssetCategory[] = ['视频库', '脚本库', '镜头库', '直播切片库', '图片库']
+export const assetCategories: AssetCategory[] = ['视频库', '脚本库', '镜头库', '直播切片库', '图片库', '字体库']
 
 export const assetDirectories: AssetDirectoryNode[] = [
   { label: '视频库', children: [{ label: '冲锋衣系列' }, { label: '徒步鞋详情页' }, { label: '卫衣双11' }] },
@@ -436,6 +436,7 @@ export const assetDirectories: AssetDirectoryNode[] = [
   { label: '镜头库', children: [{ label: '冲锋衣系列' }, { label: '徒步鞋详情页' }, { label: '直播拆条' }] },
   { label: '直播切片库', children: [{ label: '11月直播' }, { label: '历史直播' }] },
   { label: '图片库', children: [{ label: '冲锋衣系列' }, { label: '徒步鞋详情页' }] },
+  { label: '字体库', children: [{ label: '黑体' }, { label: '宋体' }, { label: '楷体' }, { label: '英文字体' }, { label: '创意体' }] },
 ]
 
 export const assetTagGroups: AssetTagGroup[] = [
@@ -444,4 +445,141 @@ export const assetTagGroups: AssetTagGroup[] = [
   { name: '场景', options: ['户外', '棚拍', '雪山', '直播间'] },
   { name: '品类', options: ['冲锋衣', '徒步鞋', '卫衣', '板鞋'] },
   { name: '平台', options: ['抖音', '天猫', '小红书', '视频号'] },
+]
+
+/**
+ * 测试用的字体库固定数据源（浏览器里网格走 manifest.json + IndexedDB，本常量只被 FontLibrary.spec.ts /
+ * VideoGenerationView.spec.ts 作为 seed，因此必须与 public/fonts/manifest.json 的字段口径保持一致：
+ * 一个字体包 = 一个文件夹（fontPackage/folder），包内文件用 variants + relativePath 表达层级，
+ * 并携带上传表单采集的 authType / visibilityDuration / commercialUse / description。
+ * 数量固定为 6 条，VideoGenerationView.spec.ts 按toHaveLength(6) 锁定。
+ */
+export const initialFontAssets: FontAsset[] = [
+  {
+    id: 'font-001',
+    name: '思源黑体 CN',
+    fontFile: 'SourceHanSansCN-Bold.ttf',
+    category: '黑体 / 创意体',
+    categoryTop: '中文字体',
+    categorySub: '黑体 / 创意体',
+    folder: 'SourceHanSansCN',
+    fontPackage: 'SourceHanSansCN',
+    variants: [
+      { format: 'ttf', weight: 'Bold', style: 'Normal', fileName: 'SourceHanSansCN-Bold.ttf', relativePath: 'SourceHanSansCN/ttf/SourceHanSansCN-Bold.ttf', size: '8.2 MB', url: '/PORTL/fonts/SourceHanSansCN/ttf/SourceHanSansCN-Bold.ttf' },
+      { format: 'otf', weight: 'Bold', style: 'Normal', fileName: 'SourceHanSansCN-Bold.otf', relativePath: 'SourceHanSansCN/otf/SourceHanSansCN-Bold.otf', size: '8.6 MB', url: '/PORTL/fonts/SourceHanSansCN/otf/SourceHanSansCN-Bold.otf' },
+      { format: 'woff2', weight: 'Bold', style: 'Normal', fileName: 'SourceHanSansCN-Bold.woff2', relativePath: 'SourceHanSansCN/web/SourceHanSansCN-Bold.woff2', size: '3.1 MB', url: '/PORTL/fonts/SourceHanSansCN/web/SourceHanSansCN-Bold.woff2' },
+    ],
+    size: '12.8 MB',
+    authorizationStatus: '永久授权',
+    commercialUse: '是',
+    authType: '永久授权',
+    authorizationDoc: '已关联',
+    visibilityDuration: '永久可见',
+    description: '思源黑体 CN 整包，包内按 ttf／otf／web 三个子目录分层，适合详情页标题与正文混排。',
+  },
+  {
+    id: 'font-002',
+    name: '站酷庆科黄油体',
+    fontFile: 'ZCOOLQingKeHuangYou-Regular.ttf',
+    category: '黑体 / 创意体',
+    categoryTop: '中文字体',
+    categorySub: '黑体 / 创意体',
+    folder: 'zcoolqingkehuangyou',
+    fontPackage: 'zcoolqingkehuangyou',
+    variants: [
+      { format: 'ttf', weight: 'Regular', style: 'Normal', fileName: 'ZCOOLQingKeHuangYou-Regular.ttf', relativePath: 'zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf', size: '3.2 MB', url: '/PORTL/fonts/zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf' },
+    ],
+    size: '3.2 MB',
+    authorizationStatus: '无需授权',
+    commercialUse: '是',
+    authType: '永久授权',
+    authorizationDoc: '已关联',
+    visibilityDuration: '永久可见',
+    description: '厚重黄油质感创意体，大字号主视觉与促销海报常用。',
+  },
+  {
+    id: 'font-003',
+    name: '霞鹜文楷',
+    fontFile: 'LXGWWenKai-Regular.ttf',
+    category: '宋体 / 楷体 / 行书 / 手写体',
+    categoryTop: '中文字体',
+    categorySub: '宋体 / 楷体 / 行书 / 手写体',
+    folder: 'LXGWWenKai',
+    fontPackage: 'LXGWWenKai',
+    variants: [
+      { format: 'ttf', weight: 'Regular', style: 'Normal', fileName: 'LXGWWenKai-Regular.ttf', relativePath: 'LXGWWenKai/ttf/LXGWWenKai-Regular.ttf', size: '5.4 MB', url: '/PORTL/fonts/LXGWWenKai/ttf/LXGWWenKai-Regular.ttf' },
+      { format: 'otf', weight: 'Regular', style: 'Normal', fileName: 'LXGWWenKai-Regular.otf', relativePath: 'LXGWWenKai/otf/LXGWWenKai-Regular.otf', size: '5.8 MB', url: '/PORTL/fonts/LXGWWenKai/otf/LXGWWenKai-Regular.otf' },
+      { format: 'woff2', weight: 'Regular', style: 'Normal', fileName: 'LXGWWenKai-Regular.woff2', relativePath: 'LXGWWenKai/web/LXGWWenKai-Regular.woff2', size: '2.1 MB', url: '/PORTL/fonts/LXGWWenKai/web/LXGWWenKai-Regular.woff2' },
+    ],
+    size: '8.5 MB',
+    authorizationStatus: '授权生效中',
+    commercialUse: '是',
+    authType: '限时授权',
+    authorizationPeriod: { start: '2025-01-01', end: '2027-12-31' },
+    authorizationDoc: '已关联',
+    visibilityDuration: '永久可见',
+    description: '霞鹜文楷整包，手写楷书笔意，适合国风版面与长文正文。',
+  },
+  {
+    id: 'font-004',
+    name: 'Adobe 宋体',
+    fontFile: 'AdobeSongStd-Light.otf',
+    category: '宋体 / 楷体 / 行书 / 手写体',
+    categoryTop: '中文字体',
+    categorySub: '宋体 / 楷体 / 行书 / 手写体',
+    folder: 'AdobeSongStd',
+    fontPackage: 'AdobeSongStd',
+    variants: [
+      { format: 'otf', weight: 'Light', style: 'Normal', fileName: 'AdobeSongStd-Light.otf', relativePath: 'AdobeSongStd/AdobeSongStd-Light.otf', size: '6.1 MB', url: '/PORTL/fonts/AdobeSongStd/AdobeSongStd-Light.otf' },
+    ],
+    size: '6.1 MB',
+    authorizationStatus: '即将到期',
+    commercialUse: '是',
+    authType: '限时授权',
+    authorizationPeriod: { start: '2024-06-01', end: '2026-12-31' },
+    authorizationDoc: '已关联',
+    visibilityDuration: '15天可见',
+    description: '细笔画宋体，文艺类正文与海报小字常用，授权即将到期。',
+  },
+  {
+    id: 'font-005',
+    name: '方正兰亭黑',
+    fontFile: 'FZLanTingHei-R-GBK.ttf',
+    category: '黑体 / 创意体',
+    categoryTop: '中文字体',
+    categorySub: '黑体 / 创意体',
+    folder: 'FZLanTingHei',
+    fontPackage: 'FZLanTingHei',
+    variants: [
+      { format: 'ttf', weight: 'Regular', style: 'Normal', fileName: 'FZLanTingHei-R-GBK.ttf', relativePath: 'FZLanTingHei/FZLanTingHei-R-GBK.ttf', size: '4.7 MB', url: '/PORTL/fonts/FZLanTingHei/FZLanTingHei-R-GBK.ttf' },
+    ],
+    size: '4.7 MB',
+    authorizationStatus: '授权已过期',
+    commercialUse: '否',
+    authType: '限时授权',
+    authorizationPeriod: { start: '2022-01-01', end: '2025-12-31' },
+    authorizationDoc: '未关联',
+    visibilityDuration: '3天可见',
+    description: '方正兰亭黑，不可商用且授权已过期，仅作历史版本留存。',
+  },
+  {
+    id: 'font-006',
+    name: 'Helvetica Neue',
+    fontFile: 'HelveticaNeue.ttf',
+    category: '英文字体',
+    categoryTop: '英文字体',
+    folder: 'HelveticaNeue',
+    fontPackage: 'HelveticaNeue',
+    variants: [
+      { format: 'ttf', weight: 'Regular', style: 'Normal', fileName: 'HelveticaNeue.ttf', relativePath: 'HelveticaNeue/HelveticaNeue.ttf', size: '1.6 MB', url: '/PORTL/fonts/HelveticaNeue/HelveticaNeue.ttf' },
+      { format: 'woff2', weight: 'Regular', style: 'Normal', fileName: 'HelveticaNeue.woff2', relativePath: 'HelveticaNeue/web/HelveticaNeue.woff2', size: '0.8 MB', url: '/PORTL/fonts/HelveticaNeue/web/HelveticaNeue.woff2' },
+    ],
+    size: '2.4 MB',
+    authorizationStatus: '无需授权',
+    commercialUse: '是',
+    authType: '永久授权',
+    authorizationDoc: '已关联',
+    visibilityDuration: '永久可见',
+    description: '无衬线西文正文族，英文字体只到一级分类、不细分二级。',
+  },
 ]

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, MessageSquareText, Search, X } from 'lucide-vue-next'
+import { ChevronDown, MessageSquareText, Search, SquarePen, X } from 'lucide-vue-next'
 import { expertAgents } from '@/utils/expertPrototypeStore'
 import { dailyAssistant } from '@/mock/agents'
 import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
-import { EMPTY_CUSTOM_RANGE, matchesRange, type QuickRange } from '@/utils/dateRange'
+import { EMPTY_CUSTOM_RANGE, matchesDateRange, type CustomRange } from '@/utils/dateRange'
 
 type SearchItem = {
   id: string
@@ -19,11 +19,10 @@ type SearchItem = {
   timestamp: string
 }
 
-const emit = defineEmits<{ close: []; open: [sessionId: string, messageId?: string] }>()
+const emit = defineEmits<{ close: []; open: [sessionId: string, messageId?: string]; 'new-chat': [] }>()
 const query = ref('')
 const visibleCount = ref(20)
-const timeFilter = ref<QuickRange>('all')
-const customRange = ref({ ...EMPTY_CUSTOM_RANGE })
+const dateRange = ref<CustomRange>({ ...EMPTY_CUSTOM_RANGE })
 
 // 级联筛选
 const filterCategory = ref('')
@@ -49,10 +48,22 @@ function clearFilter() {
   filterAgent.value = ''
   agentCascadeOpen.value = false
 }
-const filterLabel = computed(() => {
-  if (filterAgent.value) return filterAgent.value
-  if (filterCategory.value) return filterCategory.value
-  return '全部会话'
+function toggleExpertTab() {
+  if (filterCategory.value === '业务专家') {
+    agentCascadeOpen.value = !agentCascadeOpen.value
+  } else {
+    filterCategory.value = '业务专家'
+    filterAgent.value = ''
+    agentCascadeOpen.value = true
+  }
+}
+
+// 结果区是三个页签共用的单一 tabpanel：aria-labelledby 跟随当前选中页签。
+type SearchTabId = 'search-tab-all' | 'search-tab-daily' | 'search-tab-expert'
+const activeResultsTabId = computed<SearchTabId>(() => {
+  if (filterCategory.value === '日常办公') return 'search-tab-daily'
+  if (filterCategory.value === '业务专家') return 'search-tab-expert'
+  return 'search-tab-all'
 })
 
 const baseResults: SearchItem[] = [
@@ -122,7 +133,7 @@ const results = [...recentResults, ...olderResults]
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   return results.filter((item) => {
-    if (!matchesRange(item.timestamp, timeFilter.value, customRange.value)) return false
+    if (!matchesDateRange(item.timestamp, dateRange.value)) return false
     if (keyword && !`${item.title}${item.excerpt}`.toLowerCase().includes(keyword)) return false
     if (filterCategory.value) {
       const cat = agentTree.value.find(c => c.label === filterCategory.value)
@@ -148,7 +159,7 @@ function onResultsScroll(event: Event) {
 function loadMore() {
   visibleCount.value += 20
 }
-watch([query, filterCategory, filterAgent, timeFilter, customRange], () => { visibleCount.value = 20 }, { deep: true })
+watch([query, filterCategory, filterAgent, dateRange], () => { visibleCount.value = 20 })
 
 function excerptData(text: string) {
   const keyword = query.value.trim()
@@ -184,7 +195,7 @@ function excerptData(text: string) {
       <header class="search-head">
         <div class="search-box">
           <Search :size="18" />
-          <input v-model="query" autofocus placeholder="搜索消息内容" aria-label="搜索会话关键词" />
+          <input v-model="query" autofocus placeholder="搜索对话标题..." aria-label="搜索会话关键词" />
           <button
             v-if="query"
             type="button"
@@ -206,23 +217,41 @@ function excerptData(text: string) {
         </button>
       </header>
 
-      <div class="filters" @click.self="agentCascadeOpen = false">
+      <div class="search-tabs" role="tablist" aria-label="会话分类">
+        <button
+          type="button"
+          role="tab"
+          id="search-tab-all"
+          class="search-tab"
+          :class="{ active: !filterCategory && !filterAgent }"
+          :aria-selected="!filterCategory && !filterAgent"
+          aria-controls="search-results-panel"
+          @click="clearFilter"
+        >全部</button>
+        <button
+          type="button"
+          role="tab"
+          id="search-tab-daily"
+          class="search-tab"
+          :class="{ active: filterCategory === '日常办公' }"
+          :aria-selected="filterCategory === '日常办公'"
+          aria-controls="search-results-panel"
+          @click="selectCategory('日常办公')"
+        >日常办公</button>
         <div class="cascade-select" :class="{ open: agentCascadeOpen }">
-          <button type="button" class="cascade-trigger" @click="agentCascadeOpen = !agentCascadeOpen">
-            <span>{{ filterLabel }}</span>
-            <ChevronDown :size="14" />
-          </button>
-          <div v-if="agentCascadeOpen" class="cascade-panel" @click.stop>
+          <button
+            type="button"
+            role="tab"
+            id="search-tab-expert"
+            class="search-tab"
+            :class="{ active: filterCategory === '业务专家' }"
+            :aria-selected="filterCategory === '业务专家'"
+            :aria-expanded="agentCascadeOpen"
+            aria-controls="search-results-panel"
+            @click="toggleExpertTab"
+          ><span>{{ filterAgent || '业务专家' }}</span><ChevronDown :size="14" /></button>
+          <div v-if="agentCascadeOpen && currentCategory" class="cascade-panel" @click.stop>
             <div class="cascade-col">
-              <button type="button" :class="{ active: !filterCategory }" @click="clearFilter">全部</button>
-              <button
-                v-for="cat in agentTree" :key="cat.label"
-                type="button"
-                :class="{ active: filterCategory === cat.label }"
-                @click="selectCategory(cat.label)"
-              >{{ cat.label }}</button>
-            </div>
-            <div v-if="currentCategory" class="cascade-col">
               <button
                 v-for="agent in currentCategory.agents" :key="agent.value"
                 type="button"
@@ -232,11 +261,26 @@ function excerptData(text: string) {
             </div>
           </div>
         </div>
-        <DateRangeFilter v-model="timeFilter" v-model:range="customRange" label="消息时间" />
+      </div>
+
+      <div class="filters">
+        <DateRangeFilter v-model="dateRange" label="消息时间" />
         <span>{{ filtered.length }} 条结果</span>
       </div>
 
-      <div class="results" @scroll="onResultsScroll">
+      <div
+        id="search-results-panel"
+        class="results"
+        role="tabpanel"
+        :aria-labelledby="activeResultsTabId"
+        @scroll="onResultsScroll"
+      >
+        <p class="search-group-title">快捷创建</p>
+        <button type="button" class="quick-create-item" @click="emit('new-chat')">
+          <span class="result-icon"><SquarePen :size="16" /></span>
+          <span class="quick-create-label">新对话</span>
+        </button>
+        <p class="search-group-title">最近对话</p>
         <button
           v-for="item in visibleResults"
           :key="item.id"
@@ -248,7 +292,7 @@ function excerptData(text: string) {
           <span class="result-copy">
             <span class="result-title"
               ><b>{{ item.title }}</b
-              ><time :datetime="item.timestamp" :title="item.timestamp">{{ item.date }}</time></span
+              ><time :datetime="item.timestamp" :title="item.timestamp">{{ item.timestamp }}</time></span
             >
             <span class="result-excerpt">
               <span v-if="excerptData(item.excerpt).leading">…</span><template v-for="(segment, index) in excerptData(item.excerpt).segments" :key="index"><mark v-if="segment.matched">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span></template><span v-if="excerptData(item.excerpt).trailing">…</span>
@@ -271,17 +315,16 @@ function excerptData(text: string) {
   justify-content: center;
   padding-top: 4vh;
   background: rgba(20, 24, 32, 0.38);
-  backdrop-filter: blur(2px);
   font-family: system-ui, 'PingFang SC', sans-serif;
 }
 .search-panel {
   display: flex;
   flex-direction: column;
-  width: min(800px, calc(100vw - 40px));
+  width: min(760px, calc(100vw - 40px));
   height: min(720px, calc(100vh - 72px));
   overflow: hidden;
   border: 1px solid #e8e9ec;
-  border-radius: 22px;
+  border-radius: 20px;
   background: #fff;
   box-shadow: 0 24px 80px rgba(20, 24, 32, 0.22);
 }
@@ -290,6 +333,7 @@ function excerptData(text: string) {
   align-items: center;
   gap: 12px;
   padding: 22px 24px 12px;
+  border-bottom: 1px solid #f0f1f3;
 }
 .search-box {
   display: flex;
@@ -298,14 +342,13 @@ function excerptData(text: string) {
   flex: 1;
   align-items: center;
   gap: 9px;
-  border: 1px solid #dcdfe5;
-  border-radius: 8px;
-  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
   color: #7b8491;
 }
 .search-box:focus-within {
-  border-color: #7ba7ea;
-  box-shadow: 0 0 0 3px rgba(48, 119, 226, 0.08);
+  box-shadow: none;
 }
 .search-box input {
   min-width: 0;
@@ -340,19 +383,63 @@ function excerptData(text: string) {
   flex-wrap: wrap;
   padding: 0 24px 12px;
 }
-.filters select,
+.search-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 24px 4px;
+}
+.search-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #5b6169;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.search-tab:hover {
+  background: #f5f6f7;
+}
+.search-tab.active {
+  font-weight: 600;
+  color: #17191d;
+  background: #f2f3f5;
+}
+.search-group-title {
+  margin: 14px 10px 4px;
+  color: #9aa0a8;
+  font-size: 12px;
+  font-weight: 500;
+}
+.quick-create-item {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 12px;
+  padding: 9px 10px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+.quick-create-item:hover {
+  background: #f5f5f6;
+}
+.quick-create-label {
+  color: #17191d;
+  font-size: 14px;
+}
 .cascade-select {
   position: relative;
 }
-.cascade-trigger {
-  display: flex; align-items: center; gap: 6px;
-  height: 32px; padding: 0 12px;
-  border: 1px solid #e3e5e9; border-radius: 16px;
-  background: #f6f7f8; color: #333; font-size: 13px;
-  cursor: pointer;
-}
-.cascade-trigger:hover { border-color: #c8cad0; }
-.cascade-select.open .cascade-trigger { border-color: #7ba7ea; box-shadow: 0 0 0 3px rgba(48,119,226,.08); }
 .cascade-panel {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
   display: flex; gap: 0;
@@ -414,11 +501,13 @@ function excerptData(text: string) {
 }
 .result-title {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 .result-title b {
+  min-width: 0;
   overflow: hidden;
   color: #17191d;
   font-size: 14px;
@@ -430,6 +519,7 @@ function excerptData(text: string) {
   flex: none;
   color: #aaadb2;
   font-size: 12px;
+  white-space: nowrap;
 }
 .result-excerpt {
   display: block;

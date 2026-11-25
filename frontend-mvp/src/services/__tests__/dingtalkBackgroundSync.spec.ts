@@ -75,4 +75,45 @@ describe('DingTalk background document check contract', () => {
     expect(result.file).toEqual(file)
     expect(result.mapping).toMatchObject({ status: '失败', referenceRefreshResult: '刷新失败', failureReason: '索引刷新失败', lastSuccessfulContentHash: 'hash-1' })
   })
+  // D3: a mapping carrying syncStoppedAt is skipped entirely — the scheduler
+  // never re-reads the source nor overwrites the local file content.
+  it('skips sync entirely when the mapping carries a syncStoppedAt marker', async () => {
+    const stoppedMapping: DingTalkDocumentMapping = { ...mapping, syncStoppedAt: '2026-10-20 12:00' }
+    const originalContent = file.content
+    let gatewayCalled = false
+    const result = await checkDingTalkDocumentUpdate(
+      { mapping: stoppedMapping, file, agents, checkedAt: '2026-11-05 10:00' },
+      {
+        async readMetadata() { gatewayCalled = true; return { modifiedAt: 'v99' } },
+        async exportContent() { gatewayCalled = true; return { content: 'MUST NOT', contentHash: 'x' } },
+        async refreshReferences() { gatewayCalled = true },
+      },
+    )
+    expect(gatewayCalled).toBe(false)
+    expect(result.file.content).toBe(originalContent)
+    expect(result.mapping.syncStoppedAt).toBe('2026-10-20 12:00')
+    expect(result.mapping.status).toBe('成功')
+  })
+  // D8: a detached mapping with source_inaccessible fails and preserves local
+  // content; the user-facing term is the established 「来源已失效」.
+  it('fails with 来源已失效 when the mapping is detached as source_inaccessible', async () => {
+    const detached: DingTalkDocumentMapping = { ...mapping, unboundReason: 'source_inaccessible' }
+    let gatewayCalled = false
+    const result = await checkDingTalkDocumentUpdate(
+      { mapping: detached, file, agents, checkedAt: '2026-11-05 10:00' },
+      {
+        async readMetadata() { gatewayCalled = true; return { modifiedAt: 'v99' } },
+        async exportContent() { gatewayCalled = true; return { content: 'MUST NOT', contentHash: 'x' } },
+        async refreshReferences() { gatewayCalled = true },
+      },
+    )
+    expect(gatewayCalled).toBe(false)
+    expect(result.file).toEqual(file)
+    expect(result.mapping).toMatchObject({
+      status: '失败',
+      contentResult: '失败',
+      failureReason: '来源已失效',
+      unboundReason: 'source_inaccessible',
+    })
+  })
 })

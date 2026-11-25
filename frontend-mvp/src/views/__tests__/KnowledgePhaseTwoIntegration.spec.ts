@@ -115,7 +115,7 @@ describe('knowledge center background sync integration', () => {
     expect((wrapper.getComponent(KnowledgeAccessPanel).props('executionRecords') as DingTalkImportTask[])).toHaveLength(before + 2)
   })
 
-  it('deletes an unreferenced imported file and detaches automatic sync while keeping history', async () => {
+  it('deletes a synced file but keeps its mapping with a stop marker so scheduling never rebuilds it (REQ-SYNC D3)', async () => {
     const wrapper = await page()
     const sidebar = wrapper.getComponent(KnowledgeSidebar)
     const base = (sidebar.props('items') as SourceKnowledgeBase[]).find(item => item.id === 'kb-public-1')!
@@ -130,7 +130,11 @@ describe('knowledge center background sync integration', () => {
     await wrapper.get('[data-testid="knowledge-action-row"]').get('[aria-label="同步记录"]').trigger('click')
     const panel = wrapper.getComponent(KnowledgeAccessPanel)
     const task = (panel.props('records') as DingTalkImportTask[]).find(item => item.importTaskId === 'DT-20261012-0001')!
-    expect(task.documentMappings.map(mapping => mapping.localFileId)).toEqual(['policy-import-onboarding'])
+    // D3：删除副本不再移除映射——映射写入停止标记，任务保留，后续调度跳过该篇不再重建。
+    expect(task.documentMappings.map(mapping => mapping.localFileId)).toEqual(['policy-import-onboarding', 'policy-import-attendance'])
+    const stopped = task.documentMappings.find(mapping => mapping.localFileId === file.id)!
+    expect(stopped.syncStoppedAt).toBeDefined()
+    expect(stopped.unboundReason).toBe('local_deleted')
     expect((panel.props('executionRecords') as DingTalkImportTask[]).find(record => record.recordId === 'R001')?.documentMappings.some(mapping => mapping.localFileId === file.id)).toBe(true)
   })
 

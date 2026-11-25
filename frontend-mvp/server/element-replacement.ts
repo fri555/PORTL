@@ -30,6 +30,8 @@ const defaultModels: Record<Model, string> = {
 }
 const statuses: Record<string, ElementReplacementJobStatus> = { PENDING: 'pending', RUNNING: 'running', COMPLETED: 'completed', FAILED: 'failed', TIMEOUT: 'timeout' }
 const terminal = new Set<ElementReplacementJobStatus>(['completed', 'failed', 'timeout', 'submission-unknown'])
+const MAX_REFERENCE_IMAGES = 9
+const MAX_REFERENCE_IMAGES_PER_GROUP = 6
 const submissions = new Map<string, Promise<StoredJob>>()
 const polling = new Map<string, Promise<StoredJob>>()
 
@@ -96,13 +98,19 @@ function buildSubmit(inputValue: unknown, config: ElementReplacementServerConfig
   const video = mediaReference(input.sourceVideo, 'video')
   if (!Array.isArray(input.groups) || !input.groups.length) fail('至少添加一组替换说明与参考图')
   const images: string[] = []
+  const referenceCounts: number[] = []
   const descriptions = input.groups.map((value) => {
     const group = record(value)
     const description = text(group.description)
     if (!description) fail('请填写每组原元素说明')
-    images.push(mediaReference(group.reference, 'image'))
+    const candidates = Array.isArray(group.references) && group.references.length ? group.references : group.reference ? [group.reference] : []
+    if (!candidates.length) fail('每组至少上传 1 张参考图')
+    if (candidates.length > MAX_REFERENCE_IMAGES_PER_GROUP) fail(`每组参考图最多 ${MAX_REFERENCE_IMAGES_PER_GROUP} 张`)
+    referenceCounts.push(candidates.length)
+    for (const candidate of candidates) images.push(mediaReference(candidate, 'image'))
     return description
   })
+  if (images.length > MAX_REFERENCE_IMAGES) fail(`参考图总数最多 ${MAX_REFERENCE_IMAGES} 张`)
   const preserve = text(input.preservePrompt)
   const duration = replacementSourceDuration(record(input.sourceVideo).duration)
   const settings = record(input.settings)
@@ -118,7 +126,7 @@ function buildSubmit(inputValue: unknown, config: ElementReplacementServerConfig
     operator_id: 'las_video_edit_enhance', operator_version: 'v1',
     data: {
       video_url: video, template: { id: kind === 'person' ? 'replace/person_replace' : 'replace/subject_replace' },
-      user_prompt: composeReplacementPrompt(kind as ReplacementType, descriptions, preserve), image_urls: images,
+      user_prompt: composeReplacementPrompt(kind as ReplacementType, descriptions, preserve, referenceCounts), image_urls: images,
       allow_fallback: false, ...(kind === 'person' ? { use_asset_api: true } : {}), model: deployedModel,
       ...(duration === null ? {} : { duration }),
       resolution: settings.resolution, ratio: settings.ratio, generate_audio: settings.generateAudio,

@@ -24,6 +24,12 @@ const statuses = computed(() => {
     { value: 'processing', label: '处理中' }, { value: 'completed', label: '已完成' },
     { value: 'failed', label: '失败' }, { value: 'timeout', label: '超时' },
   ]
+  if (props.meta.operator === 'audio-video-merge') return [
+    { value: '', label: '全部' }, { value: 'queued', label: '排队中' },
+    { value: 'processing', label: '处理中' }, { value: 'completed', label: '已完成' },
+    { value: 'failed', label: '失败' }, { value: 'timeout', label: '超时' },
+    { value: 'cancelled', label: '已取消' },
+  ]
   return [
     { value: '', label: '全部' }, { value: 'queued', label: '排队中' },
     { value: 'processing', label: props.meta.processingLabel }, { value: 'completed', label: '已完成' },

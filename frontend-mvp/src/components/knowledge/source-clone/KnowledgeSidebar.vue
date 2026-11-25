@@ -437,7 +437,7 @@ function navigate(row: SidebarTreeRow) {
           <Folder v-else-if="row.kind === 'folder'" class="knowledge-sidebar__folder" :size="16" :stroke-width="1.7" />
           <FileText v-else class="knowledge-sidebar__file" :size="16" :stroke-width="1.7" />
           <span class="knowledge-sidebar__name" :title="row.name">{{ row.name }}</span>
-          <span v-if="row.kind === 'file' && row.sourceDocumentId" class="knowledge-sidebar__sync-mark">同步</span>
+          <span v-if="row.kind === 'file' && row.sourceDocumentId" class="knowledge-sidebar__sync-mark">钉钉</span>
           <LockKeyhole v-if="lockedIds?.has(row.id)" class="knowledge-sidebar__lock" :size="13" aria-label="已单独设置权限" />
           <span v-if="row.count !== undefined" class="knowledge-sidebar__count">{{ row.count }}</span>
         </button>

@@ -12,6 +12,8 @@ export interface ReplacementMedia {
 export interface ReplacementGroup {
   id: string
   description: string
+  references: ReplacementMedia[]
+  /** Legacy single-image mirror kept for historical task compatibility. */
   reference: ReplacementMedia | null
 }
 export interface ReplacementSettings {

@@ -456,11 +456,16 @@ export function createChatController() {
     const messageContent = `${modePrefix}\n${content}`
 
     const attachmentsSnapshot = attachedFiles.value.slice()
+    // 键空间口径（本期接通）：项目内新建会话创建时已用界面会话 id 同步建立 useAIChat 会话
+    // （见 SourceChatView.newSessionInProject），所以当前会话 id 就是提示词快照 key，
+    // 项目会话能直接命中装配；其余会话永远解析为 undefined，请求体与改动前一致。
+    const sessionPromptKey = ai.activeConversationId.value ?? undefined
 
     if (ai.isApiConfigured()) {
       try {
         await ai.sendMessage(content, attachmentsSnapshot, {
           conversationId: ai.activeConversationId.value ?? undefined,
+          sessionId: sessionPromptKey,
           onThinkingStart: () => scrollToBottom(),
           onThinkingUpdate: () => scrollToBottom(),
           onResponseStart: () => scrollToBottom(),
@@ -475,6 +480,7 @@ export function createChatController() {
     } else {
       await ai.sendMessage(content, attachmentsSnapshot, {
         conversationId: ai.activeConversationId.value ?? undefined,
+        sessionId: sessionPromptKey,
         onThinkingStart: () => scrollToBottom(),
         onThinkingUpdate: () => scrollToBottom(),
       })

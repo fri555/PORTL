@@ -9,6 +9,8 @@ export const replacementModels: ReplacementSettings['model'][] = ['seedance-2.0'
 export const replacementModelLabels: Record<ReplacementSettings['model'], string> = { 'seedance-2.0': 'Seedance 2.0', 'seedance-2.0-fast': 'Seedance 2.0 Fast', 'seedance-2.0-mini': 'Seedance 2.0 Mini' }
 export const replacementResolutions: ReplacementSettings['resolution'][] = ['480p', '720p']
 export const replacementRatios: ReplacementSettings['ratio'][] = ['adaptive', '16:9', '4:3', '1:1', '3:4', '9:16', '21:9']
+export const MAX_REPLACEMENT_REFERENCES = 9
+export const MAX_REPLACEMENT_REFERENCES_PER_GROUP = 6
 const record = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value)
 const id = () => `mapping-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`
 const validDuration = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isInteger(value) && value >= -1)
@@ -18,16 +20,34 @@ function media(value: unknown, kind: ReplacementMedia['kind']): ReplacementMedia
   if (!record(value) || value.kind !== kind || typeof value.url !== 'string') return null
   return { id: typeof value.id === 'string' ? value.id : id(), name: typeof value.name === 'string' ? value.name : kind === 'video' ? '源视频' : '参考图', kind, source: ['upload', 'url', 'material', 'demo'].includes(value.source) ? value.source : 'url', url: value.url, ...(typeof value.remoteUrl === 'string' ? { remoteUrl: value.remoteUrl } : {}), ...(typeof value.poster === 'string' ? { poster: value.poster } : {}), ...(Number.isFinite(value.duration) && value.duration > 0 ? { duration: value.duration } : {}) }
 }
+export function getReplacementGroupReferences(group: Pick<ReplacementGroup, 'reference' | 'references'>): ReplacementMedia[] {
+  const references = Array.isArray(group.references) ? group.references.filter(Boolean) : []
+  if (!group.reference) return references
+  if (!references.length) return [group.reference]
+  const mirrorIndex = references.findIndex(reference => reference.id === group.reference!.id)
+  if (mirrorIndex === -1) return references.length > 1 ? references : [group.reference]
+  return [group.reference, ...references.filter((_, index) => index !== mirrorIndex)]
+}
+function normalizedGroupReferences(group: Record<string, any>): ReplacementMedia[] {
+  const references = Array.isArray(group.references)
+    ? group.references.map(value => media(value, 'image')).filter((value): value is ReplacementMedia => !!value)
+    : []
+  const legacy = media(group.reference, 'image')
+  return references.length ? references : legacy ? [legacy] : []
+}
 export function createElementReplacementInput(initialData?: Record<string, any>): ElementReplacementInput {
   const initial = record(initialData) ? initialData : {}
   const settings = record(initial.settings) ? initial.settings : {}
   const model = replacementModels.includes(settings.model) ? settings.model : 'seedance-2.0-mini'
   const resolution = replacementResolutions.includes(settings.resolution) ? settings.resolution : '720p'
-  const groups: ReplacementGroup[] = Array.isArray(initial.groups) ? initial.groups.filter(record).map(group => ({ id: typeof group.id === 'string' ? group.id : id(), description: typeof group.description === 'string' ? group.description : '', reference: media(group.reference, 'image') })) : []
+  const groups: ReplacementGroup[] = Array.isArray(initial.groups) ? initial.groups.filter(record).map(group => {
+    const references = normalizedGroupReferences(group)
+    return { id: typeof group.id === 'string' ? group.id : id(), description: typeof group.description === 'string' ? group.description : '', references, reference: references[0] ?? null }
+  }) : []
   return {
     replacementType: types.includes(initial.replacementType) ? initial.replacementType : 'person',
     sourceVideo: media(initial.sourceVideo, 'video'),
-    groups: groups.length ? groups : [{ id: id(), description: '', reference: null }],
+    groups: groups.length ? groups : [{ id: id(), description: '', references: [], reference: null }],
     preservePrompt: typeof initial.preservePrompt === 'string' ? initial.preservePrompt : '保持原视频的动作、镜头和背景',
     audioUrls: Array.isArray(initial.audioUrls) ? initial.audioUrls.filter((value: unknown): value is string => typeof value === 'string') : [],
     settings: {
@@ -88,6 +108,7 @@ export function validateElementReplacement(input: ElementReplacementInput): stri
   const errors: string[] = []
   const descriptions = new Map<string, number>()
   const references = new Map<string, number>()
+  let referenceTotal = 0
   if (!usableMedia(input.sourceVideo)) errors.push('请选择可用的源视频；本地视频刷新后需重新选择')
   if (!input.groups.length) errors.push('请至少添加一组替换元素')
   input.groups.forEach((group, index) => {
@@ -95,17 +116,24 @@ export function validateElementReplacement(input: ElementReplacementInput): stri
     if (!description) errors.push(`请填写第${index + 1}组原元素说明`)
     else if (descriptions.has(description)) errors.push(`第${index + 1}组原元素说明与第${descriptions.get(description)! + 1}组重复`)
     else descriptions.set(description, index)
-    if (!usableMedia(group.reference)) errors.push(`请选择第${index + 1}组目标参考图`)
-    else {
-      let duplicateIndex = -1
-      for (const identity of referenceIdentities(group.reference!)) {
-        const previousIndex = references.get(identity)
-        if (previousIndex !== undefined && (duplicateIndex === -1 || previousIndex < duplicateIndex)) duplicateIndex = previousIndex
-        else if (previousIndex === undefined) references.set(identity, index)
+    const groupReferences = getReplacementGroupReferences(group)
+    referenceTotal += groupReferences.length
+    if (!groupReferences.length) errors.push(`请选择第${index + 1}组目标参考图`)
+    if (groupReferences.length > MAX_REPLACEMENT_REFERENCES_PER_GROUP) errors.push(`第${index + 1}组参考图最多 ${MAX_REPLACEMENT_REFERENCES_PER_GROUP} 张`)
+    groupReferences.forEach((reference, referenceIndex) => {
+      if (!usableMedia(reference)) errors.push(`第${index + 1}组第${referenceIndex + 1}张目标参考图不可用，请重新选择`)
+      else {
+        let duplicateIndex = -1
+        for (const identity of referenceIdentities(reference)) {
+          const previousIndex = references.get(identity)
+          if (previousIndex !== undefined && (duplicateIndex === -1 || previousIndex < duplicateIndex)) duplicateIndex = previousIndex
+          else if (previousIndex === undefined) references.set(identity, index)
+        }
+        if (duplicateIndex !== -1) errors.push(`第${index + 1}组目标参考图与第${duplicateIndex + 1}组重复`)
       }
-      if (duplicateIndex !== -1) errors.push(`第${index + 1}组目标参考图与第${duplicateIndex + 1}组重复`)
-    }
+    })
   })
+  if (referenceTotal > MAX_REPLACEMENT_REFERENCES) errors.push(`参考图总数最多 ${MAX_REPLACEMENT_REFERENCES} 张`)
   if (!replacementModels.includes(input.settings.model)) errors.push('请选择支持的生成模型')
   if (!replacementResolutions.includes(input.settings.resolution)) errors.push('分辨率仅支持 480P、720P')
   if (!replacementRatios.includes(input.settings.ratio)) errors.push('请选择支持的画面比例')
@@ -119,7 +147,7 @@ export function validateElementReplacement(input: ElementReplacementInput): stri
   return errors
 }
 export function buildElementReplacementPrompt(input: ElementReplacementInput): string {
-  return composeReplacementPrompt(input.replacementType, input.groups.map(group => group.description), input.preservePrompt)
+  return composeReplacementPrompt(input.replacementType, input.groups.map(group => group.description), input.preservePrompt, input.groups.map(group => getReplacementGroupReferences(group).length))
 }
 export function getDemoElementReplacementInput(): ElementReplacementInput {
   return createElementReplacementInput({ sourceVideo: demoReplacementVideo, groups: [

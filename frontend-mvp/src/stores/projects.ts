@@ -7,10 +7,19 @@ export interface Project {
   sessionIds: string[]
   createdAt: string
   updatedAt: string
+  /** 项目提示词：仅对项目内新建会话生效，拼接在智能体系统提示词之后。本期不设前端长度上限，只展示字符计数。 */
+  systemPrompt?: string
+  /** 一期占位：预留分组内排序位，本期不做拖拽排序。 */
+  sortOrder?: number
 }
 
 export type ArtifactScope = 'session' | 'project'
-export type ArtifactKind = 'HTML' | 'XLSX' | 'PDF' | 'PPTX' | 'PNG'
+export type ArtifactKind = 'HTML' | 'XLSX' | 'PDF' | 'PPTX' | 'PNG' | 'LINK'
+/** 项目资源池的三类入口：文件 / 图片 / 云端资源。历史数据可能没有该字段，缺省按 file 处理。 */
+export type ProjectResourceCategory = 'file' | 'image' | 'cloud'
+
+const ARTIFACT_KINDS: readonly ArtifactKind[] = ['HTML', 'XLSX', 'PDF', 'PPTX', 'PNG', 'LINK']
+const RESOURCE_CATEGORIES: readonly ProjectResourceCategory[] = ['file', 'image', 'cloud']
 
 export interface ArtifactFile {
   id: string
@@ -20,6 +29,14 @@ export interface ArtifactFile {
   scope: ArtifactScope
   sessionId?: string
   projectId?: string
+  /** 资源池归类，仅 scope='project' 时使用；缺省视为 'file' */
+  category?: ProjectResourceCategory
+  /**
+   * 引用型云端资源（B4）：指向知识中心已有文档，引用不复制。
+   * 条目只记录「指哪份文档」，文档的当前落点与同步状态仍由知识中心来源映射唯一决定。
+   */
+  refKbId?: string
+  refItemId?: string
   createdAt: string
   /** 预览内容（原型模拟），失效时为空 */
   preview?: string
@@ -28,7 +45,77 @@ export interface ArtifactFile {
   available?: boolean
 }
 
+/** 会话创建时固化的提示词快照：只有「项目内新建」的会话才有，移入的存量会话不会被追加。 */
+export interface SessionPromptSnapshot {
+  projectId: string
+  systemPrompt: string
+  createdAt: string
+}
+
 const STORAGE_KEY = 'tianma.prototype.projects.v1'
+
+/** R1：项目名称 trim 后非空、不超过 20 字符、同层级不重名。 */
+export const PROJECT_NAME_MAX_LENGTH = 20
+export type ProjectNameIssue = 'empty' | 'too_long' | 'duplicate' | 'not_found'
+export interface ProjectNameValidation {
+  ok: boolean
+  reason?: ProjectNameIssue
+}
+export interface ProjectCreateResult extends ProjectNameValidation {
+  project?: Project
+}
+
+/** 错误提示的唯一来源：视图层不再各自拼一套文案。 */
+export const PROJECT_NAME_ISSUE_LABEL: Record<ProjectNameIssue, string> = {
+  empty: '项目名称不能为空',
+  too_long: `项目名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符`,
+  duplicate: '已有同名项目，请换一个名称',
+  not_found: '项目不存在或已被删除，请刷新后重试',
+}
+
+/** 按码点计数，避免 emoji 被算成 2 个字符。 */
+export function projectNameLength(name: string): number {
+  return Array.from(name.trim()).length
+}
+
+/**
+ * 名称校验：siblingNames 传同层级（项目之间）的其他项目名称，重名判定为 trim 后逐字符相同。
+ * 不忽略大小写——按裁决「逐字符完全相同即重名」。
+ */
+export function validateProjectName(rawName: string, siblingNames: string[]): ProjectNameValidation {
+  const name = rawName.trim()
+  if (!name) return { ok: false, reason: 'empty' }
+  if (projectNameLength(name) > PROJECT_NAME_MAX_LENGTH) return { ok: false, reason: 'too_long' }
+  if (siblingNames.some(other => other.trim() === name)) return { ok: false, reason: 'duplicate' }
+  return { ok: true }
+}
+
+/** R7：拼接顺序固定＝智能体原系统提示词 → 项目提示词，带清晰分隔、互不覆盖。 */
+export const PROJECT_PROMPT_SECTION_TITLE = '项目补充提示词'
+export function composeSessionSystemPrompt(agentSystemPrompt: string | undefined, projectSystemPrompt: string | undefined): string {
+  const base = (agentSystemPrompt ?? '').trim()
+  const project = (projectSystemPrompt ?? '').trim()
+  const section = `## ${PROJECT_PROMPT_SECTION_TITLE}\n${project}`
+  if (!project) return base
+  if (!base) return section
+  return `${base}\n\n${section}`
+}
+
+/**
+ * 资源池条目 id 的模块级单调序列：批量入池是在同一个同步循环里连续调用 addFileToProject，
+ * 只靠 Date.now() 会落进同一毫秒产生重复 id，删除时按 id 过滤会一次带走多条（静默数据丢失）。
+ * 时间基 + 单调序列不依赖时钟分辨率；已持久化的旧条目 id 由 load() 原样保留，不会被重新生成。
+ */
+let artifactFileIdSequence = 0
+
+function nextArtifactFileId(existing: readonly ArtifactFile[]): string {
+  let id: string
+  do {
+    artifactFileIdSequence += 1
+    id = `file-${Date.now().toString(36)}-${artifactFileIdSequence.toString(36)}`
+  } while (existing.some(file => file.id === id))
+  return id
+}
 
 function nowText(): string {
   const d = new Date()
@@ -38,7 +125,7 @@ function nowText(): string {
 
 function seedProjects(): Project[] {
   return [
-    { id: 'project-top-products', name: '耶运动旗舰店经营分析', sessionIds: ['expert-top-status', 'expert-sales-change'], createdAt: '2026-08-26 09:12', updatedAt: '2026-08-27 13:10' },
+    { id: 'project-top-products', name: '耶运动旗舰店经营分析', sessionIds: ['expert-top-status', 'expert-sales-change'], createdAt: '2026-08-26 09:12', updatedAt: '2026-08-27 13:10', systemPrompt: '输出结论前先说明数据口径与时间范围；涉及金额的结论统一保留两位小数，并给出可复核的来源。' },
     { id: 'project-weekly', name: '本周经营周报整理', sessionIds: ['daily-weekly', 'daily-summary'], createdAt: '2026-08-22 09:00', updatedAt: '2026-08-23 10:00' },
   ]
 }
@@ -46,6 +133,34 @@ function seedProjects(): Project[] {
 interface PersistedState {
   projects: Project[]
   files: ArtifactFile[]
+  promptSnapshots?: Record<string, SessionPromptSnapshot>
+}
+
+/** 旧版本持久化数据没有 systemPrompt / sortOrder 等字段，逐字段兜底后再进 state。 */
+function normalizeProject(raw: unknown): Project | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Partial<Project>
+  if (typeof item.id !== 'string' || typeof item.name !== 'string') return null
+  return {
+    id: item.id,
+    name: item.name,
+    sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds.filter(id => typeof id === 'string') : [],
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowText(),
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : nowText(),
+    systemPrompt: typeof item.systemPrompt === 'string' ? item.systemPrompt : undefined,
+    sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : undefined,
+  }
+}
+
+function normalizeSnapshots(raw: unknown): Record<string, SessionPromptSnapshot> {
+  if (!raw || typeof raw !== 'object') return {}
+  const result: Record<string, SessionPromptSnapshot> = {}
+  Object.entries(raw as Record<string, unknown>).forEach(([sessionId, value]) => {
+    const item = value as Partial<SessionPromptSnapshot> | null
+    if (typeof sessionId !== 'string' || !item || typeof item.projectId !== 'string' || typeof item.systemPrompt !== 'string') return
+    result[sessionId] = { projectId: item.projectId, systemPrompt: item.systemPrompt, createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowText() }
+  })
+  return result
 }
 
 function seedFiles(): ArtifactFile[] {
@@ -62,21 +177,50 @@ function seedFiles(): ArtifactFile[] {
     { id: 'session-query-brand-report', name: '2026-11-11 品牌中心销售日报.html', size: '293.6 KB', kind: 'HTML', scope: 'session', sessionId: 'query-brand-daily', createdAt: '2026-11-12 08:25', template: 'brand-daily', available: true },
     { id: 'session-query-brand-report-ko', name: '2026-11-11 브랜드센터 매출 일보.html', size: '291.2 KB', kind: 'HTML', scope: 'session', sessionId: 'query-brand-daily', createdAt: '2026-11-12 08:25', template: 'brand-daily', available: true },
     { id: 'proj-query-weekly-report', name: '11 月经营指标周报.html', size: '186.4 KB', kind: 'HTML', scope: 'project', projectId: 'project-weekly', createdAt: '2026-11-10 17:20', template: 'brand-daily', available: true },
+    { id: 'proj-top-image', name: 'TOP款主图对照.png', size: '812.4 KB', kind: 'PNG', scope: 'project', projectId: 'project-top-products', category: 'image', createdAt: '2026-08-26 16:05', preview: '主图对照｜左：现主图 右：候选替换图', available: true },
+    { id: 'proj-top-cloud', name: '耶运动旗舰店·钉钉经营台账', size: '—', kind: 'LINK', scope: 'project', projectId: 'project-top-products', category: 'cloud', createdAt: '2026-08-27 09:40', preview: 'https://alidocs.dingtalk.com/i/nodes/prototype-top-products', available: true },
     { id: 'session-broken', name: '历史对比草稿.pdf', size: '—', kind: 'PDF', scope: 'session', sessionId: 'daily-default', createdAt: '2026-08-26 10:00', available: false },
   ]
+}
+
+/**
+ * 持久化条目向后兼容：早期数据没有 refKbId / refItemId（引用字段为本期新增），
+ * 缺省即「非引用型条目」，不做失效判定；其余字段按类型校验后原样保留，不丢数据。
+ */
+export function normalizeProjectFile(raw: unknown): ArtifactFile | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Partial<ArtifactFile>
+  if (typeof item.id !== 'string' || typeof item.name !== 'string') return null
+  return {
+    id: item.id,
+    name: item.name,
+    size: typeof item.size === 'string' ? item.size : '—',
+    kind: item.kind && ARTIFACT_KINDS.includes(item.kind) ? item.kind : 'HTML',
+    scope: item.scope === 'project' ? 'project' : 'session',
+    sessionId: typeof item.sessionId === 'string' ? item.sessionId : undefined,
+    projectId: typeof item.projectId === 'string' ? item.projectId : undefined,
+    category: item.category && RESOURCE_CATEGORIES.includes(item.category) ? item.category : undefined,
+    refKbId: typeof item.refKbId === 'string' ? item.refKbId : undefined,
+    refItemId: typeof item.refItemId === 'string' ? item.refItemId : undefined,
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowText(),
+    preview: typeof item.preview === 'string' ? item.preview : undefined,
+    template: item.template === 'brand-daily' ? 'brand-daily' : undefined,
+    available: typeof item.available === 'boolean' ? item.available : undefined,
+  }
 }
 
 function load(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { projects: seedProjects(), files: seedFiles() }
+    if (!raw) return { projects: seedProjects(), files: seedFiles(), promptSnapshots: {} }
     const parsed = JSON.parse(raw) as Partial<PersistedState>
     return {
-      projects: Array.isArray(parsed.projects) ? parsed.projects : seedProjects(),
-      files: Array.isArray(parsed.files) ? parsed.files : seedFiles(),
+      projects: Array.isArray(parsed.projects) ? parsed.projects.map(normalizeProject).filter((item): item is Project => !!item) : seedProjects(),
+      files: Array.isArray(parsed.files) ? parsed.files.map(normalizeProjectFile).filter((item): item is ArtifactFile => !!item) : seedFiles(),
+      promptSnapshots: normalizeSnapshots(parsed.promptSnapshots),
     }
   } catch {
-    return { projects: seedProjects(), files: seedFiles() }
+    return { projects: seedProjects(), files: seedFiles(), promptSnapshots: {} }
   }
 }
 
@@ -84,10 +228,11 @@ function createProjectsStore() {
   const initial = load()
   const projects = ref<Project[]>(initial.projects)
   const files = ref<ArtifactFile[]>(initial.files)
+  const promptSnapshots = ref<Record<string, SessionPromptSnapshot>>(initial.promptSnapshots ?? {})
   const activeProjectId = ref('')
 
-  watch([projects, files], () => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ projects: projects.value, files: files.value })) } catch { /* 原型内存态 */ }
+  watch([projects, files, promptSnapshots], () => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ projects: projects.value, files: files.value, promptSnapshots: promptSnapshots.value })) } catch { /* 原型内存态 */ }
   }, { deep: true })
 
   const projectList = computed(() => [...projects.value].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
@@ -113,32 +258,64 @@ function createProjectsStore() {
     }
   }
 
-  function createProject(name: string): Project {
+  /** 同层级重名判定范围：除自身以外的全部项目。 */
+  function validateName(rawName: string, excludeProjectId?: string): ProjectNameValidation {
+    const siblingNames = projects.value.filter(item => item.id !== excludeProjectId).map(item => item.name)
+    return validateProjectName(rawName, siblingNames)
+  }
+
+  /** R1：不再在空值时静默回落「未命名项目」，校验不通过直接返回原因。 */
+  function createProject(name: string): ProjectCreateResult {
+    const check = validateName(name)
+    if (!check.ok) return check
     const project: Project = {
       id: 'project-' + Date.now().toString(36),
-      name: name.trim() || '未命名项目',
+      name: name.trim(),
       sessionIds: [],
       createdAt: nowText(),
       updatedAt: nowText(),
     }
     projects.value = [project, ...projects.value]
     activeProjectId.value = project.id
-    return project
+    return { ok: true, project }
   }
 
-  function renameProject(id: string, name: string) {
+  function renameProject(id: string, name: string): ProjectNameValidation {
     const project = projects.value.find(item => item.id === id)
-    if (!project || !name.trim()) return
+    if (!project) return { ok: false, reason: 'not_found' }
+    const check = validateName(name, id)
+    if (!check.ok) return check
     project.name = name.trim()
     project.updatedAt = nowText()
+    return { ok: true }
   }
 
-  /** 默认只解除组织关系，对话和文件保留。 */
+  /**
+   * R8：项目提示词只落库与计数，本期不设前端长度上限。
+   * 不刷新 updatedAt（修复高危副作用）：侧栏项目卡片按 updatedAt 倒序排列，
+   * 编辑提示词期间逐字符写该字段会让卡片每击一键就跳动重排；提示词编辑不算项目活跃信号，
+   * 活跃信号仍由改名、会话移入移出、资源池增删维护。
+   */
+  function setProjectSystemPrompt(id: string, systemPrompt: string) {
+    const project = projects.value.find(item => item.id === id)
+    if (!project) return
+    project.systemPrompt = systemPrompt
+  }
+
+  /**
+   * R4：删除项目 = 项目分组、项目提示词（含已固化的会话提示词快照）与资源池文件一并清除；
+   * 项目内会话保留，归属随项目分组消失而清空，即变为未分组会话。不设回收站。
+   */
   function removeProject(id: string) {
     projects.value = projects.value.filter(item => item.id !== id)
+    files.value = files.value.filter(file => !(file.scope === 'project' && file.projectId === id))
+    promptSnapshots.value = Object.fromEntries(
+      Object.entries(promptSnapshots.value).filter(([, snapshot]) => snapshot.projectId !== id),
+    )
     if (activeProjectId.value === id) activeProjectId.value = ''
   }
 
+  /** R6：会话移入/移出只变更归属，不动会话历史消息，也不把会话内文件灌进资源池。 */
   function addSessionToProject(sessionId: string, projectId: string) {
     projects.value.forEach(project => {
       project.sessionIds = project.sessionIds.filter(id => id !== sessionId)
@@ -161,7 +338,7 @@ function createProjectsStore() {
   function addFileToProject(projectId: string, file: Omit<ArtifactFile, 'id' | 'scope' | 'projectId' | 'createdAt'>) {
     files.value = [{
       ...file,
-      id: 'file-' + Date.now().toString(36),
+      id: nextArtifactFileId(files.value),
       scope: 'project',
       projectId,
       createdAt: nowText(),
@@ -169,6 +346,21 @@ function createProjectsStore() {
     }, ...files.value]
     const project = projects.value.find(item => item.id === projectId)
     if (project) project.updatedAt = nowText()
+  }
+
+  /** R9：资源池内条目删除不弹二次确认，调用方直接删。 */
+  function removeProjectFile(fileId: string) {
+    files.value = files.value.filter(file => !(file.scope === 'project' && file.id === fileId))
+  }
+
+  /** R7：仅「项目内新建会话」写入快照；移入与存量会话永远没有快照。 */
+  function putSessionPromptSnapshot(sessionId: string, projectId: string, systemPrompt: string) {
+    if (!sessionId || !projectId || !systemPrompt.trim()) return
+    promptSnapshots.value = { ...promptSnapshots.value, [sessionId]: { projectId, systemPrompt, createdAt: nowText() } }
+  }
+
+  function sessionPromptSnapshot(sessionId: string): SessionPromptSnapshot | undefined {
+    return promptSnapshots.value[sessionId]
   }
 
   function defaultSessionArtifacts(sessionId: string) {
@@ -182,10 +374,11 @@ function createProjectsStore() {
   }
 
   return {
-    projects, files, activeProjectId, projectList,
+    projects, files, activeProjectId, projectList, promptSnapshots,
     projectOfSession, sessionFiles, projectSharedFiles, artifactsForSession,
-    createProject, renameProject, removeProject,
-    addSessionToProject, removeSessionFromProject, addFileToProject, defaultSessionArtifacts,
+    validateName, createProject, renameProject, removeProject, setProjectSystemPrompt,
+    addSessionToProject, removeSessionFromProject, addFileToProject, removeProjectFile,
+    putSessionPromptSnapshot, sessionPromptSnapshot, defaultSessionArtifacts,
   }
 }
 

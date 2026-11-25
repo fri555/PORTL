@@ -10,7 +10,7 @@ function input(): ElementReplacementInput {
   return {
     replacementType: 'person',
     sourceVideo: { id: 'source', kind: 'video', source: 'url', name: 'runway.mp4', url: 'https://example.com/runway.mp4' },
-    groups: [{ id: 'group-1', description: '左侧黑衣模特', reference: { id: 'reference-1', kind: 'image', source: 'upload', name: 'reference.png', url: image } }],
+    groups: [{ id: 'group-1', description: '左侧黑衣模特', references: [{ id: 'reference-1', kind: 'image', source: 'upload', name: 'reference.png', url: image }], reference: { id: 'reference-1', kind: 'image', source: 'upload', name: 'reference.png', url: image } }],
     preservePrompt: '保持原视频的动作、镜头和背景',
     settings: { model: 'seedance-2.0', resolution: '720p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: true, priority: 0, executionExpiresAfter: 172800 },
     audioUrls: [],
@@ -43,6 +43,20 @@ describe('元素替换配置', () => {
     await wrapper.findAll('[data-testid="remove-group"]')[0]!.trigger('click')
     expect(wrapper.findAll('[data-testid="replacement-group"]')).toHaveLength(1)
     expect(wrapper.get('[data-testid="remove-group"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows the 2.0 interface total and disables every add-image entry at nine references', () => {
+    const initial = input() as any
+    initial.groups = [
+      { id: 'group-1', description: '人物一', references: Array.from({ length: 6 }, (_, index) => ({ id: `a-${index}`, kind: 'image', source: 'url', name: `A${index}`, url: `https://example.com/a-${index}.png` })) },
+      { id: 'group-2', description: '人物二', references: Array.from({ length: 3 }, (_, index) => ({ id: `b-${index}`, kind: 'image', source: 'url', name: `B${index}`, url: `https://example.com/b-${index}.png` })) },
+    ]
+    const wrapper = mountConfig(initial)
+
+    expect(wrapper.get('[data-testid="reference-total"]').text()).toContain('2.0 接口')
+    expect(wrapper.get('[data-testid="reference-total"]').text()).toContain('9/9')
+    expect(wrapper.findAll('[data-testid="add-reference"]').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-testid="add-reference"]').every(button => button.attributes('disabled') !== undefined)).toBe(true)
   })
 
   it('shows validation and does not submit an empty configuration', async () => {
@@ -200,11 +214,11 @@ describe('元素替换配置', () => {
     const fileInput = wrapper.get('[data-testid="replacement-reference-file"]')
     Object.defineProperty(fileInput.element, 'files', { configurable: true, value: [new File(['image'], 'person.png', { type: 'image/png' })] })
     await fileInput.trigger('change')
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="reference-preview"]').attributes('alt')).toBe('person.png'))
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="reference-preview"]').at(-1)?.attributes('alt')).toBe('person.png'))
     await wrapper.get('[data-testid="generate-replacement"]').trigger('click')
     const payload = wrapper.emitted('submit')?.[0]?.[0] as ElementReplacementInput
-    expect(payload.groups[0]?.reference).toMatchObject({ name: 'person.png', source: 'upload', kind: 'image' })
-    expect(payload.groups[0]?.reference?.url).toMatch(/^data:image\/png;base64,/)
+    expect(payload.groups[0]?.references.at(-1)).toMatchObject({ name: 'person.png', source: 'upload', kind: 'image' })
+    expect(payload.groups[0]?.references.at(-1)?.url).toMatch(/^data:image\/png;base64,/)
   })
 
   it('shows upload constraints and keeps the selected video when a replacement exceeds 100 MiB', async () => {
@@ -370,6 +384,7 @@ describe('元素替换配置', () => {
     await flushPromises()
     await wrapper.get('[data-testid="generate-replacement"]').trigger('click')
     const payload = wrapper.emitted('submit')?.[0]?.[0] as ElementReplacementInput
-    expect(payload.groups[0]?.reference?.url).toBe('https://example.com/new-reference.png')
+    expect(payload.groups[0]?.references.map(reference => reference.url)).toContain('https://example.com/new-reference.png')
+    expect(payload.groups[0]?.references.map(reference => reference.url)).not.toContain('[image omitted]')
   })
 })

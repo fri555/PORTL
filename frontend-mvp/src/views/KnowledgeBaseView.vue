@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import { getActivePinia } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { useRoute } from 'vue-router'
@@ -38,7 +38,7 @@ import { toast } from 'vue-sonner'
 import { useModuleSidebar } from '@/composables/useModuleSidebar'
 import { useKnowledgeMove, type MoveRequest, type MoveResult } from '@/composables/useKnowledgeMove'
 import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
-import { EMPTY_CUSTOM_RANGE, matchesRange, type QuickRange } from '@/utils/dateRange'
+import { EMPTY_CUSTOM_RANGE, isEmptyRange, matchesDateRange, type CustomRange } from '@/utils/dateRange'
 
 function knowledgeTimestamp() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
@@ -68,8 +68,8 @@ const systemKnowledgeAdmin = computed(() => !route?.query.permissionRole && appS
 const appStore = getActivePinia() ? useAppStore() : null
 
 // ─── PRD M4：移动文件与批量操作 ───
-const move = useKnowledgeMove({ items, roleOf: effectiveResourceRole })
-const { selectedIds, moveTargets, forbiddenIds, selectedTargets } = move
+// 说明：move 需注入 importTasks（映射当前落点回写 / 删除收敛处置），
+// 故其实例化下移到 importTasks 声明之后，避免 TDZ。
 const moveDialogOpen = ref(false)
 const batchDeleteConfirmOpen = ref(false)
 const resultOpen = ref(false)
@@ -96,10 +96,12 @@ function openMoveDialog() {
   moveDialogOpen.value = true
 }
 function confirmMove(request: MoveRequest) {
+  // 在 executeMove 之前快照目标路径：executeMove 会清空 selectedIds → moveTargets 重算为 []
+  const targetPath = moveTargets.value.find((item) => item.id === request.targetId)?.path ?? ''
   batchResults.value = move.executeMove(request)
   resultKind.value = 'move'
   resultTitle.value = '移动结果'
-  resultTargetName.value = moveTargets.value.find((item) => item.id === request.targetId)?.path ?? ''
+  resultTargetName.value = targetPath
   moveDialogOpen.value = false
   resultOpen.value = true
   pruneViewState()
@@ -205,6 +207,8 @@ function loadImportTasks(): DingTalkImportTask[] {
   return structuredClone(dingTalkImportTaskFixtures)
 }
 const importTasks = ref<DingTalkImportTask[]>(loadImportTasks())
+const move = useKnowledgeMove({ items, roleOf: effectiveResourceRole, importTasks })
+const { selectedIds, moveTargets, forbiddenIds, selectedTargets } = move
 watch(importTasks, tasks => {
   if (import.meta.env.MODE === 'test') return
   try { localStorage.setItem(importTaskStoreKey, JSON.stringify(tasks)) } catch { /* Prototype state remains usable for this visit. */ }
@@ -246,22 +250,55 @@ const writableDestinations = computed<KnowledgeDestination[]>(() => scenario ===
   .filter(item => Boolean(appStore?.user) && (item.space === 'personal' ? prototypeCanWriteKnowledge(item.id, appStore?.user?.role) : Boolean(effectiveResourceRole(item) && canConfigureKnowledge(effectiveResourceRole(item)!))))
   .flatMap(item => [{ id: item.id, name: item.name, kind: 'kb' as const, path: item.name, space: item.space },
     ...(item.nodes ?? []).filter(node => node.kind === 'folder' && (item.space === 'personal' || Boolean(effectiveResourceRole(node) && canConfigureKnowledge(effectiveResourceRole(node)!)))).map(node => ({ id: node.id, name: node.name, kind: 'folder' as const, parentId: item.id, path: item.name + ' / ' + node.name, space: item.space }))]))
+// 解析映射当前落点：优先使用映射自身的 currentDestinationId（D1/D6 移动后的实际位置），
+// 缺省回退到任务默认落点 destinationId（D10 存量未落树的历史映射）。
+// 后台同步/重新同步写入目标由此决定——内容始终落在副本当前所在位置，而非任务出生地。
+function resolveMappingDestinationId(mapping: DingTalkDocumentMapping, task: DingTalkImportTask): string {
+  return mapping.currentDestinationId ?? task.destinationId
+}
+// D7：判重双键。
+// 硬阻断集＝（源文档 ID，目标父节点）：仅当同一父节点已存在该源文档副本时阻断；
+// 同步副本同名一律阻断、不加「（2）」后缀（见 create 分支）。
+// 软提示集＝（源文档 ID，知识库）：同库其它位置已有该源文档→黄色提示并可勾选确认。
+interface ImportedSoftHint { sourceDocumentId: string; taskName: string; path: string }
 const importedSourceIds = computed<Record<string, string[]>>(() => {
-  const byKnowledgeBase: Record<string, string[]> = {}
+  const byParent: Record<string, string[]> = {}
+  const walk = (parent: SourceKnowledgeBase | SourceKnowledgeNode, nodes: SourceKnowledgeNode[]) => {
+    byParent[parent.id] = [...new Set([...(byParent[parent.id] ?? []), ...nodes.filter(node => node.sourceDocumentId).map(node => node.sourceDocumentId as string)])]
+    for (const node of nodes) if (node.children?.length) walk(node, node.children)
+  }
+  for (const item of items.value) walk(item, item.nodes ?? [])
+  // 兼容未落树的历史映射：按各副本的当前落点（缺省回退到任务默认落点）并入对应父节点。
   for (const task of importTasks.value) {
-    const destination = writableDestinations.value.find(item => item.id === task.destinationId)
-    if (!destination) continue
-    const root = destination.parentId ?? destination.id
-    byKnowledgeBase[root] = [...new Set([...(byKnowledgeBase[root] ?? []), ...task.documentMappings.filter(item => item.localFileId && item.status === '成功').map(item => item.sourceDocumentId)])]
+    for (const mapping of task.documentMappings) {
+      if (!mapping.localFileId || mapping.status !== '成功') continue
+      const dest = writableDestinations.value.find(item => item.id === resolveMappingDestinationId(mapping, task))
+      if (!dest) continue
+      const parent = dest.parentId ?? dest.id
+      byParent[parent] = [...new Set([...(byParent[parent] ?? []), mapping.sourceDocumentId])]
+    }
   }
-  const collectImportedIds = (nodes: SourceKnowledgeNode[]): string[] => nodes.flatMap(node => [
-    ...(node.sourceDocumentId ? [node.sourceDocumentId] : []),
-    ...collectImportedIds(node.children ?? []),
-  ])
+  return Object.fromEntries(writableDestinations.value.map(item => [item.id, byParent[item.id] ?? []]))
+})
+const importedKbSourceIds = computed<Record<string, ImportedSoftHint[]>>(() => {
+  const byKb: Record<string, ImportedSoftHint[]> = {}
+  const push = (kbId: string, hint: ImportedSoftHint) => {
+    const list = byKb[kbId] ?? (byKb[kbId] = [])
+    if (!list.some(item => item.sourceDocumentId === hint.sourceDocumentId)) list.push(hint)
+  }
   for (const item of items.value) {
-    byKnowledgeBase[item.id] = [...new Set([...(byKnowledgeBase[item.id] ?? []), ...collectImportedIds(item.nodes ?? [])])]
+    const collect = (nodes: SourceKnowledgeNode[], pathPrefix: string) => {
+      for (const node of nodes) {
+        if (node.kind === 'file' && node.sourceDocumentId) {
+          const owner = importTasks.value.find(task => task.documentMappings.some(mapping => mapping.localFileId === node.id))
+          push(item.id, { sourceDocumentId: node.sourceDocumentId, taskName: owner?.name ?? owner?.importTaskId ?? '同步任务', path: `${pathPrefix} / ${node.name}` })
+        }
+        if (node.children?.length) collect(node.children, `${pathPrefix} / ${node.name}`)
+      }
+    }
+    collect(item.nodes ?? [], item.name)
   }
-  return Object.fromEntries(writableDestinations.value.map(item => [item.id, byKnowledgeBase[item.parentId ?? item.id] ?? []]))
+  return byKb
 })
 watch(canImportDingTalk, allowed => { if (!allowed) personalImportOpen.value = false })
 const canManageKnowledgeAccess = computed(() => appStore?.user?.role === 'admin')
@@ -285,12 +322,10 @@ const currentResourceRole = computed(() => {
 const dialogActorRole = computed(() => dialogTarget.value ? effectiveResourceRole(dialogTarget.value) ?? 'READER' : currentResourceRole.value ?? 'READER')
 const canRetrieveCurrentKnowledge = computed(() => canRetrieveKnowledge(currentResourceRole.value))
 const query = ref('')
-const timeFilter = ref<QuickRange>('all')
-const customRange = ref({ ...EMPTY_CUSTOM_RANGE })
-const listFiltered = computed(() => !!query.value.trim() || timeFilter.value !== 'all')
+const customRange = ref<CustomRange>({ ...EMPTY_CUSTOM_RANGE })
+const listFiltered = computed(() => !!query.value.trim() || !isEmptyRange(customRange.value))
 function resetListFilters() {
   query.value = ''
-  timeFilter.value = 'all'
   customRange.value = { ...EMPTY_CUSTOM_RANGE }
 }
 watch(() => [activeSpace.value, selected.value?.id, nodePath.value.map(node => node.id).join('/')], resetListFilters)
@@ -311,13 +346,14 @@ watch(() => appStore?.user?.id, (next, previous) => {
   dialog.value = null
   dialogTarget.value = null
   query.value = ''
+  customRange.value = { ...EMPTY_CUSTOM_RANGE }
   activeSpace.value = 'public'
 })
 
 const visibleItems = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   const scoped = items.value.filter((item) => item.space === activeSpace.value)
-  return scoped.filter(item => (!keyword || item.name.toLowerCase().includes(keyword)) && matchesRange(item.createdAt, timeFilter.value, customRange.value))
+  return scoped.filter(item => (!keyword || item.name.toLowerCase().includes(keyword)) && matchesDateRange(item.createdAt, customRange.value))
 })
 
 const currentNodes = computed(() => {
@@ -328,7 +364,7 @@ const currentNodes = computed(() => {
 })
 const filteredNodes = computed(() => {
   const keyword = query.value.trim().toLowerCase()
-  return currentNodes.value.filter(node => (!keyword || node.name.toLowerCase().includes(keyword)) && matchesRange(node.uploadedAt ?? node.updatedAt, timeFilter.value, customRange.value))
+  return currentNodes.value.filter(node => (!keyword || node.name.toLowerCase().includes(keyword)) && matchesDateRange(node.uploadedAt ?? node.updatedAt, customRange.value))
 })
 
 const selectedTreeId = computed(() => nodePath.value.at(-1)?.id ?? selected.value?.id)
@@ -441,66 +477,75 @@ function toggleDingTalkTask(importTaskId: string, enabled: boolean) {
   if (task) task.enabled = enabled
 }
 function deleteDingTalkTask(importTaskId: string) {
+  const task = importTasks.value.find(item => item.importTaskId === importTaskId)
+  if (!task) return
+  // D5：删除同步任务保留已导入文件、权限与历史记录；文件转「已解除关联」、
+  // 去掉「钉钉」标签（清 sourceDocumentId）且永不再被覆盖。
+  for (const mapping of task.documentMappings) {
+    mapping.unboundReason = 'task_deleted'
+    for (const kb of items.value) {
+      const node = findNodePath(kb.nodes ?? [], mapping.localFileId)?.at(-1)
+      if (node && node.kind === 'file') node.sourceDocumentId = undefined
+    }
+  }
+  // 任务转入执行历史（保留历史记录），从活动任务列表移除。
+  // 使用 JSON 深克隆避免 structuredClone 无法处理 Vue 响应式 Proxy 的问题。
+  const snapshot = JSON.parse(JSON.stringify(toRaw(task))) as DingTalkImportTask
+  executionRecords.value = [snapshot, ...executionRecords.value.filter(record => record.importTaskId !== task.importTaskId)]
   importTasks.value = importTasks.value.filter(item => item.importTaskId !== importTaskId)
 }
-function completeDingTalkImport(payload: { importTaskId?: string; destinationId: string; documents: ImportableDocument[]; platformUserId: string; frequency?: DingTalkSyncFrequency; schedule?: string }) {
-  if (!appStore?.user || payload.platformUserId !== appStore.user.id) return
-  const destination = writableDestinations.value.find(item => item.id === payload.destinationId)
-  if (!destination || !payload.documents.length) return
-  const frequency = payload.frequency ?? '不自动同步'
-  const schedule = payload.schedule ?? '—'
-  if (payload.importTaskId) {
-    const task = importTasks.value.find(item => item.importTaskId === payload.importTaskId)
-    if (!task) return
-    const priorMappings = new Map(task.documentMappings.map(mapping => [mapping.sourceDocumentId, mapping]))
-    task.destinationId = destination.id
-    task.destinationPath = destination.path ?? destination.name
-    task.frequency = frequency
-    task.schedule = schedule
-    task.enabled = frequency !== '不自动同步'
-    task.name = payload.documents.length === 1 ? payload.documents[0]!.name : `${payload.documents[0]!.name}等${payload.documents.length}份文档`
-    task.documentMappings = payload.documents.map(document => {
-      const previous = priorMappings.get(document.id)
-      return previous ? { ...previous, sourceName: sourceDocumentPath(document) } : {
-        sourceDocumentId: document.id,
-        sourceName: sourceDocumentPath(document),
-        localFileId: `dingtalk-import-${task.importTaskId}-${document.id}`,
-        status: '成功' as const,
-        sourceModifiedAt: document.updatedAt,
-        lastSuccessfulModifiedAt: document.updatedAt,
-        contentResult: '已更新' as const,
-      }
-    })
-    closeDingTalkImport()
-    return
-  }
-  if (payload.documents.some(document => importedSourceIds.value[destination.id]?.includes(document.id))) return
-  const currentDocuments = personalDingTalkDocuments(dingTalkIdentity.value, scenario)
+function resyncDocument(payload: { importTaskId: string; localFileId: string }) {
+  const task = importTasks.value.find(item => item.importTaskId === payload.importTaskId)
+  if (!task) return
+  const mapping = task.documentMappings.find(item => item.localFileId === payload.localFileId)
+  if (!mapping) return
+  // D3：显式「重新同步此文档」是清除停止标记的唯一出路，下次调度按全量覆盖重建。
+  mapping.syncStoppedAt = undefined
+  mapping.unboundReason = undefined
+  mapping.status = '成功'
+  mapping.contentResult = '已更新'
+  mapping.failureReason = undefined
+}
+/**
+ * 钉钉同步副本落树的唯一通道（F3）：新建任务与编辑态追加共用同一段代码。
+ * 顺序固定为「源文档权限校验 → 目标位置同名硬阻断 → 真实写入知识库树 → 生成映射」：
+ * 任何入口都不得绕过这两道硬阻断，否则会产生「有映射、树上没有文档」的影子映射（REQ-SYNC D7）。
+ * 返回 null 表示目标容器不存在，调用方必须整单不落库。
+ */
+function plantImportedDocuments(
+  destination: KnowledgeDestination,
+  documents: ImportableDocument[],
+  now: number,
+  localFileIdFor: (index: number, document: ImportableDocument) => string,
+): { mappings: DingTalkDocumentMapping[]; successfulCount: number } | null {
   const nodes = findUploadDestination(destination.id)
-  if (!nodes) return
+  const user = appStore?.user
+  if (!nodes || !user) return null
+  const currentDocuments = personalDingTalkDocuments(dingTalkIdentity.value, scenario)
   const existingNames = new Set(nodes.map(node => node.name))
-  const now = Date.now()
-  const executedAt = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ')
-  const importTaskId = 'DT-' + now + '-' + (importTasks.value.length + 1)
-  const mappings: DingTalkDocumentMapping[] = payload.documents.map((document, index) => {
+  const mappings: DingTalkDocumentMapping[] = documents.map((document, index) => {
     let permission: KnowledgePermissionSnapshot
     try {
       const current = currentDocuments.find(source => source.id === document.id)
       if (!current?.exportable || !canImportDingTalkSource(current.sourceRole)) throw new Error('源文档查看或下载权限已变更')
       permission = destination.space === 'public'
-        ? initializeDingTalkPermissions(appStore.user!.displayName, current.initialPermissions)
-        : { owner: appStore.user!.displayName, members: [], roles: {}, inheritParent: false, revision: 1 }
+        ? initializeDingTalkPermissions(user.displayName, current.initialPermissions)
+        : { owner: user.displayName, members: [], roles: {}, inheritParent: false, revision: 1 }
     } catch (error) {
       return { sourceDocumentId: document.id, sourceName: sourceDocumentPath(document), localFileId: '', status: '失败', contentResult: '失败', permissionResult: '失败',
         failureReason: error instanceof Error ? error.message : '权限成员未完整获取，本次未导入，请重试。' }
     }
     const baseName = document.name + '.' + document.format.toLowerCase()
-    let name = baseName
-    let suffix = 2
-    while (existingNames.has(name)) name = document.name + '（' + suffix++ + '）.' + document.format.toLowerCase()
+    // D7：同步副本在目标位置同名一律阻断，不得自动加「（2）」后缀（修正现状）；
+    // 普通文件的同名自动重命名不在此导入分支内发生。
+    if (existingNames.has(baseName)) {
+      return { sourceDocumentId: document.id, sourceName: sourceDocumentPath(document), localFileId: '', status: '失败', contentResult: '失败', permissionResult: '失败',
+        failureReason: '目标位置已存在同名同步文档，本期不自动重命名，请更换落点或删除已有副本' }
+    }
+    const name = baseName
     existingNames.add(name)
-    const localFileId = 'dingtalk-import-' + now + '-' + (importTasks.value.length + 1) + '-' + index
-    nodes.push({ id: localFileId, name, kind: 'file', owner: appStore.user!.displayName, updatedAt: knowledgeTimestamp(), uploadedAt: knowledgeTimestamp(), format: document.format, size: '钉钉转存 · 演示', sourceDocumentId: document.id,
+    const localFileId = localFileIdFor(index, document)
+    nodes.push({ id: localFileId, name, kind: 'file', owner: user.displayName, updatedAt: knowledgeTimestamp(), uploadedAt: knowledgeTimestamp(), format: document.format, size: '钉钉转存 · 演示', sourceDocumentId: document.id,
       permission })
     return { sourceDocumentId: document.id, sourceName: sourceDocumentPath(document), localFileId, status: '成功' as const,
       sourceModifiedAt: document.updatedAt, lastSuccessfulModifiedAt: document.updatedAt, contentResult: '已更新' as const,
@@ -508,18 +553,75 @@ function completeDingTalkImport(payload: { importTaskId?: string; destinationId:
       permissionSyncedAt: destination.space === 'public' ? '刚刚' : undefined,
       permissionMemberCount: permission.members.length + 1 }
   })
-  const successfulCount = mappings.filter(mapping => mapping.status === '成功').length
+  return { mappings, successfulCount: mappings.filter(mapping => mapping.status === '成功').length }
+}
+function completeDingTalkImport(payload: { importTaskId?: string; destinationId: string; documents: ImportableDocument[]; platformUserId: string; frequency?: DingTalkSyncFrequency; schedule?: string }) {
+  if (!appStore?.user || payload.platformUserId !== appStore.user.id) return
+  const destination = writableDestinations.value.find(item => item.id === payload.destinationId)
+  if (!destination || !payload.documents.length) return
+  if (payload.importTaskId) {
+    const task = importTasks.value.find(item => item.importTaskId === payload.importTaskId)
+    if (!task) return
+    // 存量映射（status === '成功'）一律原样保留：含 D3 已停止同步与 D10 历史上未落树的映射，
+    // 编辑只刷新来源展示名，绝不去动它的当前落点与停止标记。此前失败的占位映射视作可重试追加。
+    const boundSourceIds = new Set(task.documentMappings.filter(mapping => mapping.status === '成功').map(mapping => mapping.sourceDocumentId))
+    const appended = payload.documents.filter(document => !boundSourceIds.has(document.id))
+    // 编辑态追加走与新建完全相同的同源硬阻断：同一落点已有该源文档副本时整单不落库（沿用静默阻断交互）。
+    if (appended.some(document => importedSourceIds.value[destination.id]?.includes(document.id))) return
+    const planted = plantImportedDocuments(destination, appended, Date.now(), (_index, document) => `dingtalk-import-${task.importTaskId}-${document.id}`)
+    if (!planted) return
+    // 校验全部通过后才开始写库，避免阻断时留下半截编辑。
+    // D6：编辑任务改默认落点＝复制语义。默认落点（出生地）仅决定新增文档初始位置；
+    // 存量映射原样保留（含其当前落点 currentDestinationId/Path 与停止标记）并继续被更新，
+    // 同一源文档可在两处各存一份、各自拥有独立映射。
+    task.destinationId = destination.id
+    task.destinationPath = destination.path ?? destination.name
+    task.name = payload.documents.length === 1 ? payload.documents[0]!.name : `${payload.documents[0]!.name}等${payload.documents.length}份文档`
+    // F3：调度三件套必须与新建分支一样真实落库。载荷带调度信息（导入对话框始终带）才回写，
+    // 不带调度的登记入口保持既有字段不动；enabled 只表达「是否自动同步」，
+    // 不复用「运行失败 / 等待处理」等执行态含义（与 updateDingTalkTaskSchedule 同一口径）。
+    if (payload.frequency != null) {
+      task.enabled = payload.frequency !== '不自动同步'
+      task.frequency = payload.frequency
+      task.schedule = payload.schedule
+    }
+    for (const document of payload.documents) {
+      const existing = task.documentMappings.find(mapping => mapping.sourceDocumentId === document.id && mapping.status === '成功')
+      if (existing) existing.sourceName = sourceDocumentPath(document)
+    }
+    // 追加结果进映射：新来源追加到末尾；此前的失败占位映射用本次重试结果原位替换，
+    // 保证同一来源在任务里不会既留失败记录又留新副本。
+    for (const mapping of planted.mappings) {
+      const stale = task.documentMappings.findIndex(item => item.sourceDocumentId === mapping.sourceDocumentId && item.status === '失败')
+      if (stale >= 0) task.documentMappings.splice(stale, 1, mapping)
+      else task.documentMappings.push(mapping)
+    }
+    if (planted.successfulCount) {
+      const base = items.value.find(item => item.id === (destination.parentId ?? destination.id))
+      if (base?.count !== undefined) base.count += planted.successfulCount
+    }
+    closeDingTalkImport()
+    return
+  }
+  if (payload.documents.some(document => importedSourceIds.value[destination.id]?.includes(document.id))) return
+  const now = Date.now()
+  const executedAt = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ')
+  const importTaskId = 'DT-' + now + '-' + (importTasks.value.length + 1)
+  const planted = plantImportedDocuments(destination, payload.documents, now, index => 'dingtalk-import-' + now + '-' + (importTasks.value.length + 1) + '-' + index)
+  if (!planted) return
+  const { mappings, successfulCount } = planted
   const base = items.value.find(item => item.id === (destination.parentId ?? destination.id))
   if (base?.count !== undefined) base.count += successfulCount
   const task: DingTalkImportTask = { importTaskId, recordId: 'R-' + now, executedAt, platformUserId: appStore.user.id, userAlias: appStore.user.displayName,
     name: payload.documents.length === 1 ? payload.documents[0]!.name : `${payload.documents[0]!.name}等${payload.documents.length}份文档`,
-    taskKind: 'document-import', syncMode: 'backend-managed', syncRuntime: 'prototype', enabled: frequency !== '不自动同步', frequency, schedule,
+    taskKind: 'document-import', syncMode: 'backend-managed', syncRuntime: 'prototype',
+    ...(payload.frequency != null && { enabled: payload.frequency !== '不自动同步', frequency: payload.frequency, schedule: payload.schedule }),
     referencedAgentIds: [], referenceRefreshResult: '无引用',
     destinationId: destination.id, destinationPath: destination.path ?? destination.name,
     latestSyncAt: executedAt,
     status: successfulCount === mappings.length ? '同步成功' : successfulCount ? '部分失败' : '同步失败', documentMappings: mappings }
   importTasks.value.unshift(task)
-  executionRecords.value.unshift(structuredClone(task))
+  executionRecords.value.unshift(JSON.parse(JSON.stringify(toRaw(task))) as DingTalkImportTask)
   closeDingTalkImport()
 }
 function sourceDocumentPath(document: ImportableDocument) {
@@ -762,9 +864,9 @@ function deleteKnowledge() {
       nodePath.value = nodePath.value.filter((node) => node.id !== dialogTarget.value?.id)
       if (previewNode.value?.id === dialogTarget.value.id) previewNode.value = null
     }
-    importTasks.value = importTasks.value
-      .map(task => ({ ...task, documentMappings: task.documentMappings.filter(mapping => !deletedIds.has(mapping.localFileId)) }))
-      .filter(task => task.documentMappings.length > 0 && !deletedIds.has(task.destinationId))
+    // 单删与批删收敛为同一路径（REQ-SYNC-009）：复用 composable 的映射处置逻辑——
+    // 命中副本写停止标记、任务保留不删；落点被删只记录失败不删任务（D3/D4）。
+    move.applyDeleteToMappings(deletedIds)
   }
   closeDialog()
 }
@@ -916,6 +1018,7 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
   }
   closeDialog()
 }
+defineExpose({ importTasks })
 </script>
 
 <template>
@@ -1014,11 +1117,11 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
 
         <div v-if="!accessOpen && !recordsOpen" class="knowledge-query-bar" data-testid="knowledge-query-bar">
           <label class="knowledge-query-input"><Search :size="15" /><input v-model="query" aria-label="搜索当前知识列表" :placeholder="selected ? '搜索当前目录名称' : '搜索知识库名称'" /></label>
-          <DateRangeFilter v-model="timeFilter" v-model:range="customRange" :label="selected ? '上传时间' : '创建时间'" />
+          <DateRangeFilter v-model="customRange" :label="selected ? '上传时间' : '创建时间'" />
           <span class="knowledge-query-count">{{ selected ? filteredNodes.length : visibleItems.length }} 项</span>
           <button v-if="listFiltered" type="button" aria-label="重置知识列表筛选" @click="resetListFilters">重置筛选</button>
         </div>
-        <KnowledgeAccessPanel v-if="(accessOpen && canManageKnowledgeAccess) || recordsOpen" :can-manage="accessOpen && canManageKnowledgeAccess" :viewer-user-id="appStore?.user?.id" :destinations="writableDestinations" :records="visibleImportTasks" :execution-records="visibleExecutionRecords" :agent-reference-options="agentReferenceOptions" @execute-task="executeDingTalkTask" @edit-task="openDingTalkTaskEditor" @toggle-task="toggleDingTalkTask" @delete-task="deleteDingTalkTask" />
+        <KnowledgeAccessPanel v-if="(accessOpen && canManageKnowledgeAccess) || recordsOpen" :can-manage="accessOpen && canManageKnowledgeAccess" :viewer-user-id="appStore?.user?.id" :destinations="writableDestinations" :records="visibleImportTasks" :execution-records="visibleExecutionRecords" :agent-reference-options="agentReferenceOptions" @execute-task="executeDingTalkTask" @edit-task="openDingTalkTaskEditor" @toggle-task="toggleDingTalkTask" @delete-task="deleteDingTalkTask" @resync-document="resyncDocument" />
         <KnowledgeTable v-else
           :items="visibleItems"
           :detail="selected"
@@ -1061,7 +1164,7 @@ function savePermission(payload: KnowledgePermissionSnapshot & { resourceId: str
       </aside>
     </div>
 
-    <DingTalkDocumentImport v-if="personalImportOpen && canImportDingTalk" :key="`${dingTalkIdentity.platformUserId}:${editingImportTask?.importTaskId ?? 'new'}`" :identity="dingTalkIdentity" :space="activeSpace" :destinations="writableDestinations" :existing-source-ids="importedSourceIds" :default-destination-id="currentDestinationId" :initial-task="editingImportTask ?? undefined" :application-available="!['credentials-expired', 'permission-denied', 'unknown', 'disconnected'].includes(scenario)" @close="closeDingTalkImport" @authorize="authorizeCurrentDingTalkIdentity" @complete="completeDingTalkImport" @failed="completeDingTalkImport" />
+    <DingTalkDocumentImport v-if="personalImportOpen && canImportDingTalk" :key="`${dingTalkIdentity.platformUserId}:${editingImportTask?.importTaskId ?? 'new'}`" :identity="dingTalkIdentity" :space="activeSpace" :destinations="writableDestinations" :existing-source-ids="importedSourceIds" :existing-kb-source-ids="importedKbSourceIds" :default-destination-id="currentDestinationId" :initial-task="editingImportTask ?? undefined" :application-available="!['credentials-expired', 'permission-denied', 'unknown', 'disconnected'].includes(scenario)" @close="closeDingTalkImport" @authorize="authorizeCurrentDingTalkIdentity" @complete="completeDingTalkImport" @failed="completeDingTalkImport" />
     <KnowledgeDialogs
       :kind="dialog"
       :target="dialogTarget"

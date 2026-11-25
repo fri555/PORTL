@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ArrowLeft, Download, FileSpreadsheet, FileText, FileWarning, Presentation, X } from 'lucide-vue-next'
 import { useProjectsStore, type ArtifactFile, type ArtifactKind } from '@/stores/projects'
 import { brandDailyReportHtml } from '@/utils/artifactReportHtml'
+import { KNOWLEDGE_REF_INVALID_LABEL, knowledgeRefStatus, readKnowledgeSnapshot } from '@/utils/prototypeKnowledgeRef'
 
 const props = defineProps<{ sessionId: string }>()
 const emit = defineEmits<{ close: []; 'preview-change': [previewing: boolean] }>()
@@ -31,6 +32,8 @@ const previewHtml = computed(() => {
 })
 
 function openFile(file: ArtifactFile) {
+  // 来源已失效：不进入预览，只在列表下方提示，条目本身仍然保留在资源池中。
+  if (isInvalidKnowledgeRef(file)) { notice.value = `${file.name}：${KNOWLEDGE_REF_INVALID_LABEL}`; return }
   if (!tabs.value.some(item => item.id === file.id)) tabs.value = [...tabs.value, file]
   activeTabId.value = file.id
   view.value = 'preview'
@@ -49,6 +52,18 @@ function closeTab(id: string) {
   }
 }
 function backToList() { view.value = 'list' }
+
+/*
+ * B4：资源池里的知识库引用失效后条目保留，但不可打开。
+ * 失效判定只读回知识中心，不在产物栏另存一份状态或落点。
+ */
+const knowledgeSnapshot = computed(() => {
+  void store.files
+  return readKnowledgeSnapshot()
+})
+function isInvalidKnowledgeRef(file: ArtifactFile) {
+  return knowledgeRefStatus(file, knowledgeSnapshot.value) === 'invalid'
+}
 
 function iconFor(kind: ArtifactKind) {
   if (kind === 'XLSX') return FileSpreadsheet
@@ -127,9 +142,10 @@ function download(file: ArtifactFile) {
       <section class="artifact-group">
         <h3>本项目共享文件 <em>{{ artifacts.project.length }}</em></h3>
         <p v-if="artifacts.projectName" class="artifact-group__hint">来自项目「{{ artifacts.projectName }}」，项目内其他对话也能使用</p>
-        <button v-for="file in artifacts.project" :key="file.id" class="artifact-row" type="button" @click="openFile(file)">
+        <button v-for="file in artifacts.project" :key="file.id" class="artifact-row" type="button" :disabled="isInvalidKnowledgeRef(file)" :data-testid="'artifact-project-row-' + file.id" @click="openFile(file)">
           <component :is="iconFor(file.kind)" :size="17" />
           <span><strong>{{ file.name }}</strong><small>{{ file.kind }} · {{ file.size }} · {{ file.createdAt }}</small></span>
+          <em v-if="isInvalidKnowledgeRef(file)" class="artifact-row__invalid">{{ KNOWLEDGE_REF_INVALID_LABEL }}</em>
         </button>
         <p v-if="!artifacts.project.length" class="artifact-empty">当前会话不属于项目，可在侧栏把会话移入项目后共享文件</p>
       </section>
@@ -201,6 +217,10 @@ function download(file: ArtifactFile) {
 .artifact-row strong { overflow: hidden; color: #333; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-row small { color: #9aa0a8; font-size: 10px; }
 .artifact-row__warn { flex: 0 0 14px; color: #d99a2b; }
+.artifact-row:disabled { opacity: 0.6; cursor: not-allowed; }
+.artifact-row:disabled:hover { background: transparent; }
+.artifact-row:disabled strong { color: #8a9099; }
+.artifact-row__invalid { flex: 0 0 auto; padding: 1px 6px; border: 1px solid #f0d7d5; border-radius: 5px; background: #fdf2f1; color: #b4453f; font-size: 10px; font-style: normal; }
 .artifact-empty { margin: 12px 0; color: #a0a5ad; font-size: 11px; line-height: 18px; }
 .artifact-panel__preview { display: flex; flex-direction: column; padding: 0; }
 .artifact-preview__frame { flex: 1; min-height: 320px; width: 100%; border: 0; border-radius: 0; background: #f5f7fb; }

@@ -7,8 +7,10 @@ export const dingTalkImportTaskFixtures: DingTalkImportTask[] = [
     destinationId: 'policy-hr', destinationPath: '集团制度知识库 / 人事制度',
     frequency: '每天', schedule: '00:00', latestSyncAt: '2026-10-12 09:18', executedAt: '2026-10-12 00:00', status: '同步成功',
     documentMappings: [
-      { sourceDocumentId: 'onboarding', sourceName: '集团制度知识库 / 人事制度 / 新员工入职指南', localFileId: 'policy-import-onboarding', status: '成功', sourceModifiedAt: '2026-10-12 08:30', lastSuccessfulModifiedAt: '2026-10-12 08:30', contentResult: '未变化', permissionResult: '后续不更新', permissionSyncedAt: '2026-10-12 09:18', permissionMemberCount: 12 },
-      { sourceDocumentId: 'attendance', sourceName: '集团制度知识库 / 人事制度 / 考勤与休假制度', localFileId: 'policy-import-attendance', status: '成功', sourceModifiedAt: '2026-10-11 18:20', lastSuccessfulModifiedAt: '2026-10-11 18:20', contentResult: '已更新', permissionResult: '后续不更新', permissionSyncedAt: '2026-10-12 09:18', permissionMemberCount: 6 },
+      // 合法新落点（D1）：库根「集团制度知识库」下的一层文件夹「人事制度」，与知识树位置一致；
+      // 当前落点由每份映射独立记录（不变式），此处等于任务默认落点即尚未被移动。
+      { sourceDocumentId: 'onboarding', sourceName: '集团制度知识库 / 人事制度 / 新员工入职指南', localFileId: 'policy-import-onboarding', status: '成功', currentDestinationId: 'policy-hr', currentDestinationPath: '集团制度知识库 / 人事制度', sourceModifiedAt: '2026-10-12 08:30', lastSuccessfulModifiedAt: '2026-10-12 08:30', contentResult: '未变化', permissionResult: '后续不更新', permissionSyncedAt: '2026-10-12 09:18', permissionMemberCount: 12 },
+      { sourceDocumentId: 'attendance', sourceName: '集团制度知识库 / 人事制度 / 考勤与休假制度', localFileId: 'policy-import-attendance', status: '成功', currentDestinationId: 'policy-hr', currentDestinationPath: '集团制度知识库 / 人事制度', sourceModifiedAt: '2026-10-11 18:20', lastSuccessfulModifiedAt: '2026-10-11 18:20', contentResult: '已更新', permissionResult: '后续不更新', permissionSyncedAt: '2026-10-12 09:18', permissionMemberCount: 6 },
     ],
   },
   {
@@ -60,8 +62,12 @@ export const dingTalkImportTaskFixtures: DingTalkImportTask[] = [
     destinationId: 'training-kb', destinationPath: '培训资料中心',
     frequency: '不自动同步', schedule: '—', latestSyncAt: '2026-10-06 14:20', executedAt: '2026-10-06 14:20', status: '同步成功',
     documentMappings: [
-      { sourceDocumentId: 'demo-training-new', sourceName: '培训中心 / 新人培训课件', localFileId: 'training-import-new', status: '成功' },
-      { sourceDocumentId: 'demo-training-adv', sourceName: '培训中心 / 进阶技能培训', localFileId: 'training-import-adv', status: '成功' },
+      // 演示「已停止同步」出路（D3）：本地副本被删除后写停止标记、保留最近成功内容，
+      // 调度一律跳过且不再重建；任务详情据此显示「1 篇已停止同步」并给出「重新同步此文档」。
+      { sourceDocumentId: 'demo-training-new', sourceName: '培训中心 / 新人培训课件', localFileId: 'training-import-new', status: '成功', contentResult: '已更新', currentDestinationId: 'training-kb', currentDestinationPath: '培训资料中心 / 课件归档', syncStoppedAt: '2026-10-06 15:00', unboundReason: 'local_deleted', lastSuccessfulModifiedAt: '2026-10-06 14:20' },
+      // 演示「存量历史位置」（D10 不追溯）：历史上已按旧规则移到二层以下，按映射当前落点继续读写，
+      // 不迁移、不锁定只读；对再次移动仍受 D1 约束。与上一条构成「已分布至 2 个位置」样例。
+      { sourceDocumentId: 'demo-training-adv', sourceName: '培训中心 / 进阶技能培训', localFileId: 'training-import-adv', status: '成功', contentResult: '已更新', currentDestinationPath: '培训资料中心 / 历史归档 / 旧课件层', lastSuccessfulModifiedAt: '2026-10-06 14:20' },
     ],
   },
 ]

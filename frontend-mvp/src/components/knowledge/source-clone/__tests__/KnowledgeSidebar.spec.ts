@@ -91,7 +91,7 @@ describe('KnowledgeSidebar node actions', () => {
       await wrapper.get('button[aria-label="展开集团知识库"]').trigger('click')
       await wrapper.get('button[aria-label="展开人事制度"]').trigger('click')
       const synced = wrapper.get('.knowledge-sidebar__row[data-node-id="file-synced"]')
-      expect(synced.get('.knowledge-sidebar__sync-mark').text()).toBe('同步')
+      expect(synced.get('.knowledge-sidebar__sync-mark').text()).toBe('钉钉')
       expect(wrapper.find('.knowledge-sidebar__row[data-node-id="file-one"] .knowledge-sidebar__sync-mark').exists()).toBe(false)
       await synced.get('.knowledge-sidebar__item').trigger('click')
       expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ kbId: 'kb-one', nodeId: 'file-synced', kind: 'file' })

@@ -107,6 +107,13 @@ describe('video capability task list', () => {
     expect(wrapper.text()).not.toContain('超时')
     wrapper.unmount()
   })
+  it('shows the complete audio video merge status set', () => {
+    const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'audio-video-merge', title: '音视频合成', processingLabel: '合成中' }, tasks: [{ ...tasks[0]!, operator: 'audio-video-merge' }] } })
+    expect(wrapper.findAll('[role="tab"]').map(node => node.text().replace(/\d+$/, ''))).toEqual([
+      '全部', '排队中', '处理中', '已完成', '失败', '超时', '已取消',
+    ])
+    wrapper.unmount()
+  })
   it('keeps new tasks in the name dialog until a nonblank name is confirmed', async () => {
     const wrapper = mount(VideoTaskList, { props: { meta, tasks: [] }, attachTo: document.body })
     await wrapper.get('[data-testid="new-task"]').trigger('click')

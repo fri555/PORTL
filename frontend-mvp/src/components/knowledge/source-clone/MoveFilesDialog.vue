@@ -29,16 +29,17 @@ const policy = ref<VisibilityPolicy>('follow')
 const duplicatePolicy = ref<DuplicatePolicy>('rename')
 const acknowledged = ref(false)
 
-/** 只列本人有写入权、且不是选中文件夹自身/子文件夹的位置 */
-const availableTargets = computed(() =>
-  props.targets.filter((target) => target.writable && !props.forbiddenIds.has(target.id)),
-)
+/** D1：目标树已由 moveTargets 限定为与选中项同库；这里展示全部节点，
+ * 仅 selectable（同库、一层、可写、非自身子树，且纯文件夹批时的文件夹目标）可点选，
+ * 更深层级与「文件夹移入文件夹」置灰不可选（F1，与执行层同源）。 */
+const availableTargets = computed(() => props.targets)
+const hasSelectableTargets = computed(() => props.targets.some((target) => target.selectable))
 const analysis = computed(() => props.analyze(targetId.value))
 const needsSecondConfirm = computed(
   () => analysis.value.crossSpace || analysis.value.independentCount > 0,
 )
 const canSubmit = computed(
-  () => Boolean(targetId.value) && (!needsSecondConfirm.value || acknowledged.value),
+  () => Boolean(targetId.value) && !analysis.value.blockedCrossKb && (!needsSecondConfirm.value || acknowledged.value),
 )
 const previewSelections = computed(() => props.selections.slice(0, 6))
 const dialogTitle = computed(() => {
@@ -52,12 +53,13 @@ function spaceLabel(space: MoveTargetOption['space']): string {
   return space === 'personal' ? '个人空间' : '公共空间'
 }
 
-function chooseTarget(id: string) {
-  targetId.value = id
+function chooseTarget(target: MoveTargetOption) {
+  if (!target.selectable) return
+  targetId.value = target.id
 }
 
 function goConfirm() {
-  if (!targetId.value) return
+  if (!targetId.value || analysis.value.blockedCrossKb) return
   acknowledged.value = false
   step.value = 'confirm'
 }
@@ -96,29 +98,38 @@ function submit() {
         <!-- 第一步：选择目标位置 -->
         <div v-if="step === 'pick'" class="move-body">
           <p class="move-section-title">选择目标位置<small>已选 {{ selections.length }} 项</small></p>
-          <div class="target-list" role="tree" aria-label="可写入的目标位置">
+          <div v-if="analysis.blockedCrossKb" class="move-warning cross-kb-block" data-testid="move-cross-kb-block">
+            <p class="warning-title"><AlertTriangle :size="16" />本期不支持跨知识库移动</p>
+            <p class="block-reason">{{ analysis.blockedCrossKbReason }}</p>
+          </div>
+          <div v-else class="target-list" role="tree" aria-label="可写入的目标位置">
             <button
               v-for="target in availableTargets"
               :key="target.id"
               type="button"
               class="target-row"
-              :class="{ 'is-active': targetId === target.id }"
+              :class="{ 'is-active': targetId === target.id, 'is-disabled': !target.selectable }"
               role="treeitem"
               :aria-selected="targetId === target.id"
+              :aria-disabled="!target.selectable"
+              :disabled="!target.selectable"
+              :data-testid="`move-target-${target.id}`"
               :style="{ paddingLeft: `${10 + target.depth * 18}px` }"
-              @click="chooseTarget(target.id)"
+              @click="chooseTarget(target)"
             >
               <Folder :size="16" class="target-icon" />
               <span class="target-name">{{ target.path }}</span>
-              <span class="space-tag" :class="target.space">{{ spaceLabel(target.space) }}</span>
+              <span v-if="!target.selectable && target.unavailableReason" class="target-reason">{{ target.unavailableReason }}</span>
+              <span v-else class="space-tag" :class="target.space">{{ spaceLabel(target.space) }}</span>
               <Check v-if="targetId === target.id" :size="15" class="target-check" />
             </button>
-            <p v-if="!availableTargets.length" class="target-empty">暂无你有写入权的目标位置</p>
+            <p v-if="!availableTargets.length" class="target-empty">同知识库内暂无可选目标位置</p>
+            <p v-else-if="!hasSelectableTargets" class="target-empty">同知识库内暂无你有写入权的一层目标位置</p>
           </div>
-          <p class="move-hint">仅显示你有写入权的位置；不能移入所选文件夹自身或其子文件夹。</p>
+          <p class="move-hint">本期仅支持移动到同一知识库的库根或一层文件夹；更深层级可见但置灰（本期不支持更深层级），且文件夹不能被移入文件夹（层级仅支持一层文件夹）。同步副本移动后仅更新当前落点，不会重新同步。</p>
           <footer class="dialog-footer">
             <button class="button secondary" type="button" @click="emit('close')">取消</button>
-            <button class="button primary" type="button" :disabled="!targetId" @click="goConfirm">下一步</button>
+            <button class="button primary" type="button" :disabled="!targetId || analysis.blockedCrossKb" @click="goConfirm">下一步</button>
           </footer>
         </div>
 
@@ -128,6 +139,7 @@ function submit() {
             <div class="summary-row"><span>本次移动</span><strong>{{ analysis.count }} 项</strong></div>
             <div class="summary-row"><span>目标位置</span><strong>{{ analysis.target?.path || '—' }}</strong></div>
             <div class="summary-row"><span>可见范围变化</span><strong>{{ analysis.visibilityChange }}</strong></div>
+            <div v-if="analysis.syncCopyCount" class="summary-row" data-testid="move-sync-impact"><span>同步落点</span><strong>{{ analysis.syncCopyCount }} 篇同步文档的当前落点将被更新（不触发重新同步，钉钉标签保留）</strong></div>
           </div>
 
           <div v-if="previewSelections.length" class="move-item-preview">
@@ -274,6 +286,24 @@ function submit() {
 }
 .target-row.is-active {
   background: #f0f5ff;
+}
+.target-row.is-disabled {
+  color: #b0b0b0;
+  cursor: not-allowed;
+}
+.target-row.is-disabled:hover {
+  background: transparent;
+}
+.target-reason {
+  flex: none;
+  color: #a8640a;
+  font-size: 11px;
+}
+.block-reason {
+  margin: 8px 0 0;
+  color: #7a622f;
+  font-size: 12px;
+  line-height: 20px;
 }
 .target-icon {
   flex: none;

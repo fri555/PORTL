@@ -13,6 +13,15 @@ describe('element replacement input and media recovery', () => {
     expect(validateElementReplacement(restored)).toEqual([])
     expect(createElementReplacementInput().prototypeDemo).toBe(true)
   })
+  it('normalizes legacy single images into ordered reference arrays', () => {
+    const restored = createElementReplacementInput({
+      groups: [{ id: 'legacy', description: '人物', reference: { id: 'legacy-image', name: '旧参考图', kind: 'image', source: 'material', url: 'https://example.com/legacy.png' } }],
+    })
+
+    expect((restored.groups[0] as any).references).toEqual([
+      expect.objectContaining({ id: 'legacy-image', name: '旧参考图', url: 'https://example.com/legacy.png' }),
+    ])
+  })
   it('starts one empty mapping and normalizes unsupported settings during recovery', () => {
     const input = createElementReplacementInput()
     expect(input.groups).toHaveLength(1)
@@ -71,6 +80,7 @@ describe('element replacement input and media recovery', () => {
     const demo = getDemoElementReplacementInput()
     expect(validateElementReplacement(demo)).toEqual([])
     demo.groups[1]!.reference = null
+    demo.groups[1]!.references = []
     expect(validateElementReplacement(demo).join(' ')).toContain('第2组')
     demo.sourceVideo!.url = 'local-video:expired'
     expect(validateElementReplacement(demo).join(' ')).toContain('源视频')
@@ -140,6 +150,30 @@ describe('element replacement input and media recovery', () => {
     input.groups.shift()
     expect(buildElementReplacementPrompt(input)).not.toContain('参考图2')
     expect(buildElementReplacementPrompt(input)).toContain(input.preservePrompt)
+  })
+  it('numbers every image in a multi-image group using the flattened submission order', () => {
+    const input = getDemoElementReplacementInput()
+    ;(input.groups[0] as any).references = [
+      { id: 'one-a', name: '人物正面', kind: 'image', source: 'url', url: 'https://example.com/one-a.png' },
+      { id: 'one-b', name: '人物侧面', kind: 'image', source: 'url', url: 'https://example.com/one-b.png' },
+    ]
+    input.groups[0]!.reference = input.groups[0]!.references[0]!
+    ;(input.groups[1] as any).references = [
+      { id: 'two-a', name: '人物二', kind: 'image', source: 'url', url: 'https://example.com/two-a.png' },
+    ]
+    input.groups[1]!.reference = input.groups[1]!.references[0]!
+
+    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[0]!.description}完整替换为参考图1、参考图2中的人物`)
+    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[1]!.description}完整替换为参考图3中的人物`)
+  })
+  it('rejects a tenth reference image across replacement groups', () => {
+    const input = getDemoElementReplacementInput()
+    input.groups = [
+      { ...input.groups[0]!, reference: null, references: Array.from({ length: 6 }, (_, index) => ({ id: `a-${index}`, name: `A${index}`, kind: 'image', source: 'url', url: `https://example.com/a-${index}.png` })) } as any,
+      { ...input.groups[1]!, reference: null, references: Array.from({ length: 4 }, (_, index) => ({ id: `b-${index}`, name: `B${index}`, kind: 'image', source: 'url', url: `https://example.com/b-${index}.png` })) } as any,
+    ]
+
+    expect(validateElementReplacement(input).join(' ')).toContain('参考图总数最多 9 张')
   })
   it('rejects unsafe and expired media URLs', () => {
     const video = getDemoElementReplacementInput().sourceVideo!

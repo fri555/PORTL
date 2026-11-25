@@ -11,7 +11,16 @@ import SourceChatHome from '@/components/chat/source-clone/SourceChatHome.vue'
 import SourceChatDetail from '@/components/chat/source-clone/SourceChatDetail.vue'
 import ProjectDetailPanel from '@/components/chat/source-clone/ProjectDetailPanel.vue'
 import ConversationSearchDialog from '@/components/chat/source-clone/ConversationSearchDialog.vue'
-import { useProjectsStore } from '@/stores/projects'
+import {
+  PROJECT_NAME_ISSUE_LABEL,
+  PROJECT_NAME_MAX_LENGTH,
+  composeSessionSystemPrompt,
+  projectNameLength,
+  useProjectsStore,
+  type ProjectNameIssue,
+} from '@/stores/projects'
+import { useAIChat } from '@/composables/useAIChat'
+import { getHistoricalExpert } from '@/utils/expertPrototypeStore'
 import { listPrototypeChatSessions, rememberPrototypeChatSession, removePrototypeChatSession, type PrototypeChatSession, type PrototypeChatMode } from '@/utils/prototypeChatStore'
 
 const route = useRoute()
@@ -32,11 +41,30 @@ const projectId = computed(() => String(route.query.project ?? ''))
 const isProjectView = computed(() => Boolean(projectId.value))
 const isDetail = computed(() => Boolean(sessionId.value))
 const projectsStore = useProjectsStore()
-const newProjectOpen = ref(false)
-const newProjectName = ref('')
+/** 新建与重命名共用一个表单弹窗：R1 的校验规则直接取 store 返回结果，视图层不重复实现。 */
+const projectFormOpen = ref(false)
+const projectFormMode = ref<'create' | 'rename'>('create')
+const projectFormId = ref('')
+const projectNameDraft = ref('')
+const projectNameTouched = ref(false)
+const projectNameChars = computed(() => projectNameLength(projectNameDraft.value))
+const projectNameIssue = computed<ProjectNameIssue | ''>(() => {
+  const check = projectsStore.validateName(projectNameDraft.value, projectFormId.value || undefined)
+  return check.ok ? '' : check.reason ?? 'empty'
+})
+const projectNameError = computed(() => (projectNameIssue.value ? PROJECT_NAME_ISSUE_LABEL[projectNameIssue.value] : ''))
+const projectFormValid = computed(() => !projectNameIssue.value)
 const assignSessionId = ref('')
 const assignProjectId = ref('')
 const deleteProjectTarget = ref('')
+/** R5 第二行的动态计数：N 或 M 为 0 时该行仍显示。 */
+const deleteProjectStats = computed(() => {
+  const project = projectsStore.projects.find(item => item.id === deleteProjectTarget.value)
+  return {
+    sessions: project?.sessionIds.length ?? 0,
+    files: deleteProjectTarget.value ? projectsStore.projectSharedFiles(deleteProjectTarget.value).length : 0,
+  }
+})
 const currentSession = ref<PrototypeChatSession | null>(null)
 const localSessions = ref(listPrototypeChatSessions())
 const currentApprovalMode = computed(() => currentSession.value?.approvalMode ?? 'default')
@@ -59,6 +87,9 @@ watch(() => [sessionId.value, route.query.agent, route.query.prompt, route.query
     timestamp: nowLabel(),
     createdLocally: false,
   })
+  // 键空间口径：提示词快照 key ＝界面会话 id（路由 /chat/:sessionId）。重新打开项目内新建的会话时，
+  // 用同一 id 找回 useAIChat 会话并置为当前，发消息路径才能继续命中快照（刷新/切换会话后不断链）。
+  if (projectsStore.sessionPromptSnapshot(sessionId.value)) useAIChat().ensureConversation(sessionId.value)
   localSessions.value = listPrototypeChatSessions()
 }, { immediate: true })
 
@@ -105,12 +136,41 @@ function newChat() {
 function openFiles() {
   router.push('/files')
 }
-function createProject() {
-  const name = newProjectName.value.trim()
-  if (!name) return
-  const project = projectsStore.createProject(name)
-  newProjectOpen.value = false
-  newProjectName.value = ''
+function openNewProject() {
+  projectFormMode.value = 'create'
+  projectFormId.value = ''
+  projectNameDraft.value = ''
+  projectNameTouched.value = false
+  projectFormOpen.value = true
+}
+function openRenameProject(id: string) {
+  const project = projectsStore.projects.find(item => item.id === id)
+  if (!project) return
+  projectFormMode.value = 'rename'
+  projectFormId.value = id
+  projectNameDraft.value = project.name
+  projectNameTouched.value = false
+  projectFormOpen.value = true
+}
+function closeProjectForm() {
+  projectFormOpen.value = false
+  projectFormId.value = ''
+  projectNameDraft.value = ''
+  projectNameTouched.value = false
+}
+function submitProjectForm() {
+  projectNameTouched.value = true
+  const name = projectNameDraft.value.trim()
+  if (projectFormMode.value === 'rename') {
+    const result = projectsStore.renameProject(projectFormId.value, name)
+    if (!result.ok) return
+    closeProjectForm()
+    return
+  }
+  const result = projectsStore.createProject(name)
+  if (!result.ok || !result.project) return
+  const project = result.project
+  closeProjectForm()
   router.push({ path: '/chat', query: { project: project.id } })
 }
 function openProject(id: string) {
@@ -128,15 +188,33 @@ function applyAssign() {
   else projectsStore.removeSessionFromProject(assignSessionId.value)
   assignSessionId.value = ''
 }
+/** R7：智能体原系统提示词的实际装配点——会话选了专家时取该专家已发布的 systemPrompt，否则回落到聊天配置里的默认系统提示词。 */
+function resolveAgentSystemPrompt(agentId: string): string {
+  const expert = agentId ? getHistoricalExpert(agentId) : null
+  return expert?.systemPrompt?.trim() || useAIChat().config.value.systemPrompt.trim()
+}
 function newSessionInProject(id: string) {
+  // 键空间唯一可信来源：sessionKey 同时作为界面会话 id（路由 /chat/:sessionId）、
+  // 提示词快照 key 与发消息一侧 useAIChat 会话 id（ensureConversation 建档），三者同值。
   const sessionKey = 'project-chat-' + Date.now().toString(36)
+  // 创建时的「选中专家」口径与首页发消息一致：专家 id 经 URL query.agent 带入（分享链接、专家入口都走这条路由）。
+  const agentId = String(route.query.agent ?? '')
   rememberPrototypeChatSession({
     id: sessionKey, prompt: '项目内新建对话', approvalMode: 'default',
-    agentId: '', mode: 'daily', timestamp: nowLabel(), createdLocally: true,
+    agentId, mode: 'daily', timestamp: nowLabel(), createdLocally: true,
   })
   projectsStore.addSessionToProject(sessionKey, id)
+  // 只给「项目内新建」的会话固化提示词快照；移入的存量会话没有快照，因此不会被追加，也无开关。
+  const projectPrompt = projectsStore.projects.find(item => item.id === id)?.systemPrompt ?? ''
+  if (projectPrompt.trim()) {
+    // 装配口径：选了专家用该专家已发布的 systemPrompt，否则用默认系统提示词，再拼项目补充段。
+    projectsStore.putSessionPromptSnapshot(sessionKey, id, composeSessionSystemPrompt(resolveAgentSystemPrompt(agentId), projectPrompt))
+    // 接通读端：项目会话创建时即以快照 key 建立 useAIChat 会话并置为当前，
+    // 发消息路径（useWorkspaceChat.handleSend / sendMessage 缺省取当前会话 id）无需外部传参就能命中。
+    useAIChat().ensureConversation(sessionKey, '项目内新建对话')
+  }
   localSessions.value = listPrototypeChatSessions()
-  router.push('/chat/' + sessionKey)
+  router.push(agentId ? { path: '/chat/' + sessionKey, query: { agent: agentId } } : '/chat/' + sessionKey)
 }
 function askDeleteProject(id: string) { deleteProjectTarget.value = id }
 function confirmDeleteProject() {
@@ -233,8 +311,10 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
       @collapse="sidebarOpen = false"
       @search="searchOpen = true"
       @new-chat="newChat"
-      @new-project="newProjectOpen = true"
+      @new-project="openNewProject"
       @open-project="openProject"
+      @rename-project="openRenameProject"
+      @delete-project="askDeleteProject"
       @assign-session="openAssign"
       @open-session="openSession"
       @open-files="openFiles"
@@ -296,13 +376,31 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
         v-if="searchOpen"
         @close="searchOpen = false"
         @open="openSearchResult"
+        @new-chat="searchOpen = false; newChat()"
       />
-      <div v-if="newProjectOpen" class="chat-dialog-overlay" @mousedown.self="newProjectOpen = false">
-        <section class="action-dialog" role="dialog" aria-modal="true" aria-label="新建项目">
-          <header><strong>新建项目</strong><button type="button" aria-label="关闭" @click="newProjectOpen = false"><X :size="18" /></button></header>
-          <label class="dialog-field"><span>项目名称</span><input v-model="newProjectName" autofocus placeholder="例如：耶运动旗舰店经营分析" aria-label="项目名称" @keyup.enter="createProject" /></label>
-          <p class="dialog-hint">一个项目可以放多个对话，这些对话共用同一批文件。</p>
-          <footer><button type="button" @click="newProjectOpen = false">取消</button><button class="primary" type="button" :disabled="!newProjectName.trim()" @click="createProject">创建</button></footer>
+      <div v-if="projectFormOpen" class="chat-dialog-overlay" @mousedown.self="closeProjectForm">
+        <section class="action-dialog" role="dialog" aria-modal="true" :aria-label="projectFormMode === 'rename' ? '重命名项目' : '新建项目'">
+          <header><strong>{{ projectFormMode === 'rename' ? '重命名项目' : '新建项目' }}</strong><button type="button" aria-label="关闭" @click="closeProjectForm"><X :size="18" /></button></header>
+          <label class="dialog-field">
+            <span>项目名称<span class="dialog-field__count" data-testid="project-name-count">{{ projectNameChars }} / {{ PROJECT_NAME_MAX_LENGTH }}</span></span>
+            <input
+              v-model="projectNameDraft"
+              autofocus
+              :maxlength="PROJECT_NAME_MAX_LENGTH"
+              placeholder="例如：耶运动旗舰店经营分析"
+              aria-label="项目名称"
+              :class="{ 'is-invalid': projectNameTouched && !projectFormValid }"
+              :aria-invalid="projectNameTouched && !projectFormValid ? 'true' : 'false'"
+              @input="projectNameTouched = true"
+              @keyup.enter="submitProjectForm"
+            />
+          </label>
+          <p v-if="projectNameTouched && projectNameError" class="dialog-error" role="alert" data-testid="project-name-error">{{ projectNameError }}</p>
+          <p v-else class="dialog-hint">{{ projectFormMode === 'rename' ? '名称在本人的项目分组内不能重复，最多 20 个字符。' : '一个项目可以放多个对话，这些对话共用同一批资源池文件。' }}</p>
+          <footer>
+            <button type="button" @click="closeProjectForm">取消</button>
+            <button class="primary" type="button" :disabled="!projectFormValid" data-testid="project-form-submit" @click="submitProjectForm">{{ projectFormMode === 'rename' ? '保存' : '创建' }}</button>
+          </footer>
         </section>
       </div>
       <div v-if="assignSessionId" class="chat-dialog-overlay" @mousedown.self="assignSessionId = ''">
@@ -316,8 +414,9 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
       <div v-if="deleteProjectTarget" class="chat-dialog-overlay" @mousedown.self="deleteProjectTarget = ''">
         <section class="action-dialog" role="alertdialog" aria-modal="true" aria-label="删除项目确认">
           <header><strong>删除项目</strong><button type="button" aria-label="关闭" @click="deleteProjectTarget = ''"><X :size="18" /></button></header>
-          <p>删除后只解除组织关系，项目内的对话和共享文件会保留。确定删除吗？</p>
-          <footer><button type="button" @click="deleteProjectTarget = ''">取消</button><button class="danger" type="button" @click="confirmDeleteProject">删除项目</button></footer>
+          <p class="dialog-danger" data-testid="delete-project-desc">删除后项目分组、项目提示词和项目资源池中的文件将被清除，项目内的对话将保留并变为未分组对话。此操作不可撤销。</p>
+          <p class="dialog-hint" data-testid="delete-project-count">本项目包含 {{ deleteProjectStats.sessions }} 个对话、{{ deleteProjectStats.files }} 个资源池文件</p>
+          <footer><button type="button" @click="deleteProjectTarget = ''">取消</button><button class="danger" type="button" data-testid="delete-project-confirm" @click="confirmDeleteProject">删除项目</button></footer>
         </section>
       </div>
       <div
@@ -589,8 +688,12 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
 }
 
 /* 项目模式弹窗 */
-.dialog-field { display: grid; gap: 6px; margin: 14px 0; }
+.dialog-field { display: grid; gap: 6px; margin: 14px 0 8px; }
 .dialog-field span { color: #8a9099; font-size: 12px; }
+.dialog-field__count { float: right; color: #a0a5ad; font-size: 11px; font-variant-numeric: tabular-nums; }
+.dialog-field input.is-invalid { border-color: #df342e; }
+.dialog-error { margin: 0 0 4px; color: #df342e; font-size: 12px; line-height: 18px; }
+.dialog-danger { margin: 18px 0 8px; color: #333; font-size: 13px; line-height: 21px; }
 .dialog-field input, .dialog-field select { box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 1px solid #dfe2e7; border-radius: 8px; color: #333; background: #fff; font-size: 13px; }
 .dialog-hint { margin: 12px 0; color: #8a9099; font-size: 12px; line-height: 19px; }
 </style>

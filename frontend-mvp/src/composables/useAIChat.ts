@@ -1,4 +1,5 @@
 import { ref, computed, watch } from 'vue'
+import { useProjectsStore } from '@/stores/projects'
 
 // ---- types ----
 export interface ThinkingStep {
@@ -127,6 +128,20 @@ function uid(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
 
+/**
+ * 会话级系统提示词解析（R7）：只有「项目内新建」的会话在创建时固化过快照，
+ * 存量会话、移入会话与非项目会话永远没有快照，返回 undefined 以保持原有装配行为。
+ * 键空间口径（本期接通）：快照 key 统一为界面会话 id（路由 /chat/:sessionId，由
+ * SourceChatView.newSessionInProject 生成）；发消息一侧的 useAIChat 会话在创建项目会话时
+ * 用 ensureConversation 以同一 id 建档，保证「会话 id＝快照 key」同一个可信来源。
+ */
+export function resolveSessionSystemPrompt(sessionId?: string): string | undefined {
+  if (!sessionId) return undefined
+  const snapshot = useProjectsStore().sessionPromptSnapshot(sessionId)
+  const prompt = snapshot?.systemPrompt?.trim()
+  return prompt ? prompt : undefined
+}
+
 // ---- singleton factory ----
 let _instance: ReturnType<typeof createAIChat> | null = null
 
@@ -178,9 +193,10 @@ function createAIChat() {
   }, { deep: true })
 
   // ---- conversation management ----
-  function createConversation(title?: string): Conversation {
+  function createConversation(title?: string, conversationId?: string): Conversation {
     const conv: Conversation = {
-      id: uid(),
+      // 键空间收敛：允许调用方指定会话 id（项目内新建会话传界面会话 id），缺省仍用 uid()。
+      id: conversationId ?? uid(),
       title: title || '新会话',
       messages: [],
       createdAt: Date.now(),
@@ -196,6 +212,20 @@ function createAIChat() {
 
   function switchConversation(id: string) {
     activeConversationId.value = id
+  }
+
+  /**
+   * 按指定 id 取用会话：不存在则以该 id 建档，并置为当前会话。
+   * 项目内新建会话用它把「useAIChat 会话 id」与「提示词快照 key（界面会话 id）」收敛为同一个值，
+   * 发消息路径不再依赖外部显式传参就能命中快照。
+   */
+  function ensureConversation(id: string, title?: string): Conversation {
+    const existing = conversations.value.find((c) => c.id === id)
+    if (existing) {
+      activeConversationId.value = id
+      return existing
+    }
+    return createConversation(title, id)
   }
 
   function deleteConversation(id: string) {
@@ -513,10 +543,16 @@ function createAIChat() {
     messages: { role: string; content: string }[],
     onChunk?: (text: string) => void,
     signal?: AbortSignal,
+    sessionSystemPrompt?: string,
   ): Promise<string> {
     const { apiKey, apiBase, model, systemPrompt, provider } = config.value
 
     if (!apiKey) throw new Error('API Key 未配置，请在设置中填写')
+
+    // 会话级提示词只作用于本次请求：项目内新建的会话带快照（已按「智能体原系统提示词 → 项目提示词」拼好），
+    // 其余会话取到 undefined 即回落到全局配置。绝不把快照写回 config.value——
+    // useAIChat 是模块级单例，任何全局改写都会泄漏到其它会话，直接违反 R7。
+    const effectiveSystemPrompt = sessionSystemPrompt?.trim() || systemPrompt
 
     const isOpenAICompat = provider === 'openai' || provider === 'openai-compatible' ||
       apiBase.includes('deepseek') || apiBase.includes('openai') ||
@@ -529,7 +565,7 @@ function createAIChat() {
       const body: Record<string, unknown> = {
         model,
         messages: [
-          ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+          ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
           ...systemMessages.map((m) => ({ role: m.role, content: m.content })),
           ...chatMessages.map((m) => ({ role: m.role, content: m.content })),
         ],
@@ -593,8 +629,8 @@ function createAIChat() {
         messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
       }
 
-      if (systemPrompt || systemMessages.length > 0) {
-        body.system = [systemPrompt, ...systemMessages.map((m) => m.content)].filter(Boolean).join('\n\n')
+      if (effectiveSystemPrompt || systemMessages.length > 0) {
+        body.system = [effectiveSystemPrompt, ...systemMessages.map((m) => m.content)].filter(Boolean).join('\n\n')
       }
 
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/messages`, {
@@ -652,6 +688,8 @@ function createAIChat() {
     attachments?: ChatAttachment[],
     options?: {
       conversationId?: string
+      /** 原型会话 id：有项目提示词快照时，本次请求按该会话装配（仅影响本次请求）。 */
+      sessionId?: string
       onThinkingStart?: () => void
       onThinkingUpdate?: (steps: ThinkingStep[]) => void
       onResponseStart?: () => void
@@ -661,6 +699,7 @@ function createAIChat() {
   ): Promise<ChatMessage> {
     const {
       conversationId,
+      sessionId,
       onThinkingStart,
       onThinkingUpdate,
       onResponseStart,
@@ -718,18 +757,23 @@ function createAIChat() {
         onResponseStart?.()
 
         const contextMessages = buildContextMessages(conv)
+        // 会话级装配：无快照的会话这里永远是 undefined，请求体与改动前逐字一致。
+        // 键空间统一后显式传入的 sessionId 仅供旧调用方覆盖；缺省回退用当前会话 id（项目会话已收敛为快照 key）。
+        const sessionSystemPrompt = resolveSessionSystemPrompt(sessionId ?? conv.id)
 
         if (onResponseChunk) {
           responseText = await callRealAPI(
             [...contextMessages, { role: 'user', content }],
             (chunk) => { onResponseChunk(chunk) },
             signal,
+            sessionSystemPrompt,
           )
         } else {
           responseText = await callRealAPI(
             [...contextMessages, { role: 'user', content }],
             undefined,
             signal,
+            sessionSystemPrompt,
           )
         }
       }
@@ -798,6 +842,7 @@ function createAIChat() {
     contextStats,
 
     createConversation,
+    ensureConversation,
     switchConversation,
     deleteConversation,
     updateConversationTitle,

@@ -89,6 +89,41 @@ describe('real element replacement API', () => {
     expect(persisted).not.toContain(key)
   })
 
+  it('flattens multi-image groups in group and image order for the 2.0 interface', async () => {
+    const upstream = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>().mockResolvedValue(pending())
+    const api = await start({ fetch: upstream })
+    const submitted = input() as any
+    submitted.groups = [
+      { description: '左边女子', references: [{ url: 'https://example.com/front.jpg' }, { url: 'https://example.com/side.jpg' }] },
+      { description: '右边男子', references: [{ url: 'https://example.com/man.jpg' }] },
+    ]
+
+    expect((await api.call('/jobs', { requestId: 'multi-image', input: submitted })).status).toBe(200)
+    const body = JSON.parse(String(upstream.mock.calls[0]![1]?.body))
+    expect(body.data.image_urls).toEqual([
+      'https://example.com/front.jpg',
+      'https://example.com/side.jpg',
+      'https://example.com/man.jpg',
+    ])
+    expect(body.data.user_prompt).toContain('左边女子完整替换为参考图1、参考图2中的人物')
+    expect(body.data.user_prompt).toContain('右边男子完整替换为参考图3中的人物')
+  })
+
+  it('rejects more than nine references before calling the provider', async () => {
+    const upstream = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+    const api = await start({ fetch: upstream })
+    const submitted = input() as any
+    submitted.groups = [
+      { description: '人物一', references: Array.from({ length: 6 }, (_, index) => ({ url: `https://example.com/a-${index}.jpg` })) },
+      { description: '人物二', references: Array.from({ length: 4 }, (_, index) => ({ url: `https://example.com/b-${index}.jpg` })) },
+    ]
+
+    const response = await api.call('/jobs', { requestId: 'too-many-images', input: submitted })
+    expect(response.status).toBe(400)
+    expect(response.data.message).toContain('参考图总数最多 9 张')
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['seedance-2.0', 'doubao-seedance-2-0-260128'],
     ['seedance-2.0-fast', 'doubao-seedance-2-0-fast-260128'],

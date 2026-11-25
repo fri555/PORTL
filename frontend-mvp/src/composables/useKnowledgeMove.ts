@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import type {
+  DingTalkImportTask,
   KnowledgeSpace,
   SourceKnowledgeBase,
   SourceKnowledgeNode,
@@ -27,6 +28,7 @@ export interface MoveSelection {
   name: string
   kind: MoveItemKind
   space: KnowledgeSpace
+  kbId: string
   kbName: string
   locationPath: string
   /** 是否取消继承、单独设过可见范围 */
@@ -43,15 +45,27 @@ export interface MoveTargetOption {
   /** 本人是否有写入权 */
   writable: boolean
   kbId: string
+  /** D1：与选中对象同库、深度≤1、非自身子树且可写时才可选；深层文件夹可见但置灰 */
+  selectable: boolean
+  /** 不可选时给用户的口径（如「本期不支持更深层级」） */
+  unavailableReason?: string
 }
 
 export interface MoveAnalysis {
   count: number
   target: MoveTargetOption | null
+  /** D1：移动永不跨库/跨空间，恒为 false，仅保留字段兼容既有二次确认逻辑 */
   crossSpace: boolean
   independentCount: number
   duplicateNames: string[]
   visibilityChange: string
+  /** D1：本批目标与选中项是否同库 */
+  sameKnowledgeBase: boolean
+  /** D1：批量跨库整体阻断 */
+  blockedCrossKb: boolean
+  blockedCrossKbReason: string
+  /** D2：本次移动将原子回写当前落点的同步副本篇数 */
+  syncCopyCount: number
 }
 
 export interface MoveRequest {
@@ -67,12 +81,33 @@ export interface MoveResult {
   reason?: string
   finalName?: string
   request: MoveRequest
+  /** D2：本次移动命中并回写了映射当前落点 */
+  syncDestinationUpdated?: boolean
+  /** D3：本次删除对命中映射写入了停止标记 */
+  mappingStopped?: boolean
+  itemKind?: MoveItemKind
+  /** 同步副本身份标识：moveOne 产出的结果恒为显式布尔（true/false）；executeDelete 不写该字段。模板判断必须用 `=== true`，不要用 `!== false`（undefined 与 false 语义一致）。 */
+  isSyncCopy?: boolean
 }
 
 export interface KnowledgeMoveOptions {
   items: Ref<SourceKnowledgeBase[]>
   /** 视图已有的 effectiveResourceRole，用来判定管理/写入权 */
   roleOf: (target: SourceKnowledgeBase | SourceKnowledgeNode) => KnowledgeRole | null
+  /** 注入后用于移动成功后原子回写映射当前落点、删除时收敛处置（REQ-SYNC D2/D3） */
+  importTasks?: Ref<DingTalkImportTask[]>
+}
+
+/**
+ * F1 同源判定（展示层 moveTargets 置灰与执行层 moveOne 阻断共用本函数，不得各写一套条件）：
+ * 层级只支持空间、知识库、一层文件夹——文件夹项一旦落入文件夹容器必然造出二层容器，
+ * 其内同步副本会掉出 documentsOf 枚举与同名阻断集，引用被误判失效且无恢复出路，
+ * 故文件夹项移入文件夹一律阻断。返回非空字符串即为失败/置灰原因，null 表示允许。
+ */
+function folderIntoFolderBlock(itemKind: MoveItemKind, targetKind: 'kb' | 'folder'): string | null {
+  return itemKind === 'folder' && targetKind === 'folder'
+    ? '本期不支持将文件夹移入文件夹，层级仅支持一层文件夹'
+    : null
 }
 
 // ─── 持久化（浏览器原型；测试环境不读写，避免污染既有用例） ──────────────────
@@ -183,7 +218,7 @@ function uniqueName(name: string, existing: Set<string>): string {
 }
 
 export function useKnowledgeMove(options: KnowledgeMoveOptions) {
-  const { items, roleOf } = options
+  const { items, roleOf, importTasks } = options
 
   // ─── 选择状态（跨位置保留本批选择，只有显式清空才重置） ────────────────────
   const selectedIds = ref<Set<string>>(new Set<string>())
@@ -281,13 +316,28 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     else items.value.splice(loc.index, 1)
   }
 
-  // ─── 目标位置树：全部知识库 + 全层级文件夹，标注写入权 ────────────────────
+  // ─── 目标位置树（D1）：仅枚举与选中对象同库的节点；库根与一层文件夹可选，
+  //     更深层文件夹保留在树中可见但置灰（unavailableReason），跨库目标不出现。
   const moveTargets = computed<MoveTargetOption[]>(() => {
+    if (crossKbBlocked.value) return []
+    const anchor = anchorKbId.value
+    if (!anchor) return []
+    const kb = items.value.find((item) => item.id === anchor)
+    if (!kb) return []
+    // F1 展示层同源置灰：本批仅含文件夹项时，文件夹目标对批内任何一项都必然失败，
+    // 用 folderIntoFolderBlock 的理由置灰；批内含有文件项时文件夹目标对其仍可选，
+    // 文件夹项由执行层同一判定函数逐项阻断，避免「能选中但必然失败」只覆盖纯文件夹批。
+    const selectedKinds = selectedTargets.value.map((item) => item.kind)
+    const folderOnly = selectedKinds.length > 0 && selectedKinds.every((kind) => kind === 'folder')
     const list: MoveTargetOption[] = []
-    const walk = (nodes: SourceKnowledgeNode[], kb: SourceKnowledgeBase, depth: number, parentPath: string) => {
+    const walk = (nodes: SourceKnowledgeNode[], depth: number, parentPath: string) => {
       for (const node of nodes) {
         if (node.kind !== 'folder') continue
         const path = `${parentPath} / ${node.name}`
+        const writable = isWritable(node)
+        const forbidden = forbiddenIds.value.has(node.id)
+        const tooDeep = depth > 1
+        const kindBlocked = folderOnly ? folderIntoFolderBlock('folder', 'folder') : null
         list.push({
           id: node.id,
           name: node.name,
@@ -295,25 +345,29 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
           space: kb.space,
           kind: 'folder',
           depth,
-          writable: isWritable(node),
+          writable,
           kbId: kb.id,
+          selectable: writable && !forbidden && !tooDeep && !kindBlocked,
+          unavailableReason: tooDeep ? '本期不支持更深层级' : forbidden ? '不能移入自身或其子文件夹' : kindBlocked || undefined,
         })
-        walk(node.children ?? [], kb, depth + 1, path)
+        walk(node.children ?? [], depth + 1, path)
       }
     }
-    for (const kb of items.value) {
-      list.push({
-        id: kb.id,
-        name: kb.name,
-        path: kb.name,
-        space: kb.space,
-        kind: 'kb',
-        depth: 0,
-        writable: isWritable(kb),
-        kbId: kb.id,
-      })
-      walk(kb.nodes ?? [], kb, 1, kb.name)
-    }
+    const kbWritable = isWritable(kb)
+    const kbForbidden = forbiddenIds.value.has(kb.id)
+    list.push({
+      id: kb.id,
+      name: kb.name,
+      path: kb.name,
+      space: kb.space,
+      kind: 'kb',
+      depth: 0,
+      writable: kbWritable,
+      kbId: kb.id,
+      selectable: kbWritable && !kbForbidden,
+      unavailableReason: kbForbidden ? '不能移入自身或其子文件夹' : undefined,
+    })
+    walk(kb.nodes ?? [], 1, kb.name)
     return list
   })
 
@@ -346,6 +400,7 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
         name: loc.name,
         kind: loc.kind,
         space: loc.space,
+        kbId: loc.kb.id,
         kbName: loc.kb.name,
         locationPath: loc.locationPath,
         independentPermission: loc.independentPermission,
@@ -354,12 +409,31 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     return list
   })
 
+  // ─── D1：本批选中项所属知识库；跨库即整体阻断 ────────────────────────────
+  const selectionKbIds = computed<Set<string>>(() => new Set(selectedTargets.value.map((item) => item.kbId)))
+  const crossKbBlocked = computed(() => selectionKbIds.value.size > 1)
+  const anchorKbId = computed<string | null>(() => {
+    const ids = [...selectionKbIds.value]
+    return ids.length === 1 ? ids[0]! : null
+  })
+
   // ─── 提交前分析（驱动确认弹窗文案与二次确认） ─────────────────────────────
   function analyzeMove(targetId: string): MoveAnalysis {
     const target = moveTargets.value.find((item) => item.id === targetId) ?? null
     const selections = selectedTargets.value
-    const crossSpace = Boolean(target && selections.some((item) => item.space !== target.space))
+    const blockedCrossKb = crossKbBlocked.value
+    const blockedCrossKbReason = blockedCrossKb
+      ? `已选中的 ${selections.length} 项分布在 ${selectionKbIds.value.size} 个知识库，本期移动不支持跨库，请分开操作`
+      : ''
+    const sameKnowledgeBase = Boolean(target) && !blockedCrossKb
+    // D1：移动恒在同一知识库内发生，不再产生跨库/跨空间变化；crossSpace 恒为 false，
+    //     二次确认改由「同库内可见范围变化」（独立权限项）驱动。
+    const crossSpace = false
     const independentCount = selections.filter((item) => item.independentPermission).length
+    const syncCopyCount = selections.reduce((total, item) => {
+      const loc = locate(item.id)
+      return total + (loc?.node?.sourceDocumentId ? 1 : 0)
+    }, 0)
     const children = targetChildren(targetId)
     const occupied = new Set(children?.map((node) => node.name) ?? [])
     const duplicateNames = selections
@@ -373,13 +447,10 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
 
     let visibilityChange = '尚未选择目标位置'
     if (target) {
-      const from = [...new Set(selections.map((item) => spaceLabel(item.space)))].join('、')
       const to = spaceLabel(target.space)
-      visibilityChange = crossSpace
-        ? `可见范围将从「${from}」调整为「${to}」`
-        : `可见范围保持在「${to}」，默认跟随目标位置`
+      visibilityChange = `可见范围保持在「${to}」，默认跟随目标位置`
     }
-    return { count: selections.length, target, crossSpace, independentCount, duplicateNames, visibilityChange }
+    return { count: selections.length, target, crossSpace, independentCount, duplicateNames, visibilityChange, sameKnowledgeBase, blockedCrossKb, blockedCrossKbReason, syncCopyCount }
   }
 
   // ─── 执行移动（剪切；逐项成功/跳过/失败，不整批回滚） ─────────────────────
@@ -397,7 +468,8 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     children: SourceKnowledgeNode[] | null,
   ): MoveResult {
     const loc = locate(id)
-    const resultBase = { id, name: loc?.name ?? id, request }
+    // isSyncCopy 恒为显式布尔：同步副本 true，其它一律 false；供下游模板 `=== true` 判据使用。
+    const resultBase = { id, name: loc?.name ?? id, request, itemKind: loc?.kind, isSyncCopy: !!loc?.node?.sourceDocumentId }
 
     if (!loc) {
       return { ...resultBase, status: 'failed', reason: '该项已不在原位置，可能已被他人移动或删除（并发冲突），请刷新后重试' }
@@ -419,18 +491,38 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     if (!target || !target.writable || !children) {
       return { ...resultBase, status: 'failed', reason: '目标位置不可写，或你的写入权限已变更' }
     }
+    // F1 执行层校验：展示层置灰不是安全边界，目标必须 selectable（与 moveTargets 同源），
+    // 深层（tooDeep）与自树（forbidden）目标在这里统一判失败且原因非空，沿用 unavailableReason。
+    if (!target.selectable) {
+      return { ...resultBase, status: 'failed', reason: target.unavailableReason || '本期不支持该目标位置' }
+    }
     if (siblings === children) {
       return { ...resultBase, status: 'skipped', reason: '已在目标位置，无需移动' }
+    }
+    // F1 同源阻断：文件夹项不得落入文件夹容器（层级只支持空间/知识库/一层文件夹）。
+    const kindBlockReason = folderIntoFolderBlock(loc.kind, target.kind)
+    if (kindBlockReason) {
+      return { ...resultBase, status: 'failed', reason: kindBlockReason }
     }
 
     const occupied = new Set(children.map((child) => child.name))
     let finalName = node.name
     if (occupied.has(finalName)) {
+      // D7：同步副本在目标位置命中同名一律阻断，不得自动加「（2）」后缀（修正现状）；
+      //     普通文件维持既有 rename/skip 语义，不改全局默认。
+      if (node.sourceDocumentId) {
+        return { ...resultBase, status: 'failed', reason: '同步副本在目标位置已存在同名文档，移动会产生重复副本，已阻断' }
+      }
       if (request.duplicatePolicy === 'skip') {
         return { ...resultBase, status: 'skipped', reason: '目标位置已存在同名项，已跳过（不覆盖）' }
       }
       finalName = uniqueName(finalName, occupied)
       occupied.add(finalName)
+    }
+
+    // D1：移动不得跨库——目标必须与源同库（防御式校验，UI 已按同库枚举目标）。
+    if (target.kbId !== loc.kb.id) {
+      return { ...resultBase, status: 'failed', reason: '本期不支持跨知识库移动，请选择同一知识库内的目标位置' }
     }
 
     // 剪切：先从原位置移除，再放入目标容器
@@ -439,11 +531,94 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     applyVisibility(node, request.policy)
     children.push(node)
 
+    // D2：剪切完成后原子回写命中映射的当前落点（同库一层内移动不触发重新同步）。
+    const syncUpdated = rewriteSyncDestinations(node, target)
+
     return {
       ...resultBase,
       status: 'success',
       ...(finalName !== resultBase.name ? { finalName } : {}),
+      ...(syncUpdated > 0 ? { syncDestinationUpdated: true } : {}),
     }
+  }
+
+  /**
+   * D2/D6/D10：移动成功后，按被移动子树的新位置原子回写命中映射的当前落点。
+   * 落点契约（types/knowledge-source.ts KnowledgeDestination）：当前落点恒为库根或一层文件夹。
+   * 文件的当前落点＝其直接容器（库根或一层文件夹）的 id 与可读路径。
+   * 未注入 importTasks 时（无同步语义的调用方）返回 0，不产生副作用。
+   */
+  function rewriteSyncDestinations(node: SourceKnowledgeNode, target: MoveTargetOption): number {
+    if (!importTasks) return 0
+    let count = 0
+    const touch = (fileId: string, destId: string, destPath: string) => {
+      for (const task of importTasks!.value) {
+        for (const mapping of task.documentMappings) {
+          if (mapping.localFileId === fileId) {
+            mapping.currentDestinationId = destId
+            mapping.currentDestinationPath = destPath
+            count += 1
+          }
+        }
+      }
+    }
+    if (node.kind === 'file') {
+      touch(node.id, target.id, target.path)
+    } else {
+      // F1：文件夹移动后只有落在库根（成为一层容器）时，其**直接子文件**才拿到合法落点；
+      // 移入文件夹（含子文件夹内文件的场景）落点不可得——保持映射原值，
+      // 既不写 depth>1 的容器 id，也不伪造三段路径。
+      if (target.kind !== 'kb') return 0
+      for (const child of node.children ?? []) {
+        if (child.kind === 'file') touch(child.id, node.id, `${target.path} / ${node.name}`)
+      }
+    }
+    return count
+  }
+
+  /** 收集一次删除涉及的资源 id（自身及全部后代），用于映射处置匹配。 */
+  function collectIds(loc: LocatedItem): Set<string> {
+    const ids = new Set<string>()
+    if (loc.base) {
+      ids.add(loc.base.id)
+      const walk = (nodes: SourceKnowledgeNode[]) => {
+        for (const node of nodes) { ids.add(node.id); node.children && walk(node.children) }
+      }
+      walk(loc.base.nodes ?? [])
+    } else if (loc.node) {
+      const walk = (node: SourceKnowledgeNode) => { ids.add(node.id); node.children?.forEach(walk) }
+      walk(loc.node)
+    }
+    return ids
+  }
+
+  /**
+   * 单删与批删收敛为同一路径（REQ-SYNC-009）：对命中删除集合的映射写停止标记，
+   * 任务一律保留、绝不连带删除；落点（任务默认落点）被删除时记录失败但不删任务（D4）。
+   * F1：返回 stoppedIds（实际被写停止标记的 localFileId 集合）供调用方逐项判定；
+   * 批级 stopped 仅是计数，不得据它给每条成功行挂「同步已停止」。
+   */
+  function applyDeleteToMappings(deletedIds: Set<string>): { stopped: number; destinationMissing: number; stoppedIds: Set<string> } {
+    if (!importTasks) return { stopped: 0, destinationMissing: 0, stoppedIds: new Set<string>() }
+    let stopped = 0
+    let destinationMissing = 0
+    const stoppedIds = new Set<string>()
+    const now = new Date().toISOString()
+    for (const task of importTasks.value) {
+      if (deletedIds.has(task.destinationId)) {
+        task.failureReason = task.failureReason || '落点已被删除，本期不自动迁移任务'
+        destinationMissing += 1
+      }
+      for (const mapping of task.documentMappings) {
+        if (deletedIds.has(mapping.localFileId) && !mapping.syncStoppedAt) {
+          mapping.syncStoppedAt = now
+          mapping.unboundReason = 'local_deleted'
+          stopped += 1
+          stoppedIds.add(mapping.localFileId)
+        }
+      }
+    }
+    return { stopped, destinationMissing, stoppedIds }
   }
 
   function executeMove(request: MoveRequest, onlyIds?: string[]): MoveResult[] {
@@ -463,6 +638,10 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     const ids = onlyIds ?? [...selectedIds.value]
     const request: MoveRequest = { targetId: '', policy: 'keep', duplicatePolicy: 'skip' }
     const results: MoveResult[] = []
+    // 单删与批删收敛为同一路径（REQ-SYNC-009）：先收集成功删除的资源子树 id，
+    // 删除完成后统一交给 applyDeleteToMappings 处置映射（写停止标记、任务保留、
+    // 落点被删只记录失败不删任务）。
+    const deletedIds = new Set<string>()
     for (const id of ids) {
       const loc = locate(id)
       const name = loc?.name ?? id
@@ -475,8 +654,15 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
         results.push({ id, name, status: 'failed', reason: '你对该资源没有管理权限，无法删除', request })
         continue
       }
+      collectIds(loc).forEach((deleted) => deletedIds.add(deleted))
       removeLocated(loc)
       results.push({ id, name, status: 'success', request })
+    }
+    const { stoppedIds } = applyDeleteToMappings(deletedIds)
+    // F1：逐项判定——仅当本条成功项的 id 恰是被写停止标记映射的 localFileId 才挂
+    // 「同步已停止」；不再用批级 stopped > 0 给整批成功行误挂标签。
+    for (const result of results) {
+      if (result.status === 'success' && stoppedIds.has(result.id)) result.mappingStopped = true
     }
     persist()
     return results
@@ -501,6 +687,7 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     analyzeMove,
     executeMove,
     executeDelete,
+    applyDeleteToMappings,
     persist,
   }
 }

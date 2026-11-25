@@ -38,11 +38,27 @@ export async function checkDingTalkDocumentUpdate(
   gateway: DingTalkSyncGateway,
 ): Promise<{ mapping: DingTalkDocumentMapping; file: SourceKnowledgeNode }> {
   const { mapping, file, agents, checkedAt } = input
+  // Gate 1 (D3): a mapping carrying a stop marker is skipped entirely — the
+  // scheduler never re-reads the source nor overwrites the local content.
+  if (mapping.syncStoppedAt) return { file, mapping: { ...mapping } }
+  // Gate 2 (D4/D5/D8): a detached mapping fails without touching local content.
+  if (mapping.unboundReason) {
+    const reason = mapping.unboundReason === 'source_inaccessible' ? '来源已失效'
+      : mapping.unboundReason === 'task_deleted' ? '来源任务已删除，本地文件已解除关联'
+        : mapping.unboundReason === 'destination_missing' ? '落点已被删除，本期不自动迁移任务'
+          : '本地副本已删除，同步已停止'
+    return { file, mapping: { ...mapping, status: '失败', contentResult: '失败', failureReason: reason, referenceRefreshResult: mapping.referencedAgentIds?.length ? '未变化' : '无引用' } }
+  }
   const referencedAgentIds = [...new Set(agents.filter(agent => agent.documentIds.includes(file.id)).map(agent => agent.id))]
   const next: DingTalkDocumentMapping = { ...mapping, referencedAgentIds, permissionResult: '后续不更新' }
   let refreshing = false
   try {
-    if (file.id !== mapping.localFileId || file.sourceDocumentId !== mapping.sourceDocumentId) throw new Error('知识文件不存在或来源已变更')
+    // The caller resolves `file` at the mapping's current landing place (not the
+    // task default destination), so content is written where the copy actually lives.
+    if (file.id !== mapping.localFileId || file.sourceDocumentId !== mapping.sourceDocumentId) {
+      return { file, mapping: { ...next, status: '失败', contentResult: '失败', failureReason: '来源已失效', unboundReason: 'source_inaccessible',
+        referenceRefreshResult: referencedAgentIds.length ? '未变化' : '无引用' } }
+    }
     const metadata = await gateway.readMetadata(mapping.sourceDocumentId)
     next.sourceModifiedAt = metadata.modifiedAt
     if (metadata.modifiedAt && metadata.modifiedAt === mapping.lastSuccessfulModifiedAt) {

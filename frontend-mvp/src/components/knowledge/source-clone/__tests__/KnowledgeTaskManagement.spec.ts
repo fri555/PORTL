@@ -112,14 +112,14 @@ describe('DingTalk sync task management', () => {
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await wrapper.get('[aria-label="查看同步记录R1"]').trigger('click')
     expect(wrapper.get('[data-testid="dingtalk-sync-detail"]').findAll('th').map(cell => cell.text())).toEqual([
-      '来源文档', '源更新时间', '同步状态', '失败原因',
+      '来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置', '已停止同步', '操作',
     ])
 
     const ordinary = createPanel({ canManage: false, records: [], executionRecords: [baseTask] })
     await ordinary.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await ordinary.get('[aria-label="查看同步记录R1"]').trigger('click')
     expect(ordinary.get('[data-testid="dingtalk-sync-detail"]').findAll('th').map(cell => cell.text())).toEqual([
-      '来源文档', '源更新时间', '同步状态', '失败原因',
+      '来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置', '已停止同步', '操作',
     ])
   })
 

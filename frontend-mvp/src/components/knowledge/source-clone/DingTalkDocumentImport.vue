@@ -7,6 +7,7 @@ import type { DingTalkImportTask, DingTalkSyncFrequency, KnowledgeDestination, K
 import { canImportDingTalkSource, initializeDingTalkPermissions } from '@/utils/dingtalkPermissionInitialization'
 import { documents as documentHierarchy, myDocuments, getPrototypeScenario, personalDingTalkDocuments, type BoundDingTalkIdentity, type ImportableDocument } from './dingtalkPrototype'
 
+type ImportedSoftHint = { sourceDocumentId: string; taskName: string; path: string }
 type ImportAttempt = { importTaskId?: string; destinationId: string; documents: ImportableDocument[]; platformUserId: string; frequency: DingTalkSyncFrequency; schedule: string }
 const props = withDefaults(defineProps<{
   identity: BoundDingTalkIdentity
@@ -15,8 +16,10 @@ const props = withDefaults(defineProps<{
   applicationAvailable?: boolean
   defaultDestinationId?: string
   existingSourceIds?: Record<string, string[]>
+  /** D7 软提示集：同库其它位置已同步的源文档（命中需勾选确认，非硬阻断） */
+  existingKbSourceIds?: Record<string, ImportedSoftHint[]>
   initialTask?: DingTalkImportTask
-}>(), { applicationAvailable: true, defaultDestinationId: '', space: 'public', initialTask: undefined })
+}>(), { applicationAvailable: true, defaultDestinationId: '', space: 'public', initialTask: undefined, existingKbSourceIds: undefined })
 const emit = defineEmits<{ close: []; authorize: []; complete: [record: ImportAttempt]; failed: [record: ImportAttempt] }>()
 const scenario = getPrototypeScenario()
 const destination = ref(props.initialTask?.destinationId ?? props.defaultDestinationId)
@@ -134,9 +137,18 @@ const unsupportedCount = computed(() => selectedDocuments.value.filter(item => !
 const skippedGroupCount = computed(() => publicDestination.value ? selectedDocuments.value.reduce((count, document) => count + (document.initialPermissions?.grants.filter(grant => grant.kind === 'group').length ?? 0), 0) : 0)
 const initialSourceIds = computed(() => new Set(props.initialTask?.documentMappings.map(item => item.sourceDocumentId) ?? []))
 const duplicateIds = computed(() => selectedDocuments.value.filter(item => !initialSourceIds.value.has(item.id) && props.existingSourceIds?.[destination.value]?.includes(item.id)).map(item => item.id))
+// D7 软提示：同一知识库其它位置（非当前目标父节点）已存该源文档→黄色提示 + 勾选确认。
+const destinationKbId = computed(() => { const item = props.destinations.find(dest => dest.id === destination.value); return item?.parentId ?? item?.id ?? '' })
+const softHints = computed<ImportedSoftHint[]>(() => {
+  const kbHints = props.existingKbSourceIds?.[destinationKbId.value] ?? []
+  const hardIds = props.existingSourceIds?.[destination.value] ?? []
+  return kbHints.filter(hint => selectedDocuments.value.some(doc => doc.id === hint.sourceDocumentId) && !initialSourceIds.value.has(hint.sourceDocumentId) && !hardIds.includes(hint.sourceDocumentId))
+})
+const softConfirmed = ref(false)
+watch(destination, () => { softConfirmed.value = false })
 const ready = computed(() => props.applicationAvailable && props.identity.status === 'bound')
 const validSchedule = computed(() => frequency.value === '不自动同步' || /^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.value))
-const canImport = computed(() => ready.value && props.destinations.some(item => item.id === destination.value) && selectedDocuments.value.length > 0 && selectedDocuments.value.length <= MAX_IMPORT_DOCUMENTS && !unsupportedCount.value && !duplicateIds.value.length && validSchedule.value && !importing.value)
+const canImport = computed(() => ready.value && props.destinations.some(item => item.id === destination.value) && selectedDocuments.value.length > 0 && selectedDocuments.value.length <= MAX_IMPORT_DOCUMENTS && !unsupportedCount.value && !duplicateIds.value.length && validSchedule.value && !importing.value && (softHints.value.length === 0 || softConfirmed.value))
 watch(() => props.defaultDestinationId, id => { if (!editing.value && id && props.destinations.some(item => item.id === id)) destination.value = id })
 watch(() => props.destinations, () => { if (!props.destinations.some(item => item.id === destination.value)) destination.value = '' }, { deep: true })
 watch(() => props.initialTask, task => { destination.value = task?.destinationId ?? props.defaultDestinationId; selectedIds.value = task?.documentMappings.map(item => item.sourceDocumentId) ?? []; hydrateSchedule(task) }, { deep: true })
@@ -204,7 +216,12 @@ function runImport() {
     </section>
     <p v-if="skippedGroupCount" class="inline-warning" data-testid="dingtalk-group-skipped"><AlertTriangle :size="15"/>群授权暂未导入（{{ skippedGroupCount }} 项）。</p>
     <p v-if="unsupportedCount" class="inline-warning"><AlertTriangle :size="15"/>有 {{ unsupportedCount }} 个文件格式暂不支持，请移除后导入。</p>
-    <p v-if="duplicateIds.length" class="inline-warning"><AlertTriangle :size="15"/>当前知识库已存在同份文档，请移除重复项。</p>
+    <p v-if="duplicateIds.length" class="inline-warning"><AlertTriangle :size="15"/>目标位置已存在同份同步文档，已阻断重复导入，请移除重复项或更换落点。</p>
+        <div v-if="softHints.length" class="inline-warning" data-testid="dingtalk-soft-duplicate">
+          <AlertTriangle :size="15" />
+          <span>该文档已由任务「{{ softHints[0]!.taskName }}」同步至〈{{ softHints[0]!.path }}〉，继续将产生第二份副本。</span>
+          <label class="dingtalk-soft-confirm"><input v-model="softConfirmed" type="checkbox" aria-label="确认产生第二份副本" />我了解这将产生第二份副本，并拥有各自独立的同步映射</label>
+        </div>
     <p v-if="error" class="inline-warning"><AlertTriangle :size="15"/>{{ error }}</p>
   </div>
   <template #footer><ElButton @click="emit('close')">取消</ElButton><ElButton data-testid="submit-import" type="primary" :disabled="!canImport" :loading="importing" @click="submit">{{ editing ? '保存' : '确定' }}</ElButton></template>
