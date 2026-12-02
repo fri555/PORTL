@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
-import { ADOPTION_COMMENT_LIMIT, REJECT_REASON_OPTIONS } from '@/types/adoption-review'
+import { ADOPTION_COMMENT_LIMIT, OTHER_REASON_OPTION, REJECT_REASON_OPTIONS } from '@/types/adoption-review'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -18,11 +18,16 @@ const reasonCodes = ref<string[]>([])
 const otherText = ref('')
 const dialog = ref<HTMLElement | null>(null)
 const tip = ref<{ text: string; left: number; top: number; below: boolean } | null>(null)
+const allOptions = computed(() => {
+  const options = [...props.options]
+  if (!options.some(option => option.code === OTHER_REASON_OPTION.code)) options.push(OTHER_REASON_OPTION)
+  return options
+})
 
 watch(() => props.open, async open => {
   tip.value = null
   if (!open) return
-  reasonCodes.value = [...(props.initialReasonCodes ?? [])].filter(code => code !== 'other')
+  reasonCodes.value = [...(props.initialReasonCodes ?? [])]
   otherText.value = props.initialCustomReason ?? ''
   await nextTick()
   dialog.value?.focus()
@@ -44,9 +49,6 @@ function showTip(option: { description?: string }, event: Event) {
   }
 }
 function hideTip() { tip.value = null }
-function onOtherInput() {
-  if (otherText.value.trim()) reasonCodes.value = []
-}
 function submit() {
   emit('submit', { reasonCodes: reasonCodes.value, customReason: otherText.value.trim() })
 }
@@ -76,7 +78,7 @@ function close() { emit('cancel') }
 
       <div class="reason-dialog__chips" role="group" aria-label="具体原因">
         <button
-          v-for="option in props.options"
+          v-for="option in allOptions"
           :key="option.code"
           type="button"
           :aria-pressed="reasonCodes.includes(option.code)"
@@ -107,14 +109,13 @@ function close() { emit('cancel') }
       </div>
 
       <label class="reason-dialog__comment">
-        <span>其他</span>
+        <span>补充说明</span>
         <textarea
           v-model="otherText"
           data-testid="adoption-comment"
           :maxlength="ADOPTION_COMMENT_LIMIT"
           rows="4"
-          placeholder="选项未覆盖的问题可在此填写"
-          @input="onOtherInput"
+          placeholder="可补充说明具体问题（选填）"
           @focus="hideTip"
         />
       </label>

@@ -211,6 +211,17 @@ onBeforeUnmount(() => { window.removeEventListener('click', closeVersionOnOutsid
       <button class="replacement-result__retry" data-testid="replacement-result-retry" type="button" @click="startRetry"><RotateCcw :size="14" /><span>编辑重试</span></button>
     </div>
 
+    <AdoptionReviewBar
+      v-if="resultUrl"
+      capability="element-replace"
+      :task-id="reviewTarget.taskId"
+      :version-id="reviewTarget.versionId"
+      :version-label="reviewTarget.versionLabel"
+      :video-url="resultUrl"
+      :config-snapshot="reviewConfigSnapshot"
+      :reason-options="ELEMENT_REJECT_REASON_OPTIONS"
+    />
+
     <div class="replacement-result__players">
       <article class="comparison-card">
         <header><h2>原始视频</h2></header>
@@ -228,17 +239,6 @@ onBeforeUnmount(() => { window.removeEventListener('click', closeVersionOnOutsid
         </div>
       </article>
     </div>
-
-    <AdoptionReviewBar
-      v-if="resultUrl"
-      capability="element-replace"
-      :task-id="reviewTarget.taskId"
-      :version-id="reviewTarget.versionId"
-      :version-label="reviewTarget.versionLabel"
-      :video-url="resultUrl"
-      :config-snapshot="reviewConfigSnapshot"
-      :reason-options="ELEMENT_REJECT_REASON_OPTIONS"
-    />
 
     <div class="replacement-output" data-production-testid="output-address">
       <label for="replacement-output-address">输出地址</label>

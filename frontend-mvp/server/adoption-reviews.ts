@@ -109,7 +109,7 @@ function reviewFromRow(row: Row): AdoptionReviewRecord {
     versionId: row.version_id ? String(row.version_id) : undefined,
     versionLabel: row.version_label ? String(row.version_label) : undefined,
     rating: row.rating as AdoptionReviewRecord['rating'],
-    reasonCodes: String(row.reason_code ?? '').split(',').filter(code => code && code !== 'other'),
+    reasonCodes: String(row.reason_code ?? '').split(',').filter(code => !!code),
     reasonLabel: String(row.reason_label ?? ''), customReason: String(row.custom_reason ?? ''),
     comment: String(row.comment ?? ''), videoUrl: String(row.video_url ?? ''),
     source: row.source as AdoptionReviewRecord['source'], reviewerId: String(row.reviewer_id),

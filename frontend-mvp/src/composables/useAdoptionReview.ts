@@ -3,6 +3,7 @@ import { mockUser } from '@/mock/user'
 import {
   ADOPTION_COMMENT_LIMIT,
   ELEMENT_REJECT_REASON_OPTIONS,
+  OTHER_REASON_OPTION,
   REJECT_REASON_OPTIONS,
   type AdoptionBehaviorRecord,
   type AdoptionBehaviorType,
@@ -33,6 +34,7 @@ export function adoptionTargetKey(target: AdoptionTarget): string {
   return [target.capability, target.taskId, target.shotId ?? '', target.versionId ?? ''].join('|')
 }
 export function rejectReasonLabel(code: string, capability?: AdoptionCapability): string {
+  if (code === OTHER_REASON_OPTION.code) return OTHER_REASON_OPTION.label
   const options = capability === 'element-replace'
     ? [...ELEMENT_REJECT_REASON_OPTIONS, ...REJECT_REASON_OPTIONS]
     : [...REJECT_REASON_OPTIONS, ...ELEMENT_REJECT_REASON_OPTIONS]
@@ -45,7 +47,7 @@ function normalizeReview(item: AdoptionReviewRecord): AdoptionReviewRecord {
     : typeof legacyCode === 'string' && legacyCode ? legacyCode.split(',') : []
   return {
     ...item,
-    reasonCodes: codes.filter(code => typeof code === 'string' && code && code !== 'other'),
+    reasonCodes: codes.filter(code => typeof code === 'string' && !!code),
     reasonLabel: typeof item.reasonLabel === 'string' ? item.reasonLabel : '',
     customReason: typeof item.customReason === 'string' ? item.customReason : '',
     comment: typeof item.comment === 'string' ? item.comment : '',
@@ -155,7 +157,7 @@ export function getMyAdoptionReview(target: AdoptionTarget): AdoptionReviewRecor
 export function saveAdoptionReview(input: AdoptionReviewInput): AdoptionReviewRecord {
   const rejected = input.rating === 'reject'
   const reasonCodes = rejected
-    ? [...new Set(Array.isArray(input.reasonCodes) ? input.reasonCodes : [])].filter(code => !!rejectReasonLabel(code, input.target.capability))
+    ? [...new Set(Array.isArray(input.reasonCodes) ? input.reasonCodes : [])].filter(code => code === OTHER_REASON_OPTION.code || !!rejectReasonLabel(code, input.target.capability))
     : []
   const customReason = rejected && typeof input.customReason === 'string'
     ? input.customReason.trim().slice(0, ADOPTION_COMMENT_LIMIT) : ''

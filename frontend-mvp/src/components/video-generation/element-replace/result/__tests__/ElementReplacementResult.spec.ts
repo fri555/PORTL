@@ -303,12 +303,12 @@ describe('element replacement result', () => {
     await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
     expect(wrapper.findAll('[data-testid="adoption-reason-option"]').map(option => option.text())).toEqual([
       '元素替换效果差', '商品细节改变', '背景跳切变换', '背景消失', '画面变为灰度',
-      '换错或多换对象', '人脸融合', '特效丢失', '人脸相似（有台词）', '人脸相似（无台词）', '头发未完全替换',
+      '换错或多换对象', '人脸融合', '特效丢失', '人脸相似（有台词）', '人脸相似（无台词）', '头发未完全替换', '其他',
     ])
     await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
     const target = { capability: 'element-replace' as const, taskId: 'element-1', versionId: 'element-1' }
     expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: [], reasonLabel: '', customReason: '' })
-    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('已不采纳：未填写原因')
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('不采纳：未填写原因')
     wrapper.unmount()
   })
 

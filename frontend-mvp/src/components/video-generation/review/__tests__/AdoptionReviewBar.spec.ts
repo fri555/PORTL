@@ -36,8 +36,7 @@ describe('adoption review bar', () => {
     await wrapper.findAll('[data-testid="adoption-reason-option"]')[2]!.trigger('click')
     await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
     const status = wrapper.get('[data-testid="adoption-review-status"]').text()
-    expect(status).toContain('已不采纳：动作表情异常')
-    expect(status).toContain('可修改')
+    expect(status).toContain('不采纳：动作表情异常')
     expect(wrapper.find('[data-testid="adoption-reason-dialog"]').exists()).toBe(false)
     expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: ['motion_issue'], customReason: '' })
     wrapper.unmount()
@@ -55,15 +54,30 @@ describe('adoption review bar', () => {
     wrapper.unmount()
   })
 
-  it('clears the selected reason when the user types in 其他', async () => {
+  it('keeps the selected reason and saves the supplement text', async () => {
     const wrapper = mount(AdoptionReviewBar, { props })
     await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
     await wrapper.findAll('[data-testid="adoption-reason-option"]')[2]!.trigger('click')
     await wrapper.get('[data-testid="adoption-comment"]').setValue('口型对不上')
     const pressed = wrapper.findAll('[data-testid="adoption-reason-option"]').filter(option => option.attributes('aria-pressed') === 'true')
-    expect(pressed).toHaveLength(0)
+    expect(pressed.map(option => option.text())).toEqual(['动作表情异常'])
     await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
-    expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: [], customReason: '口型对不上' })
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('不采纳：动作表情异常；补充说明：口型对不上')
+    expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: ['motion_issue'], customReason: '口型对不上' })
+    wrapper.unmount()
+  })
+
+  it('offers 其他 as a selectable reason', async () => {
+    const wrapper = mount(AdoptionReviewBar, { props })
+    await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
+    const options = wrapper.findAll('[data-testid="adoption-reason-option"]')
+    expect(options.map(option => option.text()).at(-1)).toBe('其他')
+    await options.at(-1)!.trigger('click')
+    await wrapper.get('[data-testid="adoption-comment"]').setValue('服装颜色偏色')
+    await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
+    expect(getMyAdoptionReview(target)).toMatchObject({
+      rating: 'reject', reasonCodes: ['other'], reasonLabel: '其他', customReason: '服装颜色偏色',
+    })
     wrapper.unmount()
   })
 
@@ -72,7 +86,7 @@ describe('adoption review bar', () => {
     await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
     expect(wrapper.get('[data-testid="adoption-reason-submit"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
-    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('已不采纳：未填写原因 · 可修改')
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('不采纳：未填写原因')
     expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: [], customReason: '' })
     wrapper.unmount()
   })

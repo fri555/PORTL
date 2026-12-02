@@ -83,6 +83,12 @@ export const ELEMENT_REJECT_REASON_OPTIONS: readonly AdoptionReasonOption[] = [
   { code: 'hair_not_replaced', label: '头发未完全替换', description: '头发、发色、发型、发际线或后脑勺没有替换干净' },
 ]
 
+export const OTHER_REASON_OPTION: AdoptionReasonOption = {
+  code: 'other',
+  label: '其他',
+  description: '选项未覆盖的问题可在补充说明中填写',
+}
+
 export type RejectReasonCode = (typeof REJECT_REASON_OPTIONS)[number]['code'] | (typeof ELEMENT_REJECT_REASON_OPTIONS)[number]['code']
 
 export const ADOPTION_COMMENT_LIMIT = 200

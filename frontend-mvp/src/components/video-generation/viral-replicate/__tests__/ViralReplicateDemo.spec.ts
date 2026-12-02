@@ -53,7 +53,7 @@ describe('viral replicate prototype result', () => {
     expect(wrapper.get('[data-testid="adoption-reason-submit"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
     expect(getMyAdoptionReview(firstVersion)).toMatchObject({ rating: 'reject', reasonCodes: [], customReason: '', source: 'voluntary' })
-    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('已不采纳：未填写原因')
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('不采纳：未填写原因')
     wrapper.unmount()
   })
 

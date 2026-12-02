@@ -150,6 +150,16 @@ function startRetry() { regenerate('current') }
       </aside>
 
       <div class="viral-demo__content">
+        <AdoptionReviewBar
+          capability="viral-replicate"
+          :task-id="taskId"
+          :shot-id="selectedShot.id"
+          :shot-no="selectedShot.shotNo"
+          :version-id="selectedVersion.id"
+          :version-label="selectedVersion.label"
+          :video-url="selectedVersion.videoUrl"
+          :config-snapshot="snapshotFor(selectedShot, selectedVersion)"
+        />
         <div class="viral-demo__stage">
           <section class="player-card">
             <header class="player-card__head">
@@ -166,16 +176,6 @@ function startRetry() { regenerate('current') }
             <div class="player-card__viewport">
               <video :key="selectedVersion.id" :src="selectedVersion.videoUrl" :poster="selectedVersion.poster" controls playsinline preload="metadata" data-testid="vr-player-video" aria-label="分镜结果播放器" @play="recordPlay" />
             </div>
-            <AdoptionReviewBar
-              capability="viral-replicate"
-              :task-id="taskId"
-              :shot-id="selectedShot.id"
-              :shot-no="selectedShot.shotNo"
-              :version-id="selectedVersion.id"
-              :version-label="selectedVersion.label"
-              :video-url="selectedVersion.videoUrl"
-              :config-snapshot="snapshotFor(selectedShot, selectedVersion)"
-            />
           </section>
 
           <aside class="version-panel" aria-label="版本记录">

@@ -27,9 +27,9 @@ const reasonOpen = ref(false)
 const statusText = computed(() => {
   if (!review.value) return '评价结果会用于优化生成效果'
   if (review.value.rating === 'adopt') return '已采纳 · 可修改'
-  const detail = [review.value.reasonLabel, review.value.customReason ? `其他：${review.value.customReason}` : '']
+  const detail = [review.value.reasonLabel, review.value.customReason ? `补充说明：${review.value.customReason}` : '']
     .filter(Boolean).join('；')
-  return `已不采纳：${detail || '未填写原因'} · 可修改`
+  return `不采纳：${detail || '未填写原因'}`
 })
 function adopt() {
   if (review.value?.rating === 'adopt') return
