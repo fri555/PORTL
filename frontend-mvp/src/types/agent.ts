@@ -20,7 +20,7 @@ export interface Agent {
   defaultModel: string
   welcomeMessage: string
   quickCommands: string[]
-  quickPromptDefinitions?: { title: string; content: string }[]
+  quickPromptDefinitions?: { title: string; content: string; group?: string }[]
   knowledgeBaseIds: string[]
   toolIds: string[]
   skillIds: string[]
@@ -43,6 +43,7 @@ export interface Agent {
     /** Stable local knowledge file IDs; selectedDocumentNames remains for legacy display. */
     selectedDocumentIds?: string[]
     selectedToolNames?: string[]
+    caseTemplateIds?: string[]
     knowledgeDocuments?: { id: string; name: string; knowledgeBaseId?: string; knowledgeBaseName?: string; lastSuccessfulSyncAt?: string }[]
     connectors?: { id: string; name: string; protocol?: string; description?: string }[]
     tools?: { id: string; name: string; description?: string }[]

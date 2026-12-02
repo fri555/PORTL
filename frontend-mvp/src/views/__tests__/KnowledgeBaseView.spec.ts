@@ -9,6 +9,7 @@ import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
 import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
 import KnowledgeAccessPanel from '@/components/knowledge/source-clone/KnowledgeAccessPanel.vue'
+import KnowledgeInsightsPanel from '@/components/knowledge/source-clone/KnowledgeInsightsPanel.vue'
 import DingTalkDocumentImport from '@/components/knowledge/source-clone/DingTalkDocumentImport.vue'
 import BatchMoveResultDialog from '@/components/knowledge/source-clone/BatchMoveResultDialog.vue'
 import { boundDingTalkIdentity, personalDingTalkDocuments } from '@/components/knowledge/source-clone/dingtalkPrototype'
@@ -47,21 +48,21 @@ describe('KnowledgeBaseView source clone', () => {
       const parent = button.element.parentElement
       return parent === row.element || parent?.classList.contains('create-menu')
     }).map(button => button.attributes('aria-label'))
-    expect(topLevelLabels()).toEqual(['知识接入', '新建', '小智问答'])
+    expect(topLevelLabels()).toEqual(['知识接入', '小智问答', '全局图谱', '本体管理', '数据源管理', '新建'])
     expect(row.find('button[aria-label="上传"]').exists()).toBe(false)
 
     await row.get('button[aria-label="新建"]').trigger('click')
     expect(row.get('[role="menu"][aria-label="新建菜单"]').findAll('[role="menuitem"]').map(item => item.attributes('aria-label'))).toEqual(['新建知识库'])
 
     await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
-    expect(topLevelLabels()).toEqual(['知识接入', '上传', '新建', '小智问答'])
+    expect(topLevelLabels()).toEqual(['知识接入', '小智问答', '全局图谱', '本体管理', '数据源管理', '上传', '新建'])
     await row.get('button[aria-label="新建"]').trigger('click')
     expect(row.get('[role="menu"][aria-label="新建菜单"]').findAll('[role="menuitem"]').map(item => item.attributes('aria-label'))).toEqual(['新建文件夹'])
     await row.get('button[aria-label="上传"]').trigger('click')
     expect(row.get('[role="menu"][aria-label="上传菜单"]').findAll('[role="menuitem"]').map(item => item.attributes('aria-label'))).toEqual(['上传文件', '从钉钉导入'])
 
     await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
-    expect(topLevelLabels()).toEqual(['知识接入', '上传', '小智问答'])
+    expect(topLevelLabels()).toEqual(['知识接入', '小智问答', '全局图谱', '本体管理', '数据源管理', '上传'])
     expect(row.find('button[aria-label="新建"]').exists()).toBe(false)
   })
 
@@ -100,6 +101,67 @@ describe('KnowledgeBaseView source clone', () => {
     expect(wrapper.text()).toContain('我的客户资料')
   })
 
+  it('opens top-right prototype panels and returns to all knowledge bases', async () => {
+    const actions = wrapper.get('[data-testid="knowledge-action-row"]')
+    const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
+    expect(sidebar.find('[data-testid="knowledge-panel-nav"]').exists()).toBe(false)
+    expect(sidebar.find('button[aria-label="全局图谱"]').exists()).toBe(false)
+    expect(sidebar.find('button[aria-label="本体管理"]').exists()).toBe(false)
+
+    await actions.get('button[aria-label="全局图谱"]').trigger('click')
+    const graph = wrapper.getComponent(KnowledgeInsightsPanel)
+    expect(graph.props('mode')).toBe('graph')
+    expect(graph.text()).toContain('原型演示')
+    expect(graph.text()).toContain('未调用线上接口')
+    expect(wrapper.get('[data-testid="knowledge-panel-breadcrumb"]').text()).toContain('全局图谱')
+    expect(wrapper.find('[data-testid="knowledge-query-bar"]').exists()).toBe(false)
+
+    await graph.findAll('.node-item').find(item => item.text().includes('人事制度'))!.trigger('click')
+    expect(graph.get('.relation-panel').text()).toContain('集团制度知识库')
+    expect(graph.get('.relation-panel').text()).toContain('包含')
+    await graph.findAll('button').find(item => item.text() === '清空演示数据')!.trigger('click')
+    expect(graph.get('[data-testid="knowledge-insights-empty"]').text()).toContain('暂无演示数据')
+    await graph.get('[data-testid="knowledge-insights-empty"] button').trigger('click')
+    expect(graph.find('[data-testid="knowledge-insights-empty"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="knowledge-panel-breadcrumb"] button').trigger('click')
+    expect(wrapper.findComponent(KnowledgeInsightsPanel).exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(12)
+
+    await actions.get('button[aria-label="本体管理"]').trigger('click')
+    expect(wrapper.getComponent(KnowledgeInsightsPanel).props('mode')).toBe('ontology')
+    expect(wrapper.getComponent(KnowledgeInsightsPanel).text()).toContain('不会修改线上本体')
+    await wrapper.get('[data-testid="knowledge-panel-breadcrumb"] button').trigger('click')
+    expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(12)
+  })
+
+  it('reuses the permission-aware access panel for knowledge access and data source management', async () => {
+    const actions = wrapper.get('[data-testid="knowledge-action-row"]')
+    await actions.get('button[aria-label="知识接入"]').trigger('click')
+    expect(wrapper.getComponent(KnowledgeAccessPanel).props('canManage')).toBe(true)
+    expect(wrapper.get('[data-testid="knowledge-panel-breadcrumb"]').text()).toContain('知识接入')
+    expect(wrapper.getComponent(KnowledgeAccessPanel).text()).toContain('数据源')
+
+    await wrapper.get('[data-testid="knowledge-panel-breadcrumb"] button').trigger('click')
+    await actions.get('button[aria-label="数据源管理"]').trigger('click')
+    expect(wrapper.getComponent(KnowledgeAccessPanel).props('canManage')).toBe(true)
+    expect(wrapper.get('[data-testid="knowledge-panel-breadcrumb"]').text()).toContain('数据源管理')
+    expect(wrapper.getComponent(KnowledgeAccessPanel).text()).toContain('配置连接')
+
+    await wrapper.get('[data-testid="knowledge-panel-breadcrumb"] button').trigger('click')
+    expect(wrapper.findComponent(KnowledgeAccessPanel).exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(12)
+  })
+
+  it('opens Q&A from the top-right actions and restores the knowledge list on close', async () => {
+    const actions = wrapper.get('[data-testid="knowledge-action-row"]')
+    await actions.get('button[aria-label="小智问答"]').trigger('click')
+    expect(wrapper.get('[data-testid="knowledge-qa-panel"]').text()).toContain('小智问答')
+    await wrapper.get('button[aria-label="关闭小智问答"]').trigger('click')
+    expect(wrapper.find('[data-testid="knowledge-qa-panel"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(12)
+  })
+
   it('defaults a new knowledge base to the currently selected space', async () => {
     await wrapper.get('[data-testid="knowledge-sidebar"] button[aria-label="个人空间"]').trigger('click')
     await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="新建"]').trigger('click')
@@ -117,14 +179,22 @@ describe('KnowledgeBaseView source clone', () => {
     expect(wrapper.get('[data-testid="knowledge-file-preview"]').text()).toContain('考勤管理制度_v3.pdf')
   })
 
+  it('disables batch move when the selection contains a knowledge base', async () => {
+    await wrapper.get('input[aria-label="选择集团制度知识库"]').setValue(true)
+    const moveButton = wrapper.get('button[aria-label="批量移动"]')
+    expect((moveButton.element as HTMLButtonElement).disabled).toBe(true)
+    expect(moveButton.attributes('title')).toContain('仅支持文件移动')
+  })
+
   it('keeps the current sidebar knowledge base visible while choosing a move target', async () => {
     const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
-    await sidebar.get('button[aria-label="人事制度更多操作"]').trigger('click')
+    await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
+    await sidebar.get('button[aria-label="员工手册2026版.docx更多操作"]').trigger('click')
     await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
 
     expect(wrapper.getComponent(MoveFilesDialog).props('selections')).toEqual([
-      expect.objectContaining({ id: 'policy-hr', name: '人事制度', kind: 'folder' }),
+      expect.objectContaining({ id: 'policy-handbook', name: '员工手册2026版.docx', kind: 'file' }),
     ])
     expect(sidebar.text()).toContain('集团制度知识库')
     expect(sidebar.text()).toContain('人事制度')
@@ -309,10 +379,11 @@ describe('KnowledgeBaseView source clone', () => {
   })
 
   it('uses a right-side Q&A panel and supports deterministic local chat', async () => {
-    await wrapper.get('button[aria-label="小智问答"]').trigger('click')
+    await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="小智问答"]').trigger('click')
     const panel = wrapper.get('[data-testid="knowledge-qa-panel"]')
     expect(panel.text()).toContain('内容由 AI 生成，请核实重要信息')
-    expect(wrapper.find('button[aria-label="小智问答"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-action-row"]').find('button[aria-label="小智问答"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-sidebar"]').find('button[aria-label="小智问答"]').exists()).toBe(false)
 
     await panel.get('textarea[placeholder="输入你的问题..."]').setValue('集团制度知识库里有什么？')
     await panel.get('button[aria-label="发送"]').trigger('click')
@@ -532,7 +603,11 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
 
     await importer.get('[aria-label="同步频率"]').setValue('每周')
     await flushPromises()
-    await importer.get('[aria-label="同步周期"]').setValue('周三')
+    await importer.get('[aria-label="同步星期"]').trigger('click')
+    const weekOptions = importer.findAll('[aria-label="同步星期选项"] button')
+    await weekOptions.find(button => button.attributes('aria-pressed') === 'true')!.trigger('click')
+    await weekOptions.find(button => button.text() === '周三')!.trigger('click')
+    await importer.get('[aria-label="同步星期"]').trigger('click')
     await importer.get('[aria-label="同步执行时间"]').setValue('03:30')
     await appendPolicyDocuments(importer)
     await saveImport(importer)
@@ -659,6 +734,33 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(resumed.unboundReason).toBeUndefined()
     expect(resumed).toMatchObject({ status: '成功', contentResult: '已更新' })
     expect(resumed.failureReason).toBeUndefined()
+  })
+
+  it('reflects a moved sync copy in task rows, record rows and record details', async () => {
+    const wrapper = await openView('/knowledge', 'admin')
+    const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
+    await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
+    await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
+    await sidebar.get('button[aria-label="新员工入职指南.docx更多操作"]').trigger('click')
+    await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    await flushPromises()
+    wrapper.getComponent(BatchMoveResultDialog).vm.$emit('close')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="知识接入"]').trigger('click')
+    await flushPromises()
+    const taskRow = wrapper.findAll('[data-testid="dingtalk-sync-task"]').find(row => row.text().includes('T001'))!
+    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('已分布至 2 个位置')
+
+    await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
+    const recordRow = wrapper.findAll('[data-testid="dingtalk-sync-record"]').find(row => row.text().includes('新员工入职指南'))!
+    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
+    await recordRow.get('button[aria-label="查看同步记录R001"]').trigger('click')
+    const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
+    expect(detail.text()).toContain('集团制度知识库 / 行政制度')
+    expect(detail.text()).toContain('集团制度知识库 / 人事制度')
   })
 
   // 补齐断言(3b)：移动与同步停止是两个正交状态——移动只回写当前落点，不得清除停止标记。

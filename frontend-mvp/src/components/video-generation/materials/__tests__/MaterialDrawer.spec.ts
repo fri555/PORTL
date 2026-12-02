@@ -345,6 +345,17 @@ describe('MaterialDrawer 素材管理抽屉', () => {
     expect(wrapper.emitted('close')).toHaveLength(2)
   })
 
+  it('点击抽屉外的空白遮罩关闭，点击抽屉内部不关闭', async () => {
+    const { wrapper } = mountDrawer([person])
+
+    await wrapper.get('[data-testid="material-drawer"]').trigger('click')
+    await wrapper.get('[data-testid="local-upload-btn"]').trigger('click')
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    await wrapper.get('.vg-asset-mask__overlay').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('prompt 模式只保留 3 个图片分类，并按序号避让已有名称', async () => {
     const { wrapper, items } = mountDrawer(
       [

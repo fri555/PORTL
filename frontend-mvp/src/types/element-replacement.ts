@@ -17,7 +17,7 @@ export interface ReplacementGroup {
   reference: ReplacementMedia | null
 }
 export interface ReplacementSettings {
-  model: 'seedance-2.0' | 'seedance-2.0-fast' | 'seedance-2.0-mini'
+  model: 'seedance-2.0' | 'seedance-2.0-fast' | 'seedance-2.0-mini' | 'seedance-2.5'
   resolution: '480p' | '720p'
   ratio: 'adaptive' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16' | '21:9'
   generateAudio: boolean
@@ -26,6 +26,8 @@ export interface ReplacementSettings {
   returnLastFrame: boolean
   priority: number
   executionExpiresAfter: number
+  motionWithDepth?: boolean
+  singleShotFrameLimit?: number | null
 }
 export interface ElementReplacementInput {
   replacementType: ReplacementType
@@ -35,6 +37,11 @@ export interface ElementReplacementInput {
   audioUrls: string[]
   settings: ReplacementSettings
   prototypeDemo: boolean
+  strategy?: 'scene_all_surface' | 'scene_all_spatial' | 'scene_all_motion' | 'other'
+  scope?: 'scene' | 'persons'
+  personSelection?: 'all' | 'reference'
+  structure?: 'surface' | 'spatial' | 'motion'
+  singleShotOptimization?: boolean
   resultVideo?: ReplacementMedia | null
   resultUsesOriginal?: boolean
 }

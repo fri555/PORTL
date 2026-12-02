@@ -45,4 +45,55 @@ describe('AppHeader production navigation', () => {
   it('shows settings to a configured quota administrator even without the system-admin role', async () => {
     expect(navigationLabels(await mountHeader('/chat', quotaAdmin))).toContain('设置')
   })
+
+  it('renders the current workbench identity and utility hierarchy without dropping local controls', async () => {
+    const wrapper = await mountHeader('/chat', systemAdmin)
+
+    const brand = wrapper.get('[data-testid="header-brand-anchor"]')
+    expect(brand.attributes('aria-label')).toBe('天马工作台首页')
+    expect(brand.get('img').attributes('alt')).toBe('天马工作台')
+    expect(wrapper.get('nav[aria-label="主导航"] img[alt="AI Agent"]').attributes('src')).toContain('header-ai-agent.svg')
+
+    expect(wrapper.get('button[aria-label="新建任务"]').text()).toContain('新建任务')
+    expect(wrapper.get('button[aria-label="搜索会话"]').text()).toContain('搜索会话')
+    expect(wrapper.find('button[aria-label="展开或收起侧边栏"]').exists()).toBe(true)
+    expect(wrapper.get('a[aria-label="帮助手册"]').attributes('target')).toBe('_blank')
+    expect(wrapper.get('a[aria-label="我要吐槽"]').attributes('target')).toBe('_blank')
+
+    expect(wrapper.find('button[aria-label="打开全局任务中心"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="header-user-anchor"]').exists()).toBe(true)
+  })
+
+  it('dispatches the stable chat action payloads from the production utility controls', async () => {
+    const details: string[] = []
+    const listener = (event: Event) => details.push((event as CustomEvent<string>).detail)
+    window.addEventListener('tianma:chat-action', listener)
+
+    const wrapper = await mountHeader('/chat', systemAdmin)
+    await wrapper.get('button[aria-label="新建任务"]').trigger('click')
+    await wrapper.get('button[aria-label="搜索会话"]').trigger('click')
+    await wrapper.get('button[aria-label="展开或收起侧边栏"]').trigger('click')
+
+    window.removeEventListener('tianma:chat-action', listener)
+    expect(details).toEqual(['new', 'search', 'toggle-sidebar'])
+  })
+
+  it('keeps module-specific sidebar event contracts', async () => {
+    let videoSidebarEvents = 0
+    let genericSidebarEvents = 0
+    const onVideoSidebar = () => { videoSidebarEvents += 1 }
+    const onGenericSidebar = () => { genericSidebarEvents += 1 }
+    window.addEventListener('tianma:video-sidebar', onVideoSidebar)
+    window.addEventListener('tianma:toggle-sidebar', onGenericSidebar)
+
+    const videoHeader = await mountHeader('/video-gen/capability-square', systemAdmin)
+    await videoHeader.get('button[aria-label="展开或收起侧边栏"]').trigger('click')
+    const knowledgeHeader = await mountHeader('/knowledge', systemAdmin)
+    await knowledgeHeader.get('button[aria-label="展开或收起侧边栏"]').trigger('click')
+
+    window.removeEventListener('tianma:video-sidebar', onVideoSidebar)
+    window.removeEventListener('tianma:toggle-sidebar', onGenericSidebar)
+    expect(videoSidebarEvents).toBe(1)
+    expect(genericSidebarEvents).toBe(1)
+  })
 })

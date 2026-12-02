@@ -20,5 +20,21 @@ describe('DashboardView', () => {
     expect(wrapper.text()).toContain('权限设置')
     expect(wrapper.text()).toContain('观远 BI 内嵌区域')
     expect(wrapper.text()).toContain('次日重算')
+    wrapper.unmount()
+  })
+
+  it('collapses the shared data-center sidebar without losing dashboard controls', async () => {
+    const wrapper = mount(DashboardView)
+
+    expect(wrapper.get('.dashboard-sidebar').text()).toContain('财务指标')
+    await wrapper.get('[aria-label="收起侧边栏"]').trigger('click')
+    expect(wrapper.find('.dashboard-sidebar').exists()).toBe(false)
+    expect(wrapper.get('.dashboard-shell').classes()).toContain('dashboard-shell--collapsed')
+    expect(wrapper.get('.metric-grid').findAll('.metric-card')).toHaveLength(15)
+
+    window.dispatchEvent(new Event('tianma:toggle-sidebar'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.dashboard-sidebar').text()).toContain('财务指标')
+    wrapper.unmount()
   })
 })

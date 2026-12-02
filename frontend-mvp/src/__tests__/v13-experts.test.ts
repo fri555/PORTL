@@ -69,10 +69,10 @@ describe('expert favorite, instructions and mention closure', () => {
 
   it('uses the agreed business groups and filters store experts', async () => {
     const store = await market()
-    expect(store.findAll('.category-tabs button').map(button => button.text())).toEqual([
+    expect(store.findAll('.market-filters button').map(button => button.text())).toEqual([
       '全部', '通用', '商品', '直播', 'B2B', 'B2C', '门店',
     ])
-    await store.findAll('.category-tabs button').find(button => button.text() === '门店')!.trigger('click')
+    await store.findAll('.market-filters button').find(button => button.text() === '门店')!.trigger('click')
     expect(store.findAll('.agent-card').length).toBeGreaterThan(0)
     expect(store.text()).toContain('门店经营分析师')
   })

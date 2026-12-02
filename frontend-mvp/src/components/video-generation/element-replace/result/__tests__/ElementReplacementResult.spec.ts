@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ElementReplacementResult from '../ElementReplacementResult.vue'
 import type { VideoTask } from '@/types/video-generation'
 import { createElementReplacementInput } from '@/composables/useElementReplacement'
+import { getMyAdoptionReview, listAdoptionBehaviors } from '@/composables/useAdoptionReview'
 
 const task: VideoTask = {
   id: 'element-1', operator: 'element-replace' as VideoTask['operator'], name: '模特替换', status: 'completed', createdAt: '2026-10-22T00:00:00Z',
@@ -12,16 +13,54 @@ const task: VideoTask = {
 }
 
 describe('element replacement result', () => {
-  beforeEach(() => { vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {}) })
+  beforeEach(() => {
+    localStorage.clear()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ reviews: [], behaviors: [] }) }))
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-  it('shows original media on both sides without prototype or navigation actions', () => {
+  it('shows original media on both sides without prototype actions or a back button', () => {
     const wrapper = mount(ElementReplacementResult, { props: { task } })
-    expect(wrapper.findAll('video')).toHaveLength(2)
-    expect(wrapper.findAll('video').map(video => video.attributes('src'))).toEqual(['https://example.com/runway.mp4', 'https://example.com/runway.mp4'])
+    const players = wrapper.findAll('.comparison-card video')
+    expect(players).toHaveLength(2)
+    expect(players.map(video => video.attributes('src'))).toEqual(['https://example.com/runway.mp4', 'https://example.com/runway.mp4'])
     expect(wrapper.text()).not.toContain('原型演示')
     expect(wrapper.find('[data-testid="replacement-edit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="replacement-back"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="replacement-result-retry"]').text()).toContain('编辑重试')
+    wrapper.unmount()
+  })
+
+  it('retries the current version and lists every version of the task newest first', async () => {
+    const v1: VideoTask = { ...task, startedAt: '2026-10-22T00:00:00Z' }
+    const v2: VideoTask = { ...task, id: 'element-2', versionGroup: 'element-1', version: 2, status: 'failed', startedAt: '2026-10-23T00:00:00Z' }
+    const v3: VideoTask = { ...task, id: 'element-3', versionGroup: 'element-1', version: 3 }
+    const wrapper = mount(ElementReplacementResult, { props: { task: v3, versions: [v3, v2, v1] } })
+    const cards = wrapper.findAll('[data-testid="replacement-version-card"]')
+    expect(cards.map(card => card.attributes('data-version'))).toEqual(['V3', 'V2', 'V1'])
+    expect(cards.map(card => card.get('.replacement-version__status').text())).toEqual(['已完成', '失败', '已完成'])
+    expect(cards.map(card => card.get('.replacement-version__main').attributes('aria-current'))).toEqual(['true', undefined, undefined])
+    expect(cards[1]!.get('time').text()).toBe('10-23 08:00')
+    await cards[1]!.get('.replacement-version__main').trigger('click')
+    expect(wrapper.emitted('retry')).toBeUndefined()
+    expect(wrapper.emitted('switchVersion')).toEqual([['element-2']])
+    await wrapper.get('[data-testid="replacement-result-retry"]').trigger('click')
+    expect(wrapper.find('[data-testid="adoption-reason-dialog"]').exists()).toBe(false)
+    expect(wrapper.emitted('retry')).toEqual([['element-3']])
+    wrapper.unmount()
+  })
+
+  it('shows a task without versions as V1 and explains how a new version is created', async () => {
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    const cards = wrapper.findAll('[data-testid="replacement-version-card"]')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.attributes('data-version')).toBe('V1')
+    expect(cards[0]!.get('.replacement-version__status').text()).toBe('已完成')
+    expect(cards[0]!.get('time').text()).toBe('尚未开始')
+    expect(wrapper.get('[data-testid="replacement-version-hint"]').text()).toContain('编辑重试')
+    await cards[0]!.get('.replacement-version__main').trigger('click')
+    expect(wrapper.emitted('switchVersion')).toEqual([['element-1']])
     wrapper.unmount()
   })
 
@@ -30,7 +69,7 @@ describe('element replacement result', () => {
       resultUsesOriginal: true,
       resultVideo: { id: 'real-result', name: '真实替换视频.mp4', kind: 'video', source: 'url', url: 'https://example.com/real-result.mp4' } } }
     const wrapper = mount(ElementReplacementResult, { props: { task: liveTask } })
-    expect(wrapper.findAll('video').map(video => video.attributes('src'))).toEqual(['https://example.com/runway.mp4', 'https://example.com/real-result.mp4'])
+    expect(wrapper.findAll('.comparison-card video').map(video => video.attributes('src'))).toEqual(['https://example.com/runway.mp4', 'https://example.com/real-result.mp4'])
     expect(wrapper.text()).not.toContain('原型演示')
     expect(wrapper.text()).not.toContain('使用源视频演示')
     expect(wrapper.get('[data-testid="replacement-download"]').attributes('href')).toBe('https://example.com/real-result.mp4')
@@ -54,7 +93,7 @@ describe('element replacement result', () => {
     delete historicalInput.prototypeDemo
     const wrapper = mount(ElementReplacementResult, { props: { task: { ...task, input: historicalInput } } })
     expect(wrapper.text()).not.toContain('原型演示')
-    expect(wrapper.findAll('video')).toHaveLength(2)
+    expect(wrapper.findAll('.comparison-card video')).toHaveLength(2)
     wrapper.unmount()
   })
 
@@ -87,7 +126,7 @@ describe('element replacement result', () => {
 
   it('keeps native controls and synchronized playback without exposing timing diagnostics', async () => {
     const wrapper = mount(ElementReplacementResult, { props: { task } })
-    const videos = wrapper.findAll('video')
+    const videos = wrapper.findAll('.comparison-card video')
     Object.defineProperty(videos[0]!.element, 'duration', { configurable: true, value: 30 })
     Object.defineProperty(videos[1]!.element, 'duration', { configurable: true, value: 12 })
     await videos[0]!.trigger('loadedmetadata')
@@ -154,7 +193,7 @@ describe('element replacement result', () => {
   it('uses the single sync playback button to play or pause both native players', async () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const wrapper = mount(ElementReplacementResult, { props: { task } })
-    for (const video of wrapper.findAll('video')) {
+    for (const video of wrapper.findAll('.comparison-card video')) {
       Object.defineProperties(video.element, { duration: { configurable: true, value: 8 }, readyState: { configurable: true, value: 4 } })
       await video.trigger('loadedmetadata')
     }
@@ -166,7 +205,7 @@ describe('element replacement result', () => {
     expect(control.text()).toBe('暂停播放')
     await control.trigger('click'); await flushPromises()
     expect(control.text()).toBe('同步播放')
-    expect(wrapper.findAll('video').every(video => video.attributes('controls') !== undefined)).toBe(true)
+    expect(wrapper.findAll('.comparison-card video').every(video => video.attributes('controls') !== undefined)).toBe(true)
     wrapper.unmount()
   })
 
@@ -191,7 +230,10 @@ describe('element replacement result', () => {
     expect(mappings[0]!.get('img').attributes('src')).toBe('https://example.com/person.jpg')
     expect(mappings[0]!.get('img').attributes('alt')).toBe('人物参考图')
     expect(details.get('[data-testid="replacement-detail-final-prompt"]').text()).toContain('完整提示词')
-    expect(details.get('[data-testid="replacement-detail-final-prompt"]').text()).toContain('将视频中的左侧穿黑色外套的模特完整替换为参考图1中的人物；保持原视频动作、镜头和背景；保持原视频时长和时间线')
+    const finalPromptText = details.get('[data-testid="replacement-detail-final-prompt"]').text()
+    expect(finalPromptText).toContain('将@视频1中的左侧穿黑色外套的模特完整替换为@图片1中的人物')
+    expect(finalPromptText).toContain('保持原视频动作、镜头和背景')
+    expect(finalPromptText).toContain('保持原视频时长和时间线')
     const config = details.get('[data-testid="replacement-detail-config"]')
     expect(config.get('[data-testid="replacement-detail-row"]').text()).toContain('替换类型')
     expect(config.findAll('[data-testid="replacement-detail-row"]').length).toBeGreaterThanOrEqual(6)
@@ -238,8 +280,129 @@ describe('element replacement result', () => {
     await wrapper.get('[data-testid="replacement-details-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="replacement-details"]').text()).toContain('模型Seedance 2.5')
     expect(wrapper.get('[data-testid="replacement-details"]').text()).toContain('分辨率4K')
-    expect(createElementReplacementInput(historicalTask.input).settings).toMatchObject({ model: 'seedance-2.0-mini', resolution: '720p' })
+    expect(createElementReplacementInput(historicalTask.input).settings).toMatchObject({ model: 'seedance-2.5', resolution: '720p' })
     expect(historicalTask.input.settings).toMatchObject({ model: 'seedance-2.5', resolution: '4k' })
+    wrapper.unmount()
+  })
+
+  it('downloads directly and records the behavior without blocking the user', async () => {
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    await wrapper.get('[data-testid="replacement-download"]').trigger('click')
+    expect(wrapper.find('[data-testid="adoption-dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="adoption-reason-dialog"]').exists()).toBe(false)
+    const target = { capability: 'element-replace' as const, taskId: 'element-1', versionId: 'element-1' }
+    expect(getMyAdoptionReview(target)).toBeNull()
+    expect(listAdoptionBehaviors().find(item => item.actionType === 'download')?.count).toBe(1)
+    await wrapper.get('[data-testid="replacement-download"]').trigger('click')
+    expect(listAdoptionBehaviors().find(item => item.actionType === 'download')?.count).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('lists the element rejection reasons and submits without a reason', async () => {
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="adoption-reason-option"]').map(option => option.text())).toEqual([
+      '元素替换效果差', '商品细节改变', '背景跳切变换', '背景消失', '画面变为灰度',
+      '换错或多换对象', '人脸融合', '特效丢失', '人脸相似（有台词）', '人脸相似（无台词）', '头发未完全替换',
+    ])
+    await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
+    const target = { capability: 'element-replace' as const, taskId: 'element-1', versionId: 'element-1' }
+    expect(getMyAdoptionReview(target)).toMatchObject({ rating: 'reject', reasonCodes: [], reasonLabel: '', customReason: '' })
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('已不采纳：未填写原因')
+    wrapper.unmount()
+  })
+
+  it('keeps the two face-similarity reasons mutually exclusive', async () => {
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    await wrapper.get('[data-testid="adoption-reject"]').trigger('click')
+    const options = wrapper.findAll('[data-testid="adoption-reason-option"]')
+    const dialogue = options.find(option => option.text() === '人脸相似（有台词）')!
+    const silent = options.find(option => option.text() === '人脸相似（无台词）')!
+    await dialogue.trigger('click')
+    await silent.trigger('click')
+    const selected = wrapper.findAll('[data-testid="adoption-reason-option"]').filter(option => option.attributes('aria-pressed') === 'true')
+    expect(selected.map(option => option.text())).toEqual(['人脸相似（无台词）'])
+    await wrapper.get('[data-testid="adoption-reason-submit"]').trigger('click')
+    expect(getMyAdoptionReview({ capability: 'element-replace', taskId: 'element-1', versionId: 'element-1' })).toMatchObject({
+      rating: 'reject', reasonCodes: ['face_similar_no_dialogue'], reasonLabel: '人脸相似（无台词）',
+    })
+    wrapper.unmount()
+  })
+
+  it.each(['queued', 'processing'] as const)('prevents switching to or operating on a %s version', async status => {
+    const v1: VideoTask = { ...task }
+    const busy: VideoTask = { ...task, id: 'element-2', versionGroup: task.id, version: 2, status }
+    const wrapper = mount(ElementReplacementResult, { props: { task: v1, versions: [busy, v1] } })
+    const card = wrapper.get('[data-version="V2"]')
+    expect(card.get('.replacement-version__main').attributes('disabled')).toBeDefined()
+    expect(card.find('[data-testid="replacement-version-more"]').exists()).toBe(false)
+    await card.get('.replacement-version__main').trigger('click')
+    expect(wrapper.emitted('switchVersion')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('offers the selected version download with its versioned file name', async () => {
+    const v1: VideoTask = { ...task, input: { ...task.input,
+      resultVideo: { ...task.input.sourceVideo, url: 'https://example.com/v1.mp4' } } }
+    const v2: VideoTask = { ...task, id: 'element-2', versionGroup: task.id, version: 2,
+      input: { ...task.input, resultVideo: { ...task.input.sourceVideo, url: 'https://example.com/v2.mp4' } } }
+    const wrapper = mount(ElementReplacementResult, { props: { task: v1, versions: [v2, v1] } })
+    await wrapper.get('[data-version="V2"] [data-testid="replacement-version-more"]').trigger('click')
+    const download = wrapper.get('[data-version="V2"] [data-testid="replacement-version-menu"] a')
+    expect(download.attributes('href')).toBe('https://example.com/v2.mp4')
+    expect(download.attributes('download')).toBe('模特替换-V2.mp4')
+    wrapper.unmount()
+  })
+
+  it('requires confirmation before deleting a historical version', async () => {
+    const v1: VideoTask = { ...task }
+    const v2: VideoTask = { ...task, id: 'element-2', versionGroup: task.id, version: 2 }
+    const wrapper = mount(ElementReplacementResult, { props: { task: v2, versions: [v2, v1] } })
+    await wrapper.get('[data-version="V1"] [data-testid="replacement-version-more"]').trigger('click')
+    await wrapper.get('[data-version="V1"] [data-testid="replacement-version-menu"] .danger').trigger('click')
+    expect(wrapper.find('[data-testid="replacement-version-confirm-delete"]').exists()).toBe(true)
+    expect(wrapper.emitted('deleteVersion')).toBeUndefined()
+    await wrapper.get('[data-testid="replacement-version-confirm-delete"]').trigger('click')
+    expect(wrapper.emitted('deleteVersion')).toEqual([['element-1']])
+    wrapper.unmount()
+  })
+
+  it('hides version operations for the only version and closes menus on outside click or Escape', async () => {
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    expect(wrapper.find('[data-testid="replacement-version-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="replacement-version-more"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="replacement-version-more"]').trigger('click')
+    expect(wrapper.find('[data-testid="replacement-version-menu"] .danger').exists()).toBe(false)
+    wrapper.unmount()
+
+    const v1: VideoTask = { ...task }
+    const v2: VideoTask = { ...task, id: 'element-2', versionGroup: task.id, version: 2 }
+    const multiple = mount(ElementReplacementResult, { props: { task: v2, versions: [v2, v1] } })
+    const more = multiple.get('[data-version="V2"] [data-testid="replacement-version-more"]')
+    await more.trigger('click')
+    expect(multiple.find('[data-testid="replacement-version-menu"]').exists()).toBe(true)
+    window.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await multiple.vm.$nextTick()
+    expect(multiple.find('[data-testid="replacement-version-menu"]').exists()).toBe(false)
+    await more.trigger('click')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await multiple.vm.$nextTick()
+    expect(multiple.find('[data-testid="replacement-version-menu"]').exists()).toBe(false)
+    multiple.unmount()
+  })
+
+  it('adopts from the result strip and records copy behavior without gating downloads', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const wrapper = mount(ElementReplacementResult, { props: { task } })
+    await wrapper.get('[data-testid="adoption-adopt"]').trigger('click')
+    expect(wrapper.get('[data-testid="adoption-review-status"]').text()).toContain('已采纳')
+    await wrapper.get('[data-testid="replacement-copy"]').trigger('click')
+    await flushPromises()
+    expect(listAdoptionBehaviors().find(item => item.actionType === 'copy_url')?.count).toBe(1)
+    await wrapper.get('[data-testid="replacement-download"]').trigger('click')
+    expect(wrapper.find('[data-testid="adoption-dialog"]').exists()).toBe(false)
+    expect(getMyAdoptionReview({ capability: 'element-replace', taskId: 'element-1', versionId: 'element-1' })).toMatchObject({ rating: 'adopt', source: 'voluntary' })
     wrapper.unmount()
   })
 })

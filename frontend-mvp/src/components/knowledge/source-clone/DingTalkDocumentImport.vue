@@ -8,7 +8,7 @@ import { canImportDingTalkSource, initializeDingTalkPermissions } from '@/utils/
 import { documents as documentHierarchy, myDocuments, getPrototypeScenario, personalDingTalkDocuments, type BoundDingTalkIdentity, type ImportableDocument } from './dingtalkPrototype'
 
 type ImportedSoftHint = { sourceDocumentId: string; taskName: string; path: string }
-type ImportAttempt = { importTaskId?: string; destinationId: string; documents: ImportableDocument[]; platformUserId: string; frequency: DingTalkSyncFrequency; schedule: string }
+type ImportAttempt = { importTaskId?: string; destinationId: string; documentDestinations: Record<string, string>; documents: ImportableDocument[]; platformUserId: string; frequency: DingTalkSyncFrequency; schedule: string }
 const props = withDefaults(defineProps<{
   identity: BoundDingTalkIdentity
   destinations: KnowledgeDestination[]
@@ -30,19 +30,29 @@ const MAX_IMPORT_DOCUMENTS = 100
 const pickerError = ref('')
 const publicConfirmOpen = ref(false)
 const frequency = ref<DingTalkSyncFrequency>(props.initialTask?.frequency ?? '每天')
-const weekDay = ref('周一'), monthDay = ref('1日'), schedule = ref('00:00')
+const selectedWeekDays = ref<string[]>(['周一']), selectedMonthDays = ref<string[]>(['1日']), schedule = ref('00:00')
 const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-const monthDays = Array.from({ length: 28 }, (_, index) => `${index + 1}日`)
+const monthDays = Array.from({ length: 31 }, (_, index) => `${index + 1}日`)
+const weekPickerOpen = ref(false), monthPickerOpen = ref(false)
 const editing = computed(() => Boolean(props.initialTask))
+const documentDestinations = ref<Record<string, string>>({})
 
 function hydrateSchedule(task?: DingTalkImportTask) {
   frequency.value = task?.frequency ?? '每天'
   const parts = (task?.schedule ?? '').split(' ')
   schedule.value = parts.find(part => /^\d{2}:\d{2}$/.test(part)) ?? '00:00'
-  weekDay.value = weekDays.find(day => parts.includes(day)) ?? '周一'
-  monthDay.value = monthDays.find(day => parts.includes(day)) ?? '1日'
+  const scheduleText = parts.filter(part => !/^\d{2}:\d{2}$/.test(part)).join(' ')
+  const tokens = scheduleText.split(/[、,，]/).map(part => part.trim()).filter(Boolean)
+  selectedWeekDays.value = weekDays.filter(day => tokens.some(part => part.startsWith(day)))
+  selectedMonthDays.value = monthDays.filter(day => tokens.some(part => part === day || part.startsWith(day + '、')))
+  if (!selectedWeekDays.value.length) selectedWeekDays.value = ['周一']
+  if (!selectedMonthDays.value.length) selectedMonthDays.value = ['1日']
+}
+function hydrateDocumentDestinations(task?: DingTalkImportTask) {
+  documentDestinations.value = Object.fromEntries((task?.documentMappings ?? []).map(mapping => [mapping.sourceDocumentId, mapping.currentDestinationId ?? task?.destinationId ?? props.defaultDestinationId]))
 }
 hydrateSchedule(props.initialTask)
+hydrateDocumentDestinations(props.initialTask)
 
 const documents = computed(() => props.applicationAvailable ? personalDingTalkDocuments(props.identity, scenario).filter(document => canImportDingTalkSource(document.sourceRole)) : [])
 type PickerSection = 'root' | 'knowledge' | 'mine'
@@ -124,7 +134,12 @@ function toggleFolder(node: PickerNode) { expandedIds.value = expandedIds.value.
 function openPicker() { pickerSelectedIds.value = [...selectedIds.value]; pickerError.value = ''; pickerSection.value = 'root'; keyword.value = ''; expandedIds.value = []; pickerOpen.value = true }
 function enterSection(section: Exclude<PickerSection, 'root'>) { pickerSection.value = section; pickerError.value = ''; keyword.value = ''; expandedIds.value = [] }
 function returnToSources() { pickerSection.value = 'root'; pickerError.value = ''; keyword.value = ''; expandedIds.value = [] }
-function confirmPicker() { selectedIds.value = [...pickerSelectedIds.value]; pickerOpen.value = false; error.value = '' }
+function confirmPicker() {
+  selectedIds.value = [...pickerSelectedIds.value]
+  selectedIds.value.forEach(id => { if (!documentDestinations.value[id]) documentDestinations.value[id] = destination.value })
+  pickerOpen.value = false
+  error.value = ''
+}
 function rowKeydown(event: KeyboardEvent, row: PickerRow) {
   if (event.target !== event.currentTarget) return
   if (event.key === ' ') { event.preventDefault(); toggleNode(row.node) }
@@ -132,36 +147,46 @@ function rowKeydown(event: KeyboardEvent, row: PickerRow) {
 }
 
 const selectedDocuments = computed(() => selectedIds.value.map(id => documents.value.find(item => item.id === id)).filter(Boolean) as ImportableDocument[])
-const publicDestination = computed(() => (props.destinations.find(item => item.id === destination.value)?.space ?? props.space) === 'public')
-const unsupportedCount = computed(() => selectedDocuments.value.filter(item => !item.exportable).length)
-const skippedGroupCount = computed(() => publicDestination.value ? selectedDocuments.value.reduce((count, document) => count + (document.initialPermissions?.grants.filter(grant => grant.kind === 'group').length ?? 0), 0) : 0)
 const initialSourceIds = computed(() => new Set(props.initialTask?.documentMappings.map(item => item.sourceDocumentId) ?? []))
-const duplicateIds = computed(() => selectedDocuments.value.filter(item => !initialSourceIds.value.has(item.id) && props.existingSourceIds?.[destination.value]?.includes(item.id)).map(item => item.id))
-// D7 软提示：同一知识库其它位置（非当前目标父节点）已存该源文档→黄色提示 + 勾选确认。
-const destinationKbId = computed(() => { const item = props.destinations.find(dest => dest.id === destination.value); return item?.parentId ?? item?.id ?? '' })
-const softHints = computed<ImportedSoftHint[]>(() => {
-  const kbHints = props.existingKbSourceIds?.[destinationKbId.value] ?? []
-  const hardIds = props.existingSourceIds?.[destination.value] ?? []
-  return kbHints.filter(hint => selectedDocuments.value.some(doc => doc.id === hint.sourceDocumentId) && !initialSourceIds.value.has(hint.sourceDocumentId) && !hardIds.includes(hint.sourceDocumentId))
-})
+function destinationIdFor(documentId: string) { return documentDestinations.value[documentId] || destination.value }
+function destinationFor(documentId: string) { return props.destinations.find(item => item.id === destinationIdFor(documentId)) }
+function isExistingDocument(documentId: string) { return Boolean(props.initialTask?.documentMappings.some(mapping => mapping.sourceDocumentId === documentId && mapping.status === '成功')) }
+function setDocumentDestination(documentId: string, value: string) { if (value && props.destinations.some(item => item.id === value)) documentDestinations.value = { ...documentDestinations.value, [documentId]: value }; softConfirmed.value = false }
+const publicDocuments = computed(() => selectedDocuments.value.filter(document => (destinationFor(document.id)?.space ?? props.space) === 'public'))
+const unsupportedCount = computed(() => selectedDocuments.value.filter(item => !item.exportable).length)
+const skippedGroupCount = computed(() => publicDocuments.value.reduce((count, document) => count + (document.initialPermissions?.grants.filter(grant => grant.kind === 'group').length ?? 0), 0))
+const duplicateIds = computed(() => selectedDocuments.value.filter(item => !initialSourceIds.value.has(item.id) && props.existingSourceIds?.[destinationIdFor(item.id)]?.includes(item.id)).map(item => item.id))
+// D7 软提示：按每个文档自己的落点检查同库其它位置，命中需勾选确认。
+const softHints = computed<ImportedSoftHint[]>(() => selectedDocuments.value.flatMap(document => {
+  if (initialSourceIds.value.has(document.id)) return []
+  const target = destinationFor(document.id)
+  const kbId = target?.parentId ?? target?.id ?? ''
+  const hardIds = props.existingSourceIds?.[target?.id ?? ''] ?? []
+  return (props.existingKbSourceIds?.[kbId] ?? []).filter(hint => hint.sourceDocumentId === document.id && !hardIds.includes(document.id))
+}))
 const softConfirmed = ref(false)
 watch(destination, () => { softConfirmed.value = false })
 const ready = computed(() => props.applicationAvailable && props.identity.status === 'bound')
-const validSchedule = computed(() => frequency.value === '不自动同步' || /^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.value))
-const canImport = computed(() => ready.value && props.destinations.some(item => item.id === destination.value) && selectedDocuments.value.length > 0 && selectedDocuments.value.length <= MAX_IMPORT_DOCUMENTS && !unsupportedCount.value && !duplicateIds.value.length && validSchedule.value && !importing.value && (softHints.value.length === 0 || softConfirmed.value))
+const validSchedule = computed(() => frequency.value === '不自动同步' || (/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.value) && (frequency.value !== '每周' || selectedWeekDays.value.length > 0) && (frequency.value !== '每月' || selectedMonthDays.value.length > 0)))
+const canImport = computed(() => ready.value && props.destinations.some(item => item.id === destination.value) && selectedDocuments.value.length > 0 && selectedDocuments.value.length <= MAX_IMPORT_DOCUMENTS && selectedDocuments.value.every(document => props.destinations.some(item => item.id === destinationIdFor(document.id))) && !unsupportedCount.value && !duplicateIds.value.length && validSchedule.value && !importing.value && (softHints.value.length === 0 || softConfirmed.value))
 watch(() => props.defaultDestinationId, id => { if (!editing.value && id && props.destinations.some(item => item.id === id)) destination.value = id })
 watch(() => props.destinations, () => { if (!props.destinations.some(item => item.id === destination.value)) destination.value = '' }, { deep: true })
-watch(() => props.initialTask, task => { destination.value = task?.destinationId ?? props.defaultDestinationId; selectedIds.value = task?.documentMappings.map(item => item.sourceDocumentId) ?? []; hydrateSchedule(task) }, { deep: true })
-function removeDocument(id: string) { selectedIds.value = selectedIds.value.filter(item => item !== id) }
+watch(() => props.initialTask, task => { destination.value = task?.destinationId ?? props.defaultDestinationId; selectedIds.value = task?.documentMappings.map(item => item.sourceDocumentId) ?? []; hydrateSchedule(task); hydrateDocumentDestinations(task) }, { deep: true })
+function removeDocument(id: string) { selectedIds.value = selectedIds.value.filter(item => item !== id); delete documentDestinations.value[id] }
+function toggleWeekDay(day: string) { selectedWeekDays.value = selectedWeekDays.value.includes(day) ? selectedWeekDays.value.filter(item => item !== day) : weekDays.filter(item => item === day || selectedWeekDays.value.includes(item)) }
+function toggleMonthDay(day: string) { selectedMonthDays.value = selectedMonthDays.value.includes(day) ? selectedMonthDays.value.filter(item => item !== day) : monthDays.filter(item => item === day || selectedMonthDays.value.includes(item)) }
 let importTimer: number | undefined
 watch(() => [props.identity.platformUserId, props.identity.dingUserId, props.identity.status], () => { if (importTimer) window.clearTimeout(importTimer); importing.value = false; pickerOpen.value = false })
 onBeforeUnmount(() => { if (importTimer) window.clearTimeout(importTimer) })
 function currentSchedule() {
-  return frequency.value === '不自动同步' ? '—' : frequency.value === '每周' ? `${weekDay.value} ${schedule.value}` : frequency.value === '每月' ? `${monthDay.value} ${schedule.value}` : schedule.value
+  if (frequency.value === '不自动同步') return '—'
+  if (frequency.value === '每周') return `${selectedWeekDays.value.join('、')} ${schedule.value}`
+  if (frequency.value === '每月') return `${selectedMonthDays.value.join('、')} ${schedule.value}`
+  return schedule.value
 }
 function submit() {
   if (!canImport.value) return
-  if (!editing.value && props.destinations.find(item => item.id === destination.value)?.space === 'public') { publicConfirmOpen.value = true; return }
+  if (!editing.value && publicDocuments.value.length) { publicConfirmOpen.value = true; return }
   runImport()
 }
 function runImport() {
@@ -170,19 +195,24 @@ function runImport() {
   const selected = [...selectedDocuments.value]
   const platformUserId = props.identity.platformUserId
   const destinationId = destination.value
-  const attempt: ImportAttempt = { importTaskId: props.initialTask?.importTaskId, destinationId, documents: selected, platformUserId, frequency: frequency.value, schedule: currentSchedule() }
+  const documentDestinationsSnapshot = Object.fromEntries(selected.map(document => [document.id, destinationIdFor(document.id)]))
+  const attempt: ImportAttempt = { importTaskId: props.initialTask?.importTaskId, destinationId, documentDestinations: documentDestinationsSnapshot, documents: selected, platformUserId, frequency: frequency.value, schedule: currentSchedule() }
   importing.value = true
   importTimer = window.setTimeout(() => {
     importing.value = false
     if (!ready.value || props.identity.platformUserId !== platformUserId || selected.length > MAX_IMPORT_DOCUMENTS || !props.destinations.some(item => item.id === destinationId)
-      || selected.some(item => !initialSourceIds.value.has(item.id) && props.existingSourceIds?.[destinationId]?.includes(item.id))
+      || selected.some(item => !props.destinations.some(dest => dest.id === documentDestinationsSnapshot[item.id]))
+      || selected.some(item => !initialSourceIds.value.has(item.id) && props.existingSourceIds?.[documentDestinationsSnapshot[item.id]!]?.includes(item.id))
       || selected.some(item => !personalDingTalkDocuments(props.identity, scenario).some(current => current.id === item.id && current.exportable && canImportDingTalkSource(current.sourceRole)))) {
       error.value = '权限或连接已变更，本次未保存，请重新选择。'
       return
     }
     const failures: string[] = []
-    if (!editing.value && props.destinations.find(item => item.id === destinationId)?.space === 'public') {
-      selected.forEach(document => { try { initializeDingTalkPermissions(props.identity.displayName, document.initialPermissions) } catch (cause) { failures.push(cause instanceof Error ? cause.message : '权限成员未完整获取，本次未导入，请重试。') } })
+    if (!editing.value) {
+      selected.forEach(document => {
+        if (props.destinations.find(item => item.id === documentDestinationsSnapshot[document.id])?.space !== 'public') return
+        try { initializeDingTalkPermissions(props.identity.displayName, document.initialPermissions) } catch (cause) { failures.push(cause instanceof Error ? cause.message : '权限成员未完整获取，本次未导入，请重试。') }
+      })
     }
     if (failures.length === selected.length) { error.value = failures[0]!; emit('failed', attempt); return }
     emit('complete', attempt)
@@ -196,22 +226,28 @@ function runImport() {
 
 <ElDialog :model-value="true" :title="editing ? '编辑任务' : '导入文件'" class="dingtalk-import-dialog" width="min(740px,95vw)" align-center :close-on-click-modal="false" @close="emit('close')">
   <div class="import-body" data-testid="dingtalk-personal-import">
-    <label class="field-label">导入至 <b>*</b></label>
-    <KnowledgeDestinationSelect v-model="destination" :destinations="destinations" label="导入至" :disabled="importing" />
+    <label class="field-label">默认导入至 <b>*</b></label>
+    <KnowledgeDestinationSelect v-model="destination" :destinations="destinations" label="默认导入至" :disabled="importing" />
     <div v-if="!destinations.length" class="inline-warning"><AlertTriangle :size="15"/>{{ space === 'public' ? '暂无可管理的公共位置，请联系管理员申请权限。' : '暂无个人知识库，请先创建个人知识库。' }}</div>
 
     <label class="field-label">同步频率 <b>*</b></label>
     <div class="sync-row" :class="{ expanded: frequency === '每周' || frequency === '每月' }">
       <select v-model="frequency" aria-label="同步频率"><option value="不自动同步">不自动同步</option><option value="每天">每天</option><option value="每周">每周</option><option value="每月">每月</option></select>
-      <select v-if="frequency === '每周'" v-model="weekDay" aria-label="同步周期"><option v-for="day in weekDays" :key="day">{{ day }}</option></select>
-      <select v-if="frequency === '每月'" v-model="monthDay" aria-label="同步日期"><option v-for="day in monthDays" :key="day">{{ day }}</option></select>
+      <div v-if="frequency === '每周'" class="multi-select">
+        <button type="button" class="multi-select__trigger" aria-label="同步星期" :aria-expanded="weekPickerOpen" @click="weekPickerOpen = !weekPickerOpen"><span>{{ selectedWeekDays.join('、') || '选择星期' }}</span><ChevronRight :size="14" :class="{ expanded: weekPickerOpen }"/></button>
+        <div v-if="weekPickerOpen" class="multi-select__panel" role="group" aria-label="同步星期选项"><button v-for="day in weekDays" :key="day" type="button" :aria-pressed="selectedWeekDays.includes(day)" @click="toggleWeekDay(day)">{{ day }}</button></div>
+      </div>
+      <div v-if="frequency === '每月'" class="multi-select">
+        <button type="button" class="multi-select__trigger" aria-label="同步日期" :aria-expanded="monthPickerOpen" @click="monthPickerOpen = !monthPickerOpen"><span>{{ selectedMonthDays.join('、') || '选择日期' }}</span><ChevronRight :size="14" :class="{ expanded: monthPickerOpen }"/></button>
+        <div v-if="monthPickerOpen" class="multi-select__panel multi-select__panel--days" role="group" aria-label="同步日期选项"><button v-for="day in monthDays" :key="day" type="button" :aria-pressed="selectedMonthDays.includes(day)" @click="toggleMonthDay(day)">{{ day }}</button></div>
+      </div>
       <input v-if="frequency !== '不自动同步'" v-model="schedule" type="time" aria-label="同步执行时间"/>
     </div>
 
     <button type="button" class="choose-area" data-testid="choose-dingtalk-documents" :class="{ disabled: !ready }" :disabled="!ready || importing" @click="openPicker"><span class="upload-icon"><Upload :size="21"/></span><strong>选择钉钉文档</strong><small>仅展示当前登录用户可查看并下载的文档</small></button>
 
     <section class="selected-panel" aria-label="已选钉钉文档">
-      <div v-if="selectedDocuments.length" class="selected-grid"><article v-for="document in selectedDocuments" :key="document.id" :class="{ unsupported: !document.exportable }"><FileText :size="18"/><div><strong>{{ document.name }}</strong><small>{{ document.format }} · {{ document.updatedAt }}</small><em v-if="!document.exportable">暂不支持：{{ document.exportReason }}</em></div><button type="button" :aria-label="`移除${document.name}`" @click="removeDocument(document.id)"><X :size="14"/></button></article></div>
+      <div v-if="selectedDocuments.length" class="selected-grid"><article v-for="document in selectedDocuments" :key="document.id" :class="{ unsupported: !document.exportable }"><div class="selected-document"><FileText :size="18"/><div class="selected-document__info"><strong>{{ document.name }}</strong><small>{{ document.format }} · {{ document.updatedAt }}</small><em v-if="!document.exportable">暂不支持：{{ document.exportReason }}</em></div><button type="button" :aria-label="`移除${document.name}`" @click="removeDocument(document.id)"><X :size="14"/></button></div><div class="document-destination"><label :for="`document-destination-${document.id}`">此文档落点</label><KnowledgeDestinationSelect :id="`document-destination-${document.id}`" :model-value="destinationIdFor(document.id)" :destinations="destinations" label="此文档落点" :disabled="importing || (editing && isExistingDocument(document.id))" @update:model-value="setDocumentDestination(document.id, $event)"/><small v-if="editing && isExistingDocument(document.id)">已同步副本保留原落点；修改不会移动已有文件。</small></div></article></div>
       <div v-else class="empty-selected"><FileSearch :size="46"/><strong>暂无钉钉文件</strong><span>请在上方选择钉钉文档</span></div>
     </section>
     <p v-if="skippedGroupCount" class="inline-warning" data-testid="dingtalk-group-skipped"><AlertTriangle :size="15"/>群授权暂未导入（{{ skippedGroupCount }} 项）。</p>
@@ -242,6 +278,6 @@ function runImport() {
 </template>
 
 <style scoped>
-.import-body{display:grid;gap:12px;color:#28313d}.field-label{margin-top:2px;font-size:13px}.field-label b{color:#e54d42}.sync-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sync-row.expanded{grid-template-columns:1fr 1fr 1fr}.sync-row select,.sync-row input{height:34px;border:1px solid #dcdfe6;border-radius:7px;background:#fff;padding:0 12px;color:#303846;font:13px inherit}.choose-area{display:flex;min-height:146px;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:1px dashed #1677ff;border-radius:12px;background:#fbfcff;color:#657181;cursor:pointer}.choose-area .upload-icon{display:grid;width:44px;height:44px;place-items:center;border-radius:50%;background:#f6f7f9;color:#111}.choose-area strong{color:#1677ff;font-size:13px}.choose-area small{color:#999;font-size:11px}.choose-area.disabled{opacity:.55;cursor:not-allowed}.selected-panel{min-height:230px;border:1px solid #e4e8ed;border-radius:12px;padding:14px}.selected-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.selected-grid article{display:grid;grid-template-columns:22px minmax(0,1fr) 24px;gap:8px;border:1px solid #e9ecf0;border-radius:9px;padding:10px}.selected-grid article>svg{color:#4182cf}.selected-grid strong,.selected-grid small,.selected-grid em{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selected-grid strong{font-size:12px}.selected-grid small{margin-top:3px;color:#949ca8;font-size:10px}.selected-grid em{margin-top:4px;color:#c26148;font-size:10px;font-style:normal}.selected-grid article>button{display:grid;width:22px;height:22px;place-items:center;border:0;background:transparent;color:#9199a4}.empty-selected{display:flex;min-height:200px;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#999}.empty-selected svg{color:#333}.empty-selected strong{color:#333;font-size:12px}.empty-selected span{font-size:11px}.inline-warning{display:flex;align-items:flex-start;gap:7px;margin:0;border-radius:8px;background:#fff7ed;padding:9px 11px;color:#a86622;font-size:11px}.picker-path{display:flex;align-items:center;gap:6px;margin-bottom:12px;color:#657181;font-size:12px}.picker-path button{border:0;background:transparent;padding:0;color:#506b8c}.picker-sources{display:grid;align-content:start;gap:10px;min-height:390px}.picker-sources button{display:flex;min-height:64px;align-items:center;gap:12px;border:1px solid #e5e8ec;border-radius:10px;background:#fff;padding:12px 16px;text-align:left;font-size:14px}.picker-sources button span{flex:1}.picker-sources svg:first-child{color:#2787e8}.picker-toolbar{display:flex;align-items:center;gap:16px}.select-all{display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap}.select-all input,.tree-choice input{width:16px;height:16px;accent-color:#111}.picker-search{display:flex;height:36px;flex:1;align-items:center;gap:7px;border:1px solid #dce1e7;border-radius:8px;padding:0 10px;color:#929aa5}.picker-search input{min-width:0;flex:1;border:0;outline:0;font:13px inherit}.picker-tree{min-height:350px;max-height:390px;overflow:auto;margin-top:12px;border-top:1px solid #eee;padding:7px 0}.picker-tree-row{display:flex;min-height:48px;align-items:center;gap:8px;border-radius:7px;padding:7px 12px;color:#374151}.picker-tree-row:hover,.picker-tree-row.selected{background:#f5f6f8}.tree-expand{display:grid;width:20px;height:26px;place-items:center;border:0;background:transparent;color:#89939e}.tree-expand svg.expanded{transform:rotate(90deg)}.tree-spacer{width:20px}.tree-choice{display:flex;min-width:0;flex:1;align-items:center;gap:10px}.tree-choice>svg{color:#2787e8}.tree-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.tree-empty{padding:80px 12px;text-align:center;color:#999;font-size:12px}.picker-warning{color:#bf4b3e;font-size:12px}@media(max-width:640px){.selected-grid,.sync-row,.sync-row.expanded{grid-template-columns:1fr}}
+.import-body{display:grid;gap:12px;color:#28313d}.field-label{margin-top:2px;font-size:13px}.field-label b{color:#e54d42}.sync-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sync-row.expanded{grid-template-columns:1fr 1fr 1fr}.sync-row select,.sync-row input{height:34px;border:1px solid #dcdfe6;border-radius:7px;background:#fff;padding:0 12px;color:#303846;font:13px inherit}.choose-area{display:flex;min-height:146px;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:1px dashed #1677ff;border-radius:12px;background:#fbfcff;color:#657181;cursor:pointer}.choose-area .upload-icon{display:grid;width:44px;height:44px;place-items:center;border-radius:50%;background:#f6f7f9;color:#111}.choose-area strong{color:#1677ff;font-size:13px}.choose-area small{color:#999;font-size:11px}.choose-area.disabled{opacity:.55;cursor:not-allowed}.selected-panel{min-height:230px;border:1px solid #e4e8ed;border-radius:12px;padding:14px}.selected-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.selected-grid article{display:grid;gap:9px;border:1px solid #e9ecf0;border-radius:9px;padding:10px}.selected-document{display:grid;grid-template-columns:22px minmax(0,1fr) 24px;gap:8px}.selected-document>svg,.selected-document__info>svg{color:#4182cf}.selected-document__info{min-width:0}.selected-document strong,.selected-document small,.selected-document em{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selected-document strong{font-size:12px}.selected-document small{margin-top:3px;color:#949ca8;font-size:10px}.selected-document em{margin-top:4px;color:#c26148;font-size:10px;font-style:normal}.selected-document>button{display:grid;width:22px;height:22px;place-items:center;border:0;background:transparent;color:#9199a4}.document-destination{display:grid;grid-template-columns:70px minmax(0,1fr);align-items:center;gap:8px;border-top:1px solid #f0f2f5;padding-top:8px}.document-destination>label{font-size:11px;color:#687383}.document-destination>small{grid-column:2;color:#929aa5;font-size:10px;line-height:1.5}.document-destination :deep(.destination-trigger){height:30px;font-size:11px}.multi-select{position:relative;min-width:0}.multi-select__trigger{display:flex;width:100%;height:34px;align-items:center;justify-content:space-between;gap:8px;border:1px solid #dcdfe6;border-radius:7px;background:#fff;padding:0 12px;color:#303846;font:13px inherit;cursor:pointer}.multi-select__trigger span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.multi-select__trigger svg{flex:none;transition:transform .15s}.multi-select__trigger svg.expanded{transform:rotate(90deg)}.multi-select__panel{position:absolute;z-index:20;top:calc(100% + 5px);left:0;right:0;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;max-height:220px;overflow:auto;border:1px solid #e4e7eb;border-radius:9px;background:#fff;padding:8px;box-shadow:0 7px 22px rgba(0,0,0,.12)}.multi-select__panel button{height:28px;border:1px solid #e5e8ec;border-radius:5px;background:#fff;color:#657181;font-size:11px;cursor:pointer}.multi-select__panel button[aria-pressed=true]{border-color:#1677ff;background:#eef6ff;color:#1677ff}.multi-select__panel--days{grid-template-columns:repeat(6,1fr)}.empty-selected{display:flex;min-height:200px;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#999}.empty-selected svg{color:#333}.empty-selected strong{color:#333;font-size:12px}.empty-selected span{font-size:11px}.inline-warning{display:flex;align-items:flex-start;gap:7px;margin:0;border-radius:8px;background:#fff7ed;padding:9px 11px;color:#a86622;font-size:11px}.picker-path{display:flex;align-items:center;gap:6px;margin-bottom:12px;color:#657181;font-size:12px}.picker-path button{border:0;background:transparent;padding:0;color:#506b8c}.picker-sources{display:grid;align-content:start;gap:10px;min-height:390px}.picker-sources button{display:flex;min-height:64px;align-items:center;gap:12px;border:1px solid #e5e8ec;border-radius:10px;background:#fff;padding:12px 16px;text-align:left;font-size:14px}.picker-sources button span{flex:1}.picker-sources svg:first-child{color:#2787e8}.picker-toolbar{display:flex;align-items:center;gap:16px}.select-all{display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap}.select-all input,.tree-choice input{width:16px;height:16px;accent-color:#111}.picker-search{display:flex;height:36px;flex:1;align-items:center;gap:7px;border:1px solid #dce1e7;border-radius:8px;padding:0 10px;color:#929aa5}.picker-search input{min-width:0;flex:1;border:0;outline:0;font:13px inherit}.picker-tree{min-height:350px;max-height:390px;overflow:auto;margin-top:12px;border-top:1px solid #eee;padding:7px 0}.picker-tree-row{display:flex;min-height:48px;align-items:center;gap:8px;border-radius:7px;padding:7px 12px;color:#374151}.picker-tree-row:hover,.picker-tree-row.selected{background:#f5f6f8}.tree-expand{display:grid;width:20px;height:26px;place-items:center;border:0;background:transparent;color:#89939e}.tree-expand svg.expanded{transform:rotate(90deg)}.tree-spacer{width:20px}.tree-choice{display:flex;min-width:0;flex:1;align-items:center;gap:10px}.tree-choice>svg{color:#2787e8}.tree-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.tree-empty{padding:80px 12px;text-align:center;color:#999;font-size:12px}.picker-warning{color:#bf4b3e;font-size:12px}@media(max-width:640px){.selected-grid,.sync-row,.sync-row.expanded{grid-template-columns:1fr}}
 :global(.dingtalk-import-dialog),:global(.dingtalk-picker-dialog){border-radius:18px}:global(.dingtalk-import-dialog .el-dialog__title),:global(.dingtalk-picker-dialog .el-dialog__title){font-size:18px;font-weight:500}:global(.dingtalk-import-dialog .el-dialog__footer),:global(.dingtalk-picker-dialog .el-dialog__footer){border-top:1px solid #eee;padding-top:16px}
 </style>

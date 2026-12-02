@@ -9,7 +9,7 @@ import { MATERIAL_STATUSES, MATERIAL_TYPES, useMaterialTasks, type MaterialInput
 const emit = defineEmits<{ back: [] }>()
 const route = useRoute()
 const router = useRouter()
-const { tasks, error, create, remove } = useMaterialTasks()
+const { tasks, error, create, remove } = useMaterialTasks({ seed: route.query.demoState !== 'empty' })
 const isForm = ref(route.query.view === 'config')
 const initialName = typeof route.query.name === 'string' ? route.query.name : ''
 const editing = ref<MaterialTask | null>(null)

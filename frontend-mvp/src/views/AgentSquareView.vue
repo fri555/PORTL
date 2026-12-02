@@ -4,22 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
   BookOpen,
-  Building,
   FileText,
   FileSpreadsheet,
   Presentation,
   Image,
-  Plug,
   File,
-  User,
-  Wrench,
-  Zap,
   ChevronDown,
   CheckCircle2,
-  XCircle,
   MessageSquareText,
   MessageCircle,
-  Send,
   Search,
   X,
 } from 'lucide-vue-next'
@@ -28,7 +21,7 @@ import { FIXED_USAGE_NOTICE, usageFormFromContent } from '@/utils/agentUsage'
 import { ElDialog, ElMessageBox, ElNotification } from 'element-plus'
 import { homeDraft } from '@/composables/useHomeDraft'
 import ExpertSystemTags from '@/components/expert/ExpertSystemTags.vue'
-import { expertDateLabel, expertFileFormats, expertKnowledgeEntries, expertMatchesSearch, expertOwnerLabel, expertSystemTags } from '@/utils/expertPresentation'
+import { expertDateLabel, expertFileFormats, expertKnowledgeEntries, expertMatchesSearch, expertSystemTags } from '@/utils/expertPresentation'
 import SourceChatSidebar from '@/components/chat/source-clone/SourceChatSidebar.vue'
 import { listPrototypeChatSessions } from '@/utils/prototypeChatStore'
 import { expertAgents as agents } from '@/utils/expertPrototypeStore'
@@ -149,16 +142,17 @@ const unauthorizedAgents = computed(() => {
   return filteredAgents.value.filter(a => a.usePermission === false)
 })
 
-function permissionLabel(agent: Agent) {
-  const depts = agent.useDepartments?.filter(Boolean) ?? []
-  return depts.length ? `限 ${depts[0]} 可用` : '全员可用'
+const expertGroups = computed(() =>
+  [
+    { key: 'available', title: '可用', items: availableAgents.value },
+    { key: 'more', title: '更多', items: unauthorizedAgents.value },
+  ].filter(group => group.items.length > 0),
+)
+function ownerName(agent: Agent) {
+  return agent.developerName?.trim() || '—'
 }
-function permissionIcon(agent: Agent) {
-  return agent.usePermission === false ? XCircle : CheckCircle2
-}
-function permissionClass(agent: Agent) {
-  const depts = agent.useDepartments?.filter(Boolean) ?? []
-  return depts.length ? 'restricted' : 'open'
+function ownerDepartments(agent: Agent) {
+  return agent.useDepartments?.filter(Boolean).join(' / ') || '—'
 }
 function categoryColor(category: AgentCategory) {
   return AGENT_CATEGORY_META[category]?.color ?? '#5b6b82'
@@ -198,6 +192,7 @@ function fileFormatInfo(format: string) {
       v-show="sidebarOpen"
       :additional-sessions="additionalSessions"
       @collapse="sidebarOpen = false"
+      @expand="sidebarOpen = true"
       @new-chat="openChatAction('new')"
       @search="openChatAction('search')"
       @open-session="id => openChatAction('session', id)"
@@ -210,103 +205,65 @@ function fileFormatInfo(format: string) {
       <div class="expert-sticky-header">
         <header class="market-header">
           <h1>专家中心</h1>
-          <label class="market-search"><Search :size="17" /><input v-model="searchQuery" aria-label="搜索专家" placeholder="搜索名称或简介" maxlength="60" /><button v-if="searchQuery" aria-label="清空搜索" @click="searchQuery = ''"><X :size="15" /></button></label>
+          <label class="market-search"><Search class="search-icon" :size="16" /><input v-model="searchQuery" aria-label="搜索专家" placeholder="搜索名称和简介" maxlength="50" /><button v-if="searchQuery" aria-label="清空搜索" @click="searchQuery = ''"><X :size="14" /></button></label>
         </header>
-        <section class="catalogue">
-        <div class="filters">
-          <div class="category-tabs">
-            <button
-              v-for="tab in categoryTabs"
-              :key="tab.key"
-              :class="{ active: activeCategory === tab.key }"
-              @click="activeCategory = tab.key"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
-        </div>
-        </section>
-      </div>
-      <section v-if="availableAgents.length > 0" class="recommend-section">
-        <h2 class="section-title">可用</h2>
-        <div class="agent-grid">
-          <article
-            v-for="agent in availableAgents"
-            :key="agent.id"
-            class="agent-card"
-            :class="{ 'no-permission': agent.usePermission === false }"
-            tabindex="0"
-            role="button"
-            :aria-label="'查看' + agent.name + '详情'"
-            @keydown.enter.self="detailAgent = agent"
-            @keydown.space.self.prevent="detailAgent = agent"
-            @click="detailAgent = agent"
+        <div class="market-filters">
+          <button
+            v-for="tab in categoryTabs"
+            :key="tab.key"
+            :aria-pressed="activeCategory === tab.key"
+            :class="{ active: activeCategory === tab.key }"
+            @click="activeCategory = tab.key"
           >
-            <div class="card-top-badges">
-              <span class="perm-icon" :title="permissionLabel(agent)"><component :is="permissionIcon(agent)" :size="12" /></span>
-              <span v-if="expertOwnerLabel(agent) !== '未配置负责人'" class="owner-badge"><User :size="12" />{{ expertOwnerLabel(agent) }}</span>
-              <span v-for="dept in (agent.useDepartments?.filter(Boolean) ?? [])" :key="dept" class="dept-badge"><Building :size="12" />{{ dept }}</span>
-            </div>
-            <div class="agent-avatar card-avatar" :style="{ background: categoryColor(agent.category) }">
-              <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
-              <span v-else>{{ agent.name.slice(0, 1) }}</span>
-            </div>
-            <div class="agent-copy">
-              <h3 :title="agent.name">{{ agent.name }}</h3>
-              <p :title="agent.description?.trim() || '默认智能体'">{{ agent.description?.trim() || '默认智能体' }}</p>
-            </div>
-            <ExpertSystemTags :tags="expertSystemTags(agent)" />
-            <button v-if="agent.usePermission !== false" data-testid="expert-primary-action" class="card-primary chat-btn" @click.stop="useAgent(agent)">
-              <MessageCircle :size="14" />召唤
-            </button>
-            <button v-else data-testid="expert-primary-action" class="card-primary apply-btn" @click.stop="applyPermission(agent)">
-              <Send :size="14" />申请
-            </button>
-          </article>
+            {{ tab.label }}
+          </button>
         </div>
-      </section>
-      <section v-if="unauthorizedAgents.length" class="more-section">
-        <h2 class="section-title">更多</h2>
-        <div class="agent-grid">
-        <article
-          v-for="agent in unauthorizedAgents"
-          :key="agent.id"
-          class="agent-card"
-          :class="{ 'no-permission': agent.usePermission === false }"
-          tabindex="0"
-          role="button"
-          :aria-label="'查看' + agent.name + '详情'"
-          @keydown.enter.self="detailAgent = agent"
-          @keydown.space.self.prevent="detailAgent = agent"
-          @click="detailAgent = agent"
-        >
-          <div class="card-top-badges">
-            <span class="perm-icon" :title="permissionLabel(agent)"><component :is="permissionIcon(agent)" :size="12" /></span>
-            <span v-if="expertOwnerLabel(agent) !== '未配置负责人'" class="owner-badge"><User :size="12" />{{ expertOwnerLabel(agent) }}</span>
-            <span v-for="dept in (agent.useDepartments?.filter(Boolean) ?? [])" :key="dept" class="dept-badge"><Building :size="12" />{{ dept }}</span>
-          </div>
-          <div class="agent-avatar card-avatar" :style="{ background: categoryColor(agent.category) }">
-            <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
-            <span v-else>{{ agent.name.slice(0, 1) }}</span>
-          </div>
-          <div class="agent-copy">
-            <h3 :title="agent.name">{{ agent.name }}</h3>
-            <p :title="agent.description?.trim() || '默认智能体'">{{ agent.description?.trim() || '默认智能体' }}</p>
-          </div>
-          <ExpertSystemTags :tags="expertSystemTags(agent)" />
-          <button v-if="agent.usePermission !== false" data-testid="expert-primary-action" class="card-primary chat-btn" @click.stop="useAgent(agent)">
-            <MessageCircle :size="14" />召唤
-          </button>
-          <button v-else data-testid="expert-primary-action" class="card-primary apply-btn" @click.stop="applyPermission(agent)">
-            <Send :size="14" />申请
-          </button>
-        </article>
       </div>
-      </section>
-      <div v-if="!availableAgents.length && !unauthorizedAgents.length" class="empty">
-        <Search :size="28" />
-        <h3>没有找到匹配的专家</h3>
-        <p>尝试更换关键词或分类。</p>
+      <div class="market-body">
+        <section v-for="group in expertGroups" :key="group.key" class="expert-group">
+          <h2 class="section-title">{{ group.title }}</h2>
+          <div class="agent-grid">
+            <article
+              v-for="agent in group.items"
+              :key="agent.id"
+              class="agent-card"
+              tabindex="0"
+              role="button"
+              :aria-label="'查看' + agent.name + '详情'"
+              @keydown.enter.self="detailAgent = agent"
+              @keydown.space.self.prevent="detailAgent = agent"
+              @click="detailAgent = agent"
+            >
+              <div class="card-top">
+                <button type="button" class="card-heading" aria-label="使用说明" :title="agent.name" @click.stop="detailAgent = agent">
+                  <span class="agent-avatar card-avatar" :style="{ background: categoryColor(agent.category) }">
+                    <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
+                    <span v-else>{{ agent.name.slice(0, 1) }}</span>
+                  </span>
+                  <span class="card-identity">
+                    <strong>{{ agent.name }}</strong>
+                    <span class="card-meta">
+                      <span>负责人 {{ ownerName(agent) }}</span>
+                      <span>部门 {{ ownerDepartments(agent) }}</span>
+                    </span>
+                  </span>
+                </button>
+                <button v-if="agent.usePermission !== false" data-testid="expert-primary-action" class="card-chat" aria-label="去对话" title="去对话" @click.stop="useAgent(agent)">
+                  <MessageCircle :size="16" />
+                </button>
+                <button v-else data-testid="expert-primary-action" class="card-apply" @click.stop="applyPermission(agent)">申请</button>
+              </div>
+              <p class="card-desc" :title="agent.description?.trim() || '暂无介绍'">{{ agent.description?.trim() || '暂无介绍' }}</p>
+              <div class="card-tags" @click.stop><ExpertSystemTags :tags="expertSystemTags(agent)" /></div>
+            </article>
+          </div>
+        </section>
+        <div v-if="!expertGroups.length" class="empty">
+          <Search :size="28" />
+          <h3>{{ searchQuery.trim() || activeCategory !== 'all' ? '暂无匹配的专家' : '暂无可展示的专家' }}</h3>
+          <p>试试其他关键词，或清空筛选查看全部专家。</p>
+          <button v-if="searchQuery.trim() || activeCategory !== 'all'" @click="searchQuery = ''; activeCategory = 'all'">清空筛选</button>
+        </div>
       </div>
     </section>
 
@@ -412,51 +369,47 @@ function fileFormatInfo(format: string) {
 </template>
 
 <style scoped>
-.expert-workspace { display:flex; height:calc(100vh - 65px); min-height:620px; margin:0 8px 8px; overflow:hidden; border:1px solid #ededed; border-radius:8px; background:#f8f9fa; }
-.expert-market { min-width:0; flex:1; overflow-y:auto; color:#202631; font-family:system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; }
-.expert-sticky-header { position:sticky; top:0; z-index:10; background:#f8f9fa; }
-.market-header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:30px 28px 22px; background:#f8f9fa; }
-.market-header h1 { margin:0; font-size:22px; font-weight:600; letter-spacing:-.5px; }
-.market-search { display:flex; width:300px; height:38px; flex:0 1 300px; align-items:center; gap:8px; border:1px solid #e0e4e8; border-radius:10px; padding:0 12px; background:#fff; color:#8993a1; }
-.market-search:focus-within { border-color:#93b9ef; box-shadow:0 0 0 2px #eff6ff; }
-.market-search input { min-width:0; flex:1; border:0; outline:0; font:13px inherit; color:#334155; background:transparent; }
-.market-search button { display:grid; border:0; background:transparent; color:#8893a2; cursor:pointer; }
-.catalogue { padding:0 28px 0; }
-.catalogue .filters { border-bottom:1px solid #e3e6ea; margin-bottom:0; padding-bottom:12px; background:#f8f9fa; }
-.category-tabs { display:flex; gap:8px; overflow:auto; }
-.category-tabs button { height:30px; flex-shrink:0; border:0; border-radius:7px; background:transparent; padding:0 13px; color:#6b7280; font:13px inherit; cursor:pointer; }
-.category-tabs button.active { background:#e9edf1; color:#111827; font-weight:500; }
-.recommend-section { margin-bottom:24px; padding:22px 28px 0; }
-.more-section { margin-top:8px; padding:0 28px 32px; }
-.section-title { display:flex; align-items:center; margin:0 0 14px; font-size:16px; font-weight:600; color:#202631; }
-.recommend-badge { font-size:12px; font-weight:normal; background:#f0f9ff; color:#0284c7; padding:2px 8px; border-radius:12px; margin-left:8px; }
-.agent-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:16px; }
-.agent-card { position:relative; display:flex; min-width:0; height:294px; box-sizing:border-box; flex-direction:column; align-items:center; border:1px solid #e6e9ec; border-radius:18px; padding:14px 18px 17px; background:#fff; cursor:pointer; transition:border-color .15s,box-shadow .15s; overflow:hidden; }
-.agent-card:hover { border-color:#d2dae3; box-shadow:0 5px 18px rgba(33,45,62,.05); }
-.agent-avatar { display:grid; flex-shrink:0; place-items:center; overflow:hidden; color:#fff; font-size:22px; font-weight:600; }
+.expert-workspace { display:flex; height:100%; min-height:0; min-width:0; overflow:hidden; background:#f9fafb; }
+.expert-market { display:flex; min-width:0; flex:1; flex-direction:column; margin:0 8px 8px 0; overflow:hidden; border:1px solid #edeef1; border-radius:12px; background:#fff; color:#111; }
+.expert-sticky-header { flex-shrink:0; padding:15px 31px 0; background:#fff; }
+.market-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:12px; }
+.market-header h1 { margin:0; flex-shrink:0; white-space:nowrap; font-size:16px; font-weight:500; line-height:24px; color:#111; }
+.market-search { position:relative; display:flex; width:240px; max-width:50%; height:32px; align-items:center; border:1px solid #dfe2e6; border-radius:8px; background:#fff; color:#999; transition:border-color .15s; }
+.market-search:focus-within { border-color:#111; }
+.market-search .search-icon { position:absolute; left:12px; pointer-events:none; }
+.market-search input { min-width:0; flex:1; height:100%; padding:0 12px 0 36px; border:0; outline:0; background:transparent; color:#111; font:14px/22px inherit; }
+.market-search input::placeholder { color:#bebebe; }
+.market-search button { display:grid; margin-right:8px; padding:2px; border:0; border-radius:4px; background:transparent; color:#999; cursor:pointer; }
+.market-filters { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+.market-filters button { height:28px; padding:0 12px; border:0; border-radius:6px; background:transparent; color:#666; font:14px inherit; font-weight:400; cursor:pointer; transition:background-color .12s; }
+.market-filters button:hover { background:#f6f6f6; }
+.market-filters button.active { background:#f5f5f5; color:#111; font-weight:500; }
+.market-body { flex:1; min-height:0; overflow-y:auto; padding:0 31px 16px; }
+.expert-group + .expert-group { margin-top:24px; }
+.section-title { margin:0 0 12px; font-size:14px; font-weight:500; line-height:22px; color:#111; }
+.agent-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.agent-card { min-width:0; padding:15px; border:1px solid #f1f1f1; border-radius:16px; background:#fff; box-shadow:0 3px 16px #f8f8f8; cursor:pointer; transition:box-shadow .15s; }
+.agent-card:hover,.agent-card:focus-within { box-shadow:0 6px 24px -6px rgba(0,0,0,.08); }
+.card-top { display:flex; align-items:center; gap:12px; }
+.card-heading { display:flex; min-width:0; flex:1; align-items:center; gap:12px; padding:0; border:0; background:transparent; color:#111; text-align:left; cursor:pointer; }
+.agent-avatar { display:grid; flex-shrink:0; place-items:center; overflow:hidden; color:#fff; font-size:18px; font-weight:600; }
 .agent-avatar img { width:100%; height:100%; object-fit:cover; }
-.agent-avatar.card-avatar { width:52px; height:52px; border-radius:50%; }
-.agent-copy { min-width:0; width:100%; margin-top:10px; text-align:center; }
-.agent-copy h3 { overflow:hidden; margin:0; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; line-height:23px; }
-.agent-copy p { display:-webkit-box; min-height:38px; overflow:hidden; margin:6px 0 0; color:#737d89; font-size:12px; line-height:19px; text-align:left; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-.perm-icon { display:inline-flex; align-items:center; justify-content:center; height:20px; padding:0 5px; border-radius:12px; font-size:11px; background:#f0fdf4; border:1px solid #bbf7d0; color:#22c55e; }
-.agent-card.no-permission .perm-icon { background:#fef2f2; border-color:#fecaca; color:#ef4444; }
-.card-top-badges { display:flex; flex-wrap:wrap; gap:4px; width:100%; align-self:flex-start; margin-bottom:4px; }
-.card-tag-row { display:flex; flex-wrap:wrap; gap:5px; width:100%; margin-top:6px; }
-.owner-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:12px; font-size:11px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe; }
-.dept-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:12px; font-size:11px; background:#f9fafb; color:#6b7280; border:1px solid #e5e7eb; }
-.agent-card.no-permission { border-color:#d1d5db; background:#fafafa; }
-.apply-btn { border-color:#176fd1!important; background:#2563eb!important; color:#fff!important; cursor:pointer!important; }
-.apply-btn:hover { background:#1d4ed8!important; }
-
-.chat-btn { background:#22c55e!important; color:#fff!important; border-color:#22c55e!important; border-radius:10px; font-size:13px; font-weight:500; }
-.chat-btn:hover { background:#16a34a!important; border-color:#16a34a!important; }
-.card-primary { display:flex; width:100%; min-height:34px; margin-top:auto; align-items:center; justify-content:center; gap:6px; border:1px solid #dfe4ea; border-radius:18px; background:#fff; color:#465569; font:12px inherit; cursor:pointer; }
-.card-primary:hover { border-color:#c2d4e9; background:#f4f8fe; }
-.empty { display:flex; min-height:260px; flex-direction:column; align-items:center; justify-content:center; color:#9ba3ad; padding:0 28px; }
-.empty h3 { margin:10px 0 4px; color:#4a5564; font-size:14px; }
+.agent-avatar.card-avatar { width:48px; height:48px; border-radius:12px; }
+.card-identity { display:flex; min-width:0; flex-direction:column; gap:4px; }
+.card-identity strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:500; line-height:22px; }
+.card-meta { display:flex; min-width:0; color:#999; font-size:12px; line-height:20px; }
+.card-meta > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.card-meta > span + span { margin-left:12px; padding-left:12px; border-left:1px solid #eaeaea; }
+.card-chat { display:inline-flex; flex-shrink:0; width:32px; height:32px; align-items:center; justify-content:center; padding:0; border:0; border-radius:8px; background:transparent; color:#666; cursor:pointer; }
+.card-chat:hover { background:#f6f6f6; color:#111; }
+.card-apply { flex-shrink:0; height:24px; padding:0 8px; border:1px solid #d3d3d3; border-radius:8px; background:#fff; color:#111; font:12px inherit; font-weight:400; cursor:pointer; }
+.card-apply:hover { background:#f6f6f6; }
+.card-desc { display:-webkit-box; height:40px; margin:8px 0; overflow:hidden; color:#666; font-size:12px; line-height:20px; overflow-wrap:anywhere; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+.card-tags { display:flex; flex-wrap:wrap; gap:4px; }
+.empty { display:flex; min-height:260px; flex-direction:column; align-items:center; justify-content:center; color:#999; }
+.empty h3 { margin:10px 0 4px; color:#111; font-size:14px; font-weight:500; }
 .empty p { margin:0; font-size:12px; }
-.empty button { margin-top:10px; border:0; background:transparent; color:#2673ca; cursor:pointer; }
+.empty button { margin-top:10px; border:0; background:transparent; color:#0066ff; font-size:12px; cursor:pointer; }
 .dialog-content { color:#202631; font-family:system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; }
 .expert-modal { display:flex; width:100%; max-height:min(82vh,850px); flex-direction:column; overflow:hidden; background:#fff; border-radius:16px; }
 .modal-hero { position:relative; display:flex; flex:0 0 auto; align-items:center; gap:15px; border-bottom:1px solid #e9edf1; padding:23px 28px; background:#fbfcfe; }
@@ -543,8 +496,10 @@ function fileFormatInfo(format: string) {
 @media (max-width:620px) { .basic-grid,.capability-cards { grid-template-columns:1fr; } }
 button:disabled { opacity:.45; cursor:not-allowed; }
 .agent-card:focus-visible,button:focus-visible { outline:2px solid #1677ff; outline-offset:3px; }
-@media (max-width:900px) { .catalogue { padding:0 18px 0; } .market-header { padding:24px 18px 20px; } .recommend-section { padding:22px 18px 0; } .more-section { padding:0 18px 30px; } .empty { padding:0 18px; } .agent-grid { grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px; } }
-@media (max-width:620px) { .market-header { flex-wrap:wrap; } .market-search { width:100%; flex-basis:100%; } .agent-grid { grid-template-columns:1fr; } .usage-field { grid-template-columns:1fr; gap:4px; } .usage-intro span { display:none; } }
+@media (max-width:1024px) { .agent-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:900px) { .expert-sticky-header { padding:15px 16px 0; } .market-body { padding:0 16px 16px; } }
+@media (max-width:767px) { .agent-grid { grid-template-columns:minmax(0,1fr); } .card-meta { flex-direction:column; } .card-meta > span + span { margin-left:0; padding-left:0; border-left:0; } }
+@media (max-width:620px) { .market-header { flex-wrap:wrap; } .market-search { width:100%; max-width:100%; flex-basis:100%; } .usage-field { grid-template-columns:1fr; gap:4px; } .usage-intro span { display:none; } }
 @media (prefers-reduced-motion:reduce) { .agent-card { transition:none; } }
 </style>
 <style>

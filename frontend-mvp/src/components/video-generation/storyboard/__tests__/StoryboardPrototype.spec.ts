@@ -146,6 +146,18 @@ describe('video storyboard prototype', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
+  it('closes the storyboard asset drawer only when clicking the blank overlay', async () => {
+    const wrapper = mount(StoryboardResult, { props: { task } })
+    await wrapper.get('[data-testid="asset-drawer-open"]').trigger('click')
+    const drawer = wrapper.get('[data-testid="asset-drawer"]')
+
+    await drawer.trigger('click')
+    expect(wrapper.find('[data-testid="asset-drawer"]').exists()).toBe(true)
+
+    await wrapper.get('.vp-drawer-mask').trigger('click')
+    expect(wrapper.find('[data-testid="asset-drawer"]').exists()).toBe(false)
+  })
+
   it('selects a different storyboard segment from the timeline', async () => {
     const wrapper = mount(StoryboardResult, { props: { task: { ...task, input: { ...task.input,
       segments: [...task.input.segments, { segmentId: 'shot-2', startTime: 8, endTime: 16, visualDescription: '咖啡流入杯中', referenceImages: [] }] } } } })

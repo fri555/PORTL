@@ -34,6 +34,7 @@ vi.mock('@/composables/useFontLibrary', async () => {
   return { useFontLibrary: () => api, variantPath: api.variantPath, __fontLibraryTestApi: { fonts: fontsRef, deleteUploadedFont: deleteUploadedFontMock, reset: () => { fontsRef.value = seed() } } }
 })
 
+import assetLibrarySource from '../AssetLibrary.vue?raw'
 import AssetLibrary from '../AssetLibrary.vue'
 import FontUploadDialog from '../FontUploadDialog.vue'
 
@@ -52,18 +53,20 @@ async function fontLibraryTestApi() {
  */
 const wrappers: VueWrapper[] = []
 
-function makeRouter() {
-  return createRouter({ history: createMemoryHistory(), routes: [{ path: '/video-gen/:capability', component: AssetLibrary }] })
+function makeRouter(query = '') {
+  return createRouter({ history: createMemoryHistory(`/video-gen/asset-library${query}`), routes: [{ path: '/video-gen/:capability', component: AssetLibrary }] })
 }
 
-function mountLibrary() {
-  const router = makeRouter()
+async function mountLibrary(query = '') {
+  const router = makeRouter(query)
+  await router.push(`/video-gen/asset-library${query}`)
+  await router.isReady()
   const wrapper = mount(AssetLibrary, { global: { plugins: [router] } })
   wrappers.push(wrapper)
   return wrapper
 }
 
-type LibraryWrapper = ReturnType<typeof mountLibrary>
+type LibraryWrapper = Awaited<ReturnType<typeof mountLibrary>>
 
 /** 向弹窗的文件夹输入框注入一批带包内层级的字体文件（jsdom 不实现 webkitRelativePath，需手动定义）。 */
 async function pickFontFolder(wrapper: LibraryWrapper, paths: string[]) {
@@ -79,7 +82,8 @@ async function pickFontFolder(wrapper: LibraryWrapper, paths: string[]) {
 }
 
 async function mountFontTab() {
-  const wrapper = mountLibrary()
+  const wrapper = await mountLibrary('?legacy=1')
+  await vi.waitFor(() => expect(wrapper.findAll('[role="tab"]').length).toBeGreaterThan(1))
   await wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('字体库'))!.trigger('click')
   return wrapper
 }
@@ -121,7 +125,9 @@ afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 
 describe('资产库字体库页签', () => {
   it('adds 字体库 as a sixth asset tab and switches to a dedicated font grid', async () => {
-    const wrapper = mountLibrary()
+    const wrapper = await mountLibrary('?legacy=1')
+    await vi.waitFor(() => expect(wrapper.findAll('[role="tab"]').length).toBeGreaterThan(1))
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(true))
     expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text().replace(/\d+$/, ''))).toEqual([
       '视频库',
       '脚本库',
@@ -259,6 +265,31 @@ describe('资产库字体库页签', () => {
     expect(wrapper.find('[role="dialog"][aria-label="字体详情"]').exists()).toBe(false)
   })
 
+  it('closes the font detail drawer only when clicking the blank overlay', async () => {
+    const wrapper = await mountFontTab()
+    await findCard(wrapper, '霞鹜文楷')!.trigger('click')
+    const drawer = wrapper.get('[role="dialog"][aria-label="字体详情"]')
+
+    await drawer.trigger('click')
+    expect(wrapper.find('[role="dialog"][aria-label="字体详情"]').exists()).toBe(true)
+
+    await wrapper.get('.drawer-layer').trigger('click')
+    expect(wrapper.find('[role="dialog"][aria-label="字体详情"]').exists()).toBe(false)
+  })
+
+  it('closes the asset detail drawer only when clicking the blank overlay', async () => {
+    const wrapper = await mountLibrary('?legacy=1')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-card"]').exists()).toBe(true))
+    await wrapper.get('[data-testid="asset-card"]').trigger('click')
+    const drawer = wrapper.get('.detail-drawer')
+
+    await drawer.trigger('click')
+    expect(wrapper.find('.detail-drawer').exists()).toBe(true)
+
+    await wrapper.get('.drawer-layer').trigger('click')
+    expect(wrapper.find('.detail-drawer').exists()).toBe(false)
+  })
+
   it('shows a dash instead of an empty range for fonts without an authorization period', async () => {
     const wrapper = await mountFontTab()
     await findCard(wrapper, 'Helvetica Neue')!.trigger('click')
@@ -360,6 +391,8 @@ describe('资产库字体库页签', () => {
       fileSize: '1.2 MB',
       commercialUse: '是',
       authType: '永久授权',
+      visibilityDuration: '永久可见',
+      tags: ['可复用素材'],
       description: '即时上传的黑体整包',
       variants: [{ format: 'ttf', fileName: 'instant.ttf', relativePath: 'instant-font/instant.ttf', size: '1.2 MB', url: '' }],
       fontPackage: 'instant-font',
@@ -405,15 +438,41 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
   const dialogWrappers: VueWrapper[] = []
 
   async function mountDialog() {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/video-gen/:capability', component: AssetLibrary }] })
+    const router = createRouter({ history: createMemoryHistory('/video-gen/asset-library?legacy=1'), routes: [{ path: '/video-gen/:capability', component: AssetLibrary }] })
+    await router.push('/video-gen/asset-library?legacy=1')
+    await router.isReady()
     const wrapper = mount(AssetLibrary, { global: { plugins: [router] } })
     dialogWrappers.push(wrapper)
+    await vi.waitFor(() => expect(wrapper.findAll('[role="tab"]').length).toBeGreaterThan(1))
     await wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('字体库'))!.trigger('click')
     await wrapper.get('[data-testid="font-upload-btn"]').trigger('click')
     return wrapper
   }
 
   afterEach(() => dialogWrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
+
+  /** 上传目录：点按钮开弹窗 → 按展示名点选目录项 → 确认（弹窗是主弹窗的兄弟节点，故从 wrapper 取）。 */
+  async function pickUploadDir(wrapper: VueWrapper, label: string) {
+    await wrapper.get('[data-testid="font-upload-dir-picker"]').trigger('click')
+    const modal = wrapper.get('[data-testid="font-upload-dir-modal"]')
+    const option = modal.findAll('[data-testid="font-upload-dir-option"]').find((item) => item.text().trim() === label)
+    expect(option, `目录项 ${label} 不存在`).toBeTruthy()
+    await option!.trigger('click')
+    await modal.get('[data-testid="font-upload-dir-confirm"]').trigger('click')
+  }
+
+  /** 标签：点按钮开弹窗 → 勾选标签 → 确认。默认第一个标签即可满足必填。 */
+  async function pickUploadTags(wrapper: VueWrapper, tags: string[] = ['可复用素材']) {
+    await wrapper.get('[data-testid="font-upload-tag-picker"]').trigger('click')
+    const modal = wrapper.get('[data-testid="font-upload-tag-modal"]')
+    const options = modal.findAll('[data-testid="font-upload-tag-option"]')
+    for (const tag of tags) {
+      const option = options.find((item) => item.text().trim() === tag)
+      expect(option, `标签 ${tag} 不存在`).toBeTruthy()
+      await option!.trigger('click')
+    }
+    await modal.get('[data-testid="font-upload-tag-confirm"]').trigger('click')
+  }
 
   it('uploads a folder instead of a zip, keeping the hierarchy in the file list', async () => {
     const wrapper = await mountDialog()
@@ -448,18 +507,25 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     expect(block.get('.fp-row--file').text()).toContain('TTF')
   })
 
-  it('defaults the two radio fields to their first option and only shows the date range for 限时授权', async () => {
+  it('defaults the three radio fields to their first option and only shows the date range for 限时授权', async () => {
     const wrapper = await mountDialog()
     const dialog = wrapper.get('[data-testid="font-upload-dialog"]')
 
-    // 两个单选字段均必填、默认选中第一项
+    // 三个单选字段均必填、默认选中第一项
     const checked = (testid: string) => dialog.findAll(`[data-testid="${testid}"] input[type="radio"]`).filter((item) => (item.element as HTMLInputElement).checked).map((item) => item.attributes('value'))
     expect(checked('font-upload-commercial')).toEqual(['是'])
     expect(checked('font-upload-auth-type')).toEqual(['永久授权'])
-    // 本期不做标签；字体上传目录改为弹窗内的原生 select（见下条用例），不复用视频类上传的 open-directory-picker 按钮
+    expect(checked('font-upload-visibility')).toEqual(['永久可见'])
+    expect(dialog.findAll('[data-testid="font-upload-visibility"] input[type="radio"]').map((item) => item.attributes('value'))).toEqual(['永久可见', '3天可见', '7天可见', '15天可见'])
+
+    // 标签与可见时长补齐：不复用视频类上传的 open-tag-picker/open-directory-picker，改用字体弹窗自己的按钮 + 弹窗
     expect(dialog.find('[data-testid="open-tag-picker"]').exists()).toBe(false)
     expect(dialog.find('[data-testid="open-directory-picker"]').exists()).toBe(false)
-    expect(dialog.find('[data-testid="font-upload-dir"]').exists()).toBe(true)
+    expect(dialog.get('[data-testid="font-upload-dir"]').text()).toBe('请选择目录')
+    expect(dialog.get('[data-testid="font-upload-selected-tags"]').text()).toBe('请添加标签')
+    // 未打开前，两个选择器弹窗不存在
+    expect(wrapper.find('[data-testid="font-upload-dir-modal"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="font-upload-tag-modal"]').exists()).toBe(false)
 
     // 永久授权不出现日期选择器
     expect(dialog.find('[data-testid="font-upload-auth-range"]').exists()).toBe(false)
@@ -469,22 +535,36 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     expect(dialog.find('[data-testid="font-upload-auth-range"]').exists()).toBe(false)
   })
 
-  it('replaces the upload category cascader with an upload-directory picker whose options derive from the categories', async () => {
+  it('replaces the upload category cascader with a directory-picker modal whose options derive from the categories', async () => {
     const wrapper = await mountDialog()
     const dialog = wrapper.get('[data-testid="font-upload-dialog"]')
     // 上传弹窗内不再有字体分类级联（工具栏筛选级联保留，见上方用例）
     expect(dialog.find('[data-testid="font-upload-category-trigger"]').exists()).toBe(false)
-    // 上传目录 select：选项来自分类口径，层级用「›」分隔；英文字体无子层故不带「›」
-    const options = dialog.get('[data-testid="font-upload-dir"]').findAll('option').map((o) => o.text())
-    expect(options).toEqual([
-      '请选择上传目录',
-      '中文字体 › 黑体 / 创意体',
-      '中文字体 › 宋体 / 楷体 / 行书 / 手写体',
+
+    await wrapper.get('[data-testid="font-upload-dir-picker"]').trigger('click')
+    const modal = wrapper.get('[data-testid="font-upload-dir-modal"]')
+    // 大类为树根，可选项来自分类口径：中文字体下钻两个捆绑标签，英文字体无子层故以大类自身为唯一选项
+    expect(modal.findAll('.fu-tree-root').map((root) => root.text().trim())).toEqual(['中文字体', '英文字体'])
+    expect(modal.findAll('[data-testid="font-upload-dir-option"]').map((option) => option.text().trim())).toEqual([
+      '黑体 / 创意体',
+      '宋体 / 楷体 / 行书 / 手写体',
       '英文字体',
     ])
+    // 未点选时确认按钮禁用
+    expect((modal.get('[data-testid="font-upload-dir-confirm"]').element as HTMLButtonElement).disabled).toBe(true)
+
+    // 取消不回填上传目录
+    await modal.get('[data-testid="font-upload-dir-option"]').trigger('click')
+    await modal.findAll('button').find((btn) => btn.text() === '取消')!.trigger('click')
+    expect(wrapper.find('[data-testid="font-upload-dir-modal"]').exists()).toBe(false)
+    expect(dialog.get('[data-testid="font-upload-dir"]').text()).toBe('请选择目录')
+
+    // 点选后确认回填，展示口径为「大类 › 子类」
+    await pickUploadDir(wrapper, '黑体 / 创意体')
+    expect(dialog.get('[data-testid="font-upload-dir"]').text()).toBe('中文字体 › 黑体 / 创意体')
   })
 
-  it('blocks submission until an upload directory is chosen, then derives the category from it', async () => {
+  it('requires an upload directory and at least one tag before submitting, then derives the category', async () => {
     const wrapper = await mountDialog()
     const dialog = wrapper.get('[data-testid="font-upload-dialog"]')
     await pickFontFolder(wrapper, ['MyFont/ttf/MyFont-Regular.ttf', 'MyFont/web/MyFont-Regular.woff2'])
@@ -496,8 +576,16 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     expect(dialog.get('[role="alert"]').text()).toContain('请选择上传目录')
     expect(wrapper.findComponent(FontUploadDialog).emitted('submit')).toBeUndefined()
 
-    // 选中「中文字体 › 黑体 / 创意体」→ 分类自动派生为中文子类，提交放行
-    await dialog.get('[data-testid="font-upload-dir"]').setValue('中文字体 › 黑体 / 创意体')
+    // 目录已选、标签未选：标签同样必填，继续拦截
+    await pickUploadDir(wrapper, '黑体 / 创意体')
+    await dialog.get('[data-testid="font-upload-submit"]').trigger('click')
+    await flushPromises()
+    expect(dialog.get('[role="alert"]').text()).toContain('请至少选择一个标签')
+    expect(wrapper.findComponent(FontUploadDialog).emitted('submit')).toBeUndefined()
+
+    // 补齐标签 → 提交放行
+    await pickUploadTags(wrapper, ['可复用素材', '双11'])
+    expect(dialog.get('[data-testid="font-upload-selected-tags"]').text()).toBe('可复用素材、双11')
     await dialog.get('[data-testid="font-upload-submit"]').trigger('click')
     await flushPromises()
     const [[payload]] = wrapper.findComponent(FontUploadDialog).emitted('submit') as unknown as Array<[any]>
@@ -513,6 +601,9 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
       fileName: 'MyFont-Regular.ttf',
       commercialUse: '是',
       authType: '永久授权',
+      // 标签随表单上报，可见时长取默认项
+      tags: ['可复用素材', '双11'],
+      visibilityDuration: '永久可见',
       description: '黑体整包，适合详情页标题',
       fontPackage: 'MyFont',
     })
@@ -534,7 +625,8 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     const wrapper = await mountDialog()
     const dialog = wrapper.get('[data-testid="font-upload-dialog"]')
     await pickFontFolder(wrapper, ['Noto/Regular.ttf'])
-    await dialog.get('[data-testid="font-upload-dir"]').setValue('英文字体')
+    await pickUploadDir(wrapper, '英文字体')
+    await pickUploadTags(wrapper)
     await dialog.get('[data-testid="font-upload-description"]').setValue('英文字体整包')
     await dialog.get('[data-testid="font-upload-submit"]').trigger('click')
     await flushPromises()
@@ -553,10 +645,11 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     expect(dialog.find('[data-testid="font-upload-name-display"]').exists()).toBe(false)
 
     await pickFontFolder(wrapper, ['思源黑体 CN/SourceHanSansCN-Regular.ttf', '思源黑体 CN/otf/SourceHanSansCN-Bold.otf'])
-    // 选中文件夹后，只读展示区自动回填文件夹名
+    // 选中文件夹后，只读展示区自动回填文件夹名（布局为字段名在左、只读值在右）
     const display = dialog.get('[data-testid="font-upload-name-display"]')
-    expect(display.text()).toContain('字体名称（来自文件夹）')
-    expect(display.get('.fu-readonly-name').text()).toBe('思源黑体 CN')
+    expect(display.get('.fu-label').text()).toBe('字体名称')
+    expect(display.get('.fu-readonly-name').text()).toBe('思源黑体 CN（来自文件夹）')
+    expect(display.get('.fu-readonly-name small').text()).toBe('（来自文件夹）')
     // 只读区不是输入框，用户无法手改
     expect(display.find('input').exists()).toBe(false)
   })
@@ -580,9 +673,10 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     await pickFontFolder(wrapper, ['Noto Sans/Regular.ttf', 'Noto Sans/Bold.otf'])
     // 一个文件夹内多个字重文件归为同一预览区（一个条目）
     expect(dialog.get('[data-testid="font-upload-preview"]').text()).toContain('2 个字体文件')
-    expect(dialog.get('[data-testid="font-upload-name-display"]').get('.fu-readonly-name').text()).toBe('Noto Sans')
+    expect(dialog.get('[data-testid="font-upload-name-display"]').get('.fu-readonly-name').text()).toBe('Noto Sans（来自文件夹）')
 
-    await dialog.get('[data-testid="font-upload-dir"]').setValue('英文字体')
+    await pickUploadDir(wrapper, '英文字体')
+    await pickUploadTags(wrapper)
     await dialog.get('[data-testid="font-upload-description"]').setValue('一个文件夹产出单个字体条目')
     await dialog.get('[data-testid="font-upload-submit"]').trigger('click')
     await flushPromises()
@@ -591,5 +685,151 @@ describe('字体上传弹窗（文件夹上传 + 单选字段）', () => {
     expect(payload.name).toBe('Noto Sans')
     expect(payload.folder).toBe('Noto Sans')
     expect(payload.variants).toHaveLength(2)
+  })
+})
+
+describe('生产镜头库对齐（保留本地扩展）', () => {
+  it('uses the production header/search and responsive five-column card contract', async () => {
+    const wrapper = await mountLibrary()
+    expect(wrapper.find('main[data-testid="asset-library"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('镜头库')
+    expect(wrapper.get('[data-testid="open-asset-upload"]').text()).toBe('上传镜头')
+    const input = wrapper.get('.asset-library__search input')
+    expect(input.attributes('placeholder')).toBe('搜索具体镜头……')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+    const first = wrapper.get('[data-testid="asset-card"]')
+    expect(first.attributes('role')).toBe('button')
+    expect(first.attributes('tabindex')).toBe('0')
+    expect(first.get('.asset-card__body>strong').text()).toBe('防水测试特写.MP4')
+    expect(first.get('.meta-resolution').text()).toBe('1920×1080')
+    expect(first.get('.asset-card__meta').text()).toContain('PL-JF-2026-1103')
+    expect(assetLibrarySource).toMatch(/grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/)
+    expect(assetLibrarySource).toMatch(/column-gap:16px;row-gap:20px/)
+    expect(assetLibrarySource).toMatch(/@media\(max-width:1600px\).*repeat\(4/)
+    expect(assetLibrarySource).toMatch(/@media\(max-width:1280px\).*repeat\(3/)
+    expect(assetLibrarySource).toMatch(/@media\(max-width:900px\).*repeat\(2/)
+  })
+
+  it('applies trimmed search on submit and clearing immediately requeries', async () => {
+    const wrapper = await mountLibrary()
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+    const input = wrapper.get('input[aria-label="搜索镜头"]')
+    await input.setValue('  防水  ')
+    expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20)
+    await wrapper.get('.asset-library__search').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(10))
+    expect(wrapper.findAll('[data-testid="asset-card"]').every(card => ['防水', 'PL-JF-2026-1103'].some(keyword => card.text().includes(keyword)))).toBe(true)
+    await input.setValue('不存在的镜头')
+    await wrapper.get('.asset-library__search').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.get('.asset-state').text()).toContain('暂无搜索结果'))
+    await input.setValue('')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+  })
+
+  it('loads the next page near the scroll bottom and deduplicates material ids', async () => {
+    const wrapper = await mountLibrary()
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+    const ids = wrapper.findAll('[data-testid="asset-card"]').map(card => card.get('.asset-card__body>strong').text())
+    const scroller = wrapper.get('[data-testid="asset-scroll"]')
+    Object.defineProperties(scroller.element, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 800 },
+      scrollTop: { configurable: true, value: 1200 },
+    })
+    await scroller.trigger('scroll')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(40))
+    const names = wrapper.findAll('[data-testid="asset-card"]').map(card => card.get('.asset-card__body>strong').text())
+    expect(new Set(names).size).toBe(names.length)
+    expect(names.slice(0, 20)).toEqual(ids)
+    expect(wrapper.get('.asset-library__more').text()).toBe('已展示全部镜头')
+  })
+
+  it('supports initial and pagination error demo states without dropping loaded cards', async () => {
+    const failedRouter = makeRouter()
+    await failedRouter.push('/video-gen/asset-library?demoState=error')
+    const failed = mount(AssetLibrary, { global: { plugins: [failedRouter] } })
+    wrappers.push(failed)
+    await vi.waitFor(() => expect(failed.get('.asset-state').text()).toContain('镜头加载失败'))
+    expect(failed.get('.asset-state').text()).toContain('请稍后重试')
+    expect(failed.get('.asset-state button').text()).toBe('重新加载')
+
+    const partialRouter = makeRouter()
+    await partialRouter.push('/video-gen/asset-library?demoState=pagination-error')
+    const partial = mount(AssetLibrary, { global: { plugins: [partialRouter] } })
+    wrappers.push(partial)
+    await vi.waitFor(() => expect(partial.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+    await partial.get('.asset-library__more button').trigger('click')
+    await vi.waitFor(() => expect(partial.get('[role="alert"]').text()).toContain('加载失败，已保留当前镜头'))
+    expect(partial.findAll('[data-testid="asset-card"]')).toHaveLength(20)
+  })
+
+  it('hides header actions and search when the library is empty', async () => {
+    const wrapper = await mountLibrary('?demoState=empty')
+    const state = wrapper.get('.asset-library__empty')
+    expect(state.text()).toContain('暂无镜头库')
+    expect(state.text()).toContain('请点击「上传镜头」按钮开始上传第一个镜头')
+    expect(wrapper.find('[data-testid="open-asset-upload"]').exists()).toBe(false)
+    expect(wrapper.find('.asset-library__search').exists()).toBe(false)
+    expect(state.get('button').text()).toBe('上传镜头')
+  })
+
+  it('shows production detail fields, keyboard opening, preview and pending download', async () => {
+    const wrapper = await mountLibrary()
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(20))
+    const card = wrapper.get('[data-testid="asset-card"]')
+    await card.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.get('[data-testid="asset-detail"]').attributes('aria-modal')).toBe('true')
+    expect(wrapper.find('.detail-loading').exists()).toBe(true)
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-lens-attrs"]').exists()).toBe(true))
+    const drawer = wrapper.get('[data-testid="asset-detail"]')
+    expect(drawer.text()).toContain('关联货号')
+    for (const label of ['存储位置', '格式/大小', '尺寸', '时长', '分辨率', '帧率（帧/秒）', '创建人', '创建时间', '类型', '景别', '场景', '模特', '素材描述', '画面描述', '标签']) {
+      expect(drawer.text()).toContain(label)
+    }
+    expect(drawer.get('.detail-related').text()).toContain('PL-JF-2026-1103')
+    await drawer.get('button[aria-label="预览视频"]').trigger('click')
+    expect(wrapper.get('[data-testid="asset-preview"] video').attributes('src')).toContain('demo-source.mp4')
+    await wrapper.get('button[aria-label="关闭视频预览"]').trigger('click')
+    const download = drawer.get('[data-testid="download-asset"]')
+    await download.trigger('click')
+    expect((download.element as HTMLButtonElement).disabled).toBe(true)
+    expect(download.text()).toContain('正在下载')
+    await vi.waitFor(() => expect((download.element as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('validates multiple uploads and submits locally with required directory, tags and description', async () => {
+    const wrapper = await mountLibrary()
+    await wrapper.get('[data-testid="open-asset-upload"]').trigger('click')
+    const dialog = wrapper.get('[data-testid="asset-upload"]')
+    const submit = dialog.get('[data-testid="submit-asset-upload"]')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect(dialog.find('[data-testid="asset-folder-trigger"]').exists()).toBe(true)
+    expect(dialog.find('[data-testid="asset-label-picker"]').exists()).toBe(true)
+    const input = dialog.get('[data-testid="asset-upload-file"]')
+    const files = [new File(['a'], 'a.mp4', { type: 'video/mp4' }), new File(['b'], 'b.avi', { type: 'video/x-msvideo' }), new File(['x'], 'notes.txt', { type: 'text/plain' })]
+    Object.defineProperty(input.element, 'files', { configurable: true, value: files })
+    await input.trigger('change')
+    await flushPromises()
+    expect(dialog.findAll('[data-testid="asset-upload-file-row"]')).toHaveLength(2)
+    expect(dialog.get('[role="alert"]').text()).toContain('文件格式不支持')
+    await dialog.get('[data-testid="open-directory-picker"]').trigger('click')
+    const directory = wrapper.get('[role="dialog"][aria-label="选择上传目录"]')
+    await directory.findAll('[role="treeitem"]').find(item => item.text().includes('冲锋衣系列'))!.trigger('click')
+    await directory.get('[data-testid="confirm-directory"]').trigger('click')
+    await dialog.get('[data-testid="open-tag-picker"]').trigger('click')
+    const tags = wrapper.get('[role="dialog"][aria-label="添加标签"]')
+    await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '可复用素材')!.trigger('click')
+    await tags.get('[data-testid="confirm-tags"]').trigger('click')
+    await dialog.get('[data-testid="asset-item-code-field"] input').setValue('LOCAL-001')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(false)
+    await submit.trigger('click')
+    expect(dialog.get('[role="alert"]').text()).toContain('请输入素材描述')
+    await dialog.get('[data-testid="asset-description-field"] textarea').setValue('本地多文件上传回归')
+    expect(dialog.get('textarea').attributes('maxlength')).toBe('200')
+    await submit.trigger('click')
+    expect(submit.text()).toContain('正在提交')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-upload"]').exists()).toBe(false))
+    expect(wrapper.get('[role="status"]').text()).toContain('b、a 已进入审核队列')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')[0]!.get('.asset-card__body>strong').text()).toBe('b.AVI'))
   })
 })

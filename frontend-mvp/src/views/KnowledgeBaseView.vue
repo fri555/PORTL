@@ -3,13 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } fro
 import { getActivePinia } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { useRoute } from 'vue-router'
-import { Bot, Cable, FileText, FolderPlus, History, PanelLeftOpen, Plus, Search, Upload, X } from 'lucide-vue-next'
+import { FileText, FolderPlus, History, PanelLeftOpen, Plus, Search, Upload, X } from 'lucide-vue-next'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
 import KnowledgeQaPanel from '@/components/knowledge/source-clone/KnowledgeQaPanel.vue'
 import KnowledgeSidebar from '@/components/knowledge/source-clone/KnowledgeSidebar.vue'
 import KnowledgeTable from '@/components/knowledge/source-clone/KnowledgeTable.vue'
 import KnowledgeDownloadAction from '@/components/knowledge/source-clone/KnowledgeDownloadAction.vue'
 import KnowledgeAccessPanel from '@/components/knowledge/source-clone/KnowledgeAccessPanel.vue'
+import KnowledgeInsightsPanel from '@/components/knowledge/source-clone/KnowledgeInsightsPanel.vue'
 import DingTalkDocumentImport from '@/components/knowledge/source-clone/DingTalkDocumentImport.vue'
 import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
 import BatchMoveResultDialog from '@/components/knowledge/source-clone/BatchMoveResultDialog.vue'
@@ -37,8 +38,9 @@ import type { KnowledgeOwnershipTransfer } from '@/types/knowledge-source'
 import { toast } from 'vue-sonner'
 import { useModuleSidebar } from '@/composables/useModuleSidebar'
 import { useKnowledgeMove, type MoveRequest, type MoveResult } from '@/composables/useKnowledgeMove'
-import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
-import { EMPTY_CUSTOM_RANGE, isEmptyRange, matchesDateRange, type CustomRange } from '@/utils/dateRange'
+
+const knowledgeAccessIcon = `${import.meta.env.BASE_URL}assets/knowledge-source/knowledge-access.svg`
+const xiaozhiIcon = `${import.meta.env.BASE_URL}assets/knowledge-source/xiaozhi16.svg`
 
 function knowledgeTimestamp() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
@@ -89,6 +91,10 @@ function clearSelection() {
 }
 function openMoveDialog() {
   if (!selectedIds.value.size) return
+  if (!canMoveSelection.value) {
+    toast.error('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
+    return
+  }
   closeCreateMenu()
   closeMobileSidebar()
   dialog.value = null
@@ -209,6 +215,7 @@ function loadImportTasks(): DingTalkImportTask[] {
 const importTasks = ref<DingTalkImportTask[]>(loadImportTasks())
 const move = useKnowledgeMove({ items, roleOf: effectiveResourceRole, importTasks })
 const { selectedIds, moveTargets, forbiddenIds, selectedTargets } = move
+const canMoveSelection = computed(() => selectedIds.value.size > 0 && selectedTargets.value.length === selectedIds.value.size && selectedTargets.value.every(item => item.kind === 'file'))
 watch(importTasks, tasks => {
   if (import.meta.env.MODE === 'test') return
   try { localStorage.setItem(importTaskStoreKey, JSON.stringify(tasks)) } catch { /* Prototype state remains usable for this visit. */ }
@@ -244,8 +251,21 @@ const agentReferenceOptions = computed(() => expertAgents.map(agent => ({
 const visibleImportTasks = computed(() => scopedDingTalkImportTasks(importTasks.value, appStore?.user?.id, appStore?.user?.role)
   .filter(task => task.taskKind !== 'agent-reference')
   .map(task => describeDingTalkSyncTask(task, agentReferenceOptions.value, mappingHasLiveFile)))
+function withCurrentMappingDestinations(record: DingTalkImportTask): DingTalkImportTask {
+  const liveMappings = new Map<string, DingTalkDocumentMapping>()
+  for (const task of importTasks.value) {
+    for (const mapping of task.documentMappings) liveMappings.set(`${task.importTaskId}:${mapping.localFileId}`, mapping)
+  }
+  return {
+    ...record,
+    documentMappings: record.documentMappings.map(mapping => {
+      const live = liveMappings.get(`${record.importTaskId}:${mapping.localFileId}`)
+      return live ? { ...mapping, currentDestinationId: live.currentDestinationId ?? mapping.currentDestinationId, currentDestinationPath: live.currentDestinationPath ?? mapping.currentDestinationPath } : { ...mapping }
+    }),
+  }
+}
 const visibleExecutionRecords = computed(() => scopedDingTalkImportTasks(executionRecords.value, appStore?.user?.id, appStore?.user?.role)
-  .map(record => describeDingTalkSyncTask(record, agentReferenceOptions.value, mappingHasLiveFile)))
+  .map(record => describeDingTalkSyncTask(withCurrentMappingDestinations(record), agentReferenceOptions.value, mappingHasLiveFile)))
 const writableDestinations = computed<KnowledgeDestination[]>(() => scenario === 'no-write-target' ? [] : items.value
   .filter(item => Boolean(appStore?.user) && (item.space === 'personal' ? prototypeCanWriteKnowledge(item.id, appStore?.user?.role) : Boolean(effectiveResourceRole(item) && canConfigureKnowledge(effectiveResourceRole(item)!))))
   .flatMap(item => [{ id: item.id, name: item.name, kind: 'kb' as const, path: item.name, space: item.space },
@@ -302,14 +322,36 @@ const importedKbSourceIds = computed<Record<string, ImportedSoftHint[]>>(() => {
 })
 watch(canImportDingTalk, allowed => { if (!allowed) personalImportOpen.value = false })
 const canManageKnowledgeAccess = computed(() => appStore?.user?.role === 'admin')
+const hasKnowledgeBase = computed(() => items.value.length > 0)
 const activeSpace = ref<KnowledgeSpace>('public')
 const { isMobile, sidebarOpen, closeMobileSidebar } = useModuleSidebar()
 const sidebarSearchRequested = ref(0)
-const accessOpen = ref(canManageKnowledgeAccess.value && route?.query.view === 'access')
-const recordsOpen = ref(Boolean(appStore?.user) && route?.query.view === 'sync')
-watch(canImportDingTalk, allowed => { if (!allowed) recordsOpen.value = false })
-watch(canManageKnowledgeAccess, allowed => { if (!allowed) accessOpen.value = false })
-const qaOpen = ref(false)
+type KnowledgePanel = 'list' | 'access' | 'records' | 'qa' | 'graph' | 'ontology' | 'data-sources'
+type KnowledgeSidebarPanel = Exclude<KnowledgePanel, 'records'>
+const panelTitles: Record<KnowledgePanel, string> = {
+  list: '全部知识库',
+  access: '知识接入',
+  records: '同步记录',
+  qa: '小智问答',
+  graph: '全局图谱',
+  ontology: '本体管理',
+  'data-sources': '数据源管理',
+}
+function initialKnowledgePanel(): KnowledgePanel {
+  if (route?.query.view === 'access' && canManageKnowledgeAccess.value) return 'access'
+  if (route?.query.view === 'sync' && appStore?.user) return 'records'
+  return 'list'
+}
+const activePanel = ref<KnowledgePanel>(initialKnowledgePanel())
+const accessOpen = computed(() => activePanel.value === 'access')
+const recordsOpen = computed(() => activePanel.value === 'records')
+const qaOpen = computed(() => activePanel.value === 'qa')
+const isMainPanelOpen = computed(() => activePanel.value !== 'list' && activePanel.value !== 'qa')
+const activePanelTitle = computed(() => panelTitles[activePanel.value])
+watch(canImportDingTalk, allowed => { if (!allowed && activePanel.value === 'records') activePanel.value = 'list' })
+watch(canManageKnowledgeAccess, allowed => {
+  if (!allowed && (activePanel.value === 'access' || activePanel.value === 'data-sources')) activePanel.value = 'list'
+})
 const selected = ref<SourceKnowledgeBase | null>(null)
 const nodePath = ref<SourceKnowledgeNode[]>([])
 const previewNode = ref<SourceKnowledgeNode | null>(null)
@@ -321,12 +363,11 @@ const currentResourceRole = computed(() => {
 })
 const dialogActorRole = computed(() => dialogTarget.value ? effectiveResourceRole(dialogTarget.value) ?? 'READER' : currentResourceRole.value ?? 'READER')
 const canRetrieveCurrentKnowledge = computed(() => canRetrieveKnowledge(currentResourceRole.value))
+watch(canRetrieveCurrentKnowledge, allowed => { if (!allowed && activePanel.value === 'qa') activePanel.value = 'list' })
 const query = ref('')
-const customRange = ref<CustomRange>({ ...EMPTY_CUSTOM_RANGE })
-const listFiltered = computed(() => !!query.value.trim() || !isEmptyRange(customRange.value))
+const listFiltered = computed(() => !!query.value.trim())
 function resetListFilters() {
   query.value = ''
-  customRange.value = { ...EMPTY_CUSTOM_RANGE }
 }
 watch(() => [activeSpace.value, selected.value?.id, nodePath.value.map(node => node.id).join('/')], resetListFilters)
 watch(() => appStore?.user?.id, (next, previous) => {
@@ -340,20 +381,19 @@ watch(() => appStore?.user?.id, (next, previous) => {
   nodePath.value = []
   previewNode.value = null
   personalImportOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   closeCreateMenu()
   closeUploadMenu()
   dialog.value = null
   dialogTarget.value = null
   query.value = ''
-  customRange.value = { ...EMPTY_CUSTOM_RANGE }
   activeSpace.value = 'public'
 })
 
 const visibleItems = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   const scoped = items.value.filter((item) => item.space === activeSpace.value)
-  return scoped.filter(item => (!keyword || item.name.toLowerCase().includes(keyword)) && matchesDateRange(item.createdAt, customRange.value))
+  return scoped.filter(item => !keyword || item.name.toLowerCase().includes(keyword))
 })
 
 const currentNodes = computed(() => {
@@ -364,7 +404,7 @@ const currentNodes = computed(() => {
 })
 const filteredNodes = computed(() => {
   const keyword = query.value.trim().toLowerCase()
-  return currentNodes.value.filter(node => (!keyword || node.name.toLowerCase().includes(keyword)) && matchesDateRange(node.uploadedAt ?? node.updatedAt, customRange.value))
+  return currentNodes.value.filter(node => !keyword || node.name.toLowerCase().includes(keyword))
 })
 
 const selectedTreeId = computed(() => nodePath.value.at(-1)?.id ?? selected.value?.id)
@@ -392,25 +432,32 @@ function closeDialog() {
   dialogTarget.value = null
 }
 
-function openKnowledgeAccess() {
-  if (!canManageKnowledgeAccess.value) return
+function openPanel(panel: Exclude<KnowledgePanel, 'list'>) {
+  if ((panel === 'access' || panel === 'data-sources') && !canManageKnowledgeAccess.value) return
+  if (panel === 'records' && !appStore?.user) return
+  if (panel === 'qa' && !canRetrieveCurrentKnowledge.value) return
   closeCreateMenu()
   closeUploadMenu()
-  accessOpen.value = true
-  recordsOpen.value = false
-  qaOpen.value = false
   previewNode.value = null
+  activePanel.value = panel
   closeMobileSidebar()
 }
 
+function closeQaPanel() {
+  if (activePanel.value === 'qa') activePanel.value = 'list'
+}
+
+function openKnowledgeAccess() {
+  openPanel('access')
+}
+
 function openSyncRecords() {
-  if (!appStore?.user) return
-  accessOpen.value = false
-  recordsOpen.value = true
-  qaOpen.value = false
-  previewNode.value = null
-  closeCreateMenu()
-  closeUploadMenu()
+  openPanel('records')
+}
+
+function handleSidebarPanel(panel: KnowledgeSidebarPanel) {
+  if (panel === 'list') goRoot()
+  else openPanel(panel)
 }
 
 function openFolderDialog() {
@@ -427,7 +474,7 @@ function openDingTalkImport() {
   closeUploadMenu()
   editingImportTask.value = null
   personalImportOpen.value = true
-  qaOpen.value = false
+  closeQaPanel()
   previewNode.value = null
 }
 function openDingTalkTaskEditor(task: DingTalkImportTask) {
@@ -555,7 +602,29 @@ function plantImportedDocuments(
   })
   return { mappings, successfulCount: mappings.filter(mapping => mapping.status === '成功').length }
 }
-function completeDingTalkImport(payload: { importTaskId?: string; destinationId: string; documents: ImportableDocument[]; platformUserId: string; frequency?: DingTalkSyncFrequency; schedule?: string }) {
+function plantImportGroups(payload: { destinationId: string; documentDestinations?: Record<string, string>; documents: ImportableDocument[] }, appended: ImportableDocument[], idPrefix: string) {
+  const groups = new Map<string, ImportableDocument[]>()
+  for (const document of appended) {
+    const id = payload.documentDestinations?.[document.id] || payload.destinationId
+    groups.set(id, [...(groups.get(id) ?? []), document])
+  }
+  const mappings: DingTalkDocumentMapping[] = []
+  let successfulCount = 0
+  for (const [id, documents] of groups) {
+    const target = writableDestinations.value.find(item => item.id === id)
+    if (!target) return null
+    const planted = plantImportedDocuments(target, documents, Date.now(), (_index, document) => `${idPrefix}-${document.id}`)
+    if (!planted) return null
+    planted.mappings.forEach(mapping => {
+      mapping.currentDestinationId = target.id
+      mapping.currentDestinationPath = target.path ?? target.name
+    })
+    mappings.push(...planted.mappings)
+    successfulCount += planted.successfulCount
+  }
+  return { mappings, successfulCount }
+}
+function completeDingTalkImport(payload: { importTaskId?: string; destinationId: string; documentDestinations?: Record<string, string>; documents: ImportableDocument[]; platformUserId: string; frequency?: DingTalkSyncFrequency; schedule?: string }) {
   if (!appStore?.user || payload.platformUserId !== appStore.user.id) return
   const destination = writableDestinations.value.find(item => item.id === payload.destinationId)
   if (!destination || !payload.documents.length) return
@@ -567,8 +636,8 @@ function completeDingTalkImport(payload: { importTaskId?: string; destinationId:
     const boundSourceIds = new Set(task.documentMappings.filter(mapping => mapping.status === '成功').map(mapping => mapping.sourceDocumentId))
     const appended = payload.documents.filter(document => !boundSourceIds.has(document.id))
     // 编辑态追加走与新建完全相同的同源硬阻断：同一落点已有该源文档副本时整单不落库（沿用静默阻断交互）。
-    if (appended.some(document => importedSourceIds.value[destination.id]?.includes(document.id))) return
-    const planted = plantImportedDocuments(destination, appended, Date.now(), (_index, document) => `dingtalk-import-${task.importTaskId}-${document.id}`)
+    if (appended.some(document => importedSourceIds.value[payload.documentDestinations?.[document.id] || destination.id]?.includes(document.id))) return
+    const planted = plantImportGroups(payload, appended, `dingtalk-import-${task.importTaskId}`)
     if (!planted) return
     // 校验全部通过后才开始写库，避免阻断时留下半截编辑。
     // D6：编辑任务改默认落点＝复制语义。默认落点（出生地）仅决定新增文档初始位置；
@@ -597,21 +666,28 @@ function completeDingTalkImport(payload: { importTaskId?: string; destinationId:
       else task.documentMappings.push(mapping)
     }
     if (planted.successfulCount) {
-      const base = items.value.find(item => item.id === (destination.parentId ?? destination.id))
-      if (base?.count !== undefined) base.count += planted.successfulCount
+      for (const mapping of planted.mappings.filter(item => item.status === '成功')) {
+        const target = writableDestinations.value.find(item => item.id === mapping.currentDestinationId)
+        if (!target) continue
+        const base = items.value.find(item => item.id === (target.parentId ?? target.id))
+        if (base?.count !== undefined) base.count += 1
+      }
     }
     closeDingTalkImport()
     return
   }
-  if (payload.documents.some(document => importedSourceIds.value[destination.id]?.includes(document.id))) return
+  if (payload.documents.some(document => importedSourceIds.value[payload.documentDestinations?.[document.id] || destination.id]?.includes(document.id))) return
   const now = Date.now()
   const executedAt = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ')
   const importTaskId = 'DT-' + now + '-' + (importTasks.value.length + 1)
-  const planted = plantImportedDocuments(destination, payload.documents, now, index => 'dingtalk-import-' + now + '-' + (importTasks.value.length + 1) + '-' + index)
+  const planted = plantImportGroups(payload, payload.documents, `dingtalk-import-${now}-${importTasks.value.length + 1}`)
   if (!planted) return
   const { mappings, successfulCount } = planted
-  const base = items.value.find(item => item.id === (destination.parentId ?? destination.id))
-  if (base?.count !== undefined) base.count += successfulCount
+  for (const mapping of mappings.filter(item => item.status === '成功')) {
+    const target = writableDestinations.value.find(item => item.id === mapping.currentDestinationId)!
+    const base = items.value.find(item => item.id === (target.parentId ?? target.id))
+    if (base?.count !== undefined) base.count += 1
+  }
   const task: DingTalkImportTask = { importTaskId, recordId: 'R-' + now, executedAt, platformUserId: appStore.user.id, userAlias: appStore.user.displayName,
     name: payload.documents.length === 1 ? payload.documents[0]!.name : `${payload.documents[0]!.name}等${payload.documents.length}份文档`,
     taskKind: 'document-import', syncMode: 'backend-managed', syncRuntime: 'prototype',
@@ -641,8 +717,7 @@ function openDocumentDialog() {
 function selectItem(item: SourceKnowledgeBase | string) {
   closeCreateMenu()
   closeUploadMenu()
-  accessOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   const next = typeof item === 'string' ? items.value.find((entry) => entry.id === item) : item
   selected.value = next ?? null
   nodePath.value = []
@@ -658,7 +733,7 @@ function handleAction(payload: {
   if (!canResourceAction(payload.kind, payload.target)) return
   if (payload.kind === 'preview' && 'kind' in payload.target) {
     previewNode.value = payload.target
-    qaOpen.value = false
+    closeQaPanel()
     return
   }
   if (payload.kind === 'preview') return
@@ -698,7 +773,7 @@ function sidebarDestination(target: SourceKnowledgeBase | SourceKnowledgeNode, k
   return path.at(-2) ?? base
 }
 function canSidebarNodeAction(action: SidebarNodeAction, target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string) {
-  if (action === 'move') return !('space' in target) && canResourceAction(action, target)
+  if (action === 'move') return 'kind' in target && target.kind === 'file' && canResourceAction(action, target)
   if (action === 'folder') return 'space' in target && writableDestinations.value.some(item => item.id === target.id && !item.parentId)
   if (action === 'document' || action === 'upload' || action === 'import') {
     if (action === 'import' && !canImportDingTalk.value) return false
@@ -715,8 +790,7 @@ function handleSidebarNodeAction(payload: { kind: SidebarNodeAction; target: Sou
   if (!base) return
   activeSpace.value = base.space
   selected.value = base
-  accessOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   previewNode.value = null
   const path = 'space' in payload.target ? [] : findNodePath(base.nodes ?? [], payload.target.id) ?? []
   nodePath.value = path.at(-1)?.kind === 'file' ? path.slice(0, -1) : path
@@ -774,7 +848,7 @@ function navigateNode(node: SourceKnowledgeNode) {
   if (node.kind === 'file') {
     if (!canResourceAction('preview', node)) return
     previewNode.value = node
-    qaOpen.value = false
+    closeQaPanel()
     return
   }
   nodePath.value = findNodePath(selected.value.nodes ?? [], node.id) ?? []
@@ -784,8 +858,7 @@ function navigateNode(node: SourceKnowledgeNode) {
 function navigateSidebar(payload: SourceKnowledgeNavigation) {
   closeCreateMenu()
   closeUploadMenu()
-  accessOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   const knowledgeBase = items.value.find((item) => item.id === payload.kbId)
   if (!knowledgeBase) return
   selected.value = knowledgeBase
@@ -796,7 +869,7 @@ function navigateSidebar(payload: SourceKnowledgeNavigation) {
     const node = path.at(-1)
     if (node?.kind === 'file') {
       previewNode.value = node
-      qaOpen.value = false
+      closeQaPanel()
     }
     else nodePath.value = path
   }
@@ -806,8 +879,7 @@ function navigateSidebar(payload: SourceKnowledgeNavigation) {
 function switchSpace(space: KnowledgeSpace) {
   closeCreateMenu()
   closeUploadMenu()
-  accessOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   activeSpace.value = space
   selected.value = null
   nodePath.value = []
@@ -818,8 +890,7 @@ function switchSpace(space: KnowledgeSpace) {
 function goRoot() {
   closeCreateMenu()
   closeUploadMenu()
-  accessOpen.value = false
-  recordsOpen.value = false
+  activePanel.value = 'list'
   selected.value = null
   nodePath.value = []
   previewNode.value = null
@@ -1035,6 +1106,9 @@ defineExpose({ importTasks })
         :can-quick-upload="mayWriteCurrent"
         :can-create-folder="canCreateFolderHere"
         :can-import-ding-talk="canImportDingTalk && mayWriteCurrent"
+        :can-manage-access="canManageKnowledgeAccess"
+        :can-ask="canRetrieveCurrentKnowledge"
+        :active-panel="activePanel === 'records' ? 'list' : activePanel"
         @node-action="handleSidebarNodeAction"
         @quick-upload="openUploadDialog"
         @create-folder="openFolderDialog"
@@ -1043,21 +1117,21 @@ defineExpose({ importTasks })
         @create="openDialog('create')"
         @navigate="navigateSidebar"
         @space-change="switchSpace"
+        @panel-change="handleSidebarPanel"
       />
 
       <section class="knowledge-content">
         <header class="knowledge-toolbar">
           <div class="toolbar-leading">
             <button
-              v-if="!sidebarOpen"
               class="icon-action"
               aria-label="展开侧栏"
-              @click="sidebarOpen = true"
+              :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+              @click="sidebarOpen = !sidebarOpen"
             >
               <PanelLeftOpen :size="18" />
             </button>
             <button
-              v-if="!sidebarOpen"
               class="icon-action"
               aria-label="搜索知识库"
               @click="sidebarOpen = true; sidebarSearchRequested++"
@@ -1072,8 +1146,7 @@ defineExpose({ importTasks })
             >
               <Plus :size="19" />
             </button>
-            <div v-if="accessOpen" class="breadcrumb"><button @click="goRoot">全部知识库</button><span>›</span><strong>知识接入</strong></div>
-            <div v-else-if="recordsOpen" class="breadcrumb"><button @click="goRoot">全部知识库</button><span>›</span><strong>同步记录</strong></div>
+            <div v-if="isMainPanelOpen" class="breadcrumb" data-testid="knowledge-panel-breadcrumb"><button @click="goRoot">全部知识库</button><span>›</span><strong>{{ activePanelTitle }}</strong></div>
             <div v-else-if="selected" data-testid="knowledge-breadcrumb" class="breadcrumb">
               <button @click="goRoot">全部知识库</button><span>›</span>
               <button v-if="nodePath.length" @click="nodePath = []; previewNode = null">{{ selected.name }}</button>
@@ -1084,44 +1157,73 @@ defineExpose({ importTasks })
                 <strong v-else>{{ node.name }}</strong>
               </template>
             </div>
-            <strong v-else class="page-label">全部知识库</strong>
+            <strong v-else class="page-label">{{ qaOpen ? '小智问答' : '全部知识库' }}</strong>
           </div>
 
-          <div v-if="!accessOpen && !recordsOpen" class="toolbar-actions" data-testid="knowledge-action-row">
-            <button v-if="canManageKnowledgeAccess" type="button" class="source-button" aria-label="知识接入" @click="openKnowledgeAccess"><Cable :size="17" />知识接入</button>
-            <button v-else-if="appStore?.user" type="button" class="source-button" aria-label="同步记录" @click="openSyncRecords"><History :size="17" />同步记录</button>
+          <div v-if="!isMainPanelOpen" class="toolbar-actions" data-testid="knowledge-action-row">
+            <button v-if="canManageKnowledgeAccess" type="button" class="source-button" aria-label="知识接入" :disabled="!hasKnowledgeBase" :title="!hasKnowledgeBase ? '请先新建知识库' : undefined" @click="openKnowledgeAccess">
+              <img class="knowledge-action-icon" :src="knowledgeAccessIcon" alt="" /><span>知识接入</span>
+            </button>
+            <button v-else-if="appStore?.user" type="button" class="source-button" aria-label="同步记录" @click="openSyncRecords"><History :size="16" /><span>同步记录</span></button>
+            <button v-if="!qaOpen" type="button" class="source-button qa" aria-label="小智问答" :disabled="!hasKnowledgeBase || !canRetrieveCurrentKnowledge" :title="!hasKnowledgeBase ? '请先新建知识库' : !canRetrieveCurrentKnowledge ? '暂无检索权限' : undefined" @click="openPanel('qa')">
+              <img class="knowledge-action-icon xiaozhi-icon" :src="xiaozhiIcon" alt="" /><span>小智问答</span>
+            </button>
+            <button type="button" class="source-button" aria-label="全局图谱" @click="openPanel('graph')">
+              <svg class="knowledge-action-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <circle cx="4" cy="4" r="1.5" fill="currentColor" stroke="none" /><circle cx="12" cy="4" r="1.5" fill="currentColor" stroke="none" /><circle cx="8" cy="12" r="1.5" fill="currentColor" stroke="none" /><path d="M4 4L12 4M4 4L8 12M12 4L8 12" />
+              </svg><span>全局图谱</span>
+            </button>
+            <button type="button" class="source-button" aria-label="本体管理" @click="openPanel('ontology')">
+              <svg class="knowledge-action-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <rect x="5" y="2" width="6" height="3" rx="1" fill="currentColor" stroke="none" /><rect x="2" y="8" width="4" height="3" rx="1" fill="currentColor" stroke="none" /><rect x="10" y="8" width="4" height="3" rx="1" fill="currentColor" stroke="none" /><path d="M8 5V8M8 8H4M8 8H12" />
+              </svg><span>本体管理</span>
+            </button>
+            <button v-if="canManageKnowledgeAccess" type="button" class="source-button" aria-label="数据源管理" @click="openPanel('data-sources')">
+              <svg class="knowledge-action-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <rect x="3" y="3" width="10" height="4" rx="1" /><rect x="3" y="9" width="10" height="4" rx="1" /><circle cx="5.5" cy="5" r="0.9" fill="currentColor" stroke="none" /><circle cx="5.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+              </svg><span>数据源管理</span>
+            </button>
             <div v-if="showToolbarUpload" ref="uploadMenuRoot" class="create-menu" @keydown="uploadMenuKeydown">
-              <button ref="uploadMenuButton" type="button" class="source-button" aria-label="上传" aria-haspopup="menu" :aria-expanded="uploadMenuOpen" aria-controls="knowledge-upload-options" @click="closeCreateMenu(); uploadMenuOpen = !uploadMenuOpen"><Upload :size="17" />上传</button>
+              <button ref="uploadMenuButton" type="button" class="source-button" aria-label="上传" aria-haspopup="menu" :aria-expanded="uploadMenuOpen" aria-controls="knowledge-upload-options" @click="closeCreateMenu(); uploadMenuOpen = !uploadMenuOpen"><Upload :size="16" /><span>上传</span></button>
               <div v-if="uploadMenuOpen" id="knowledge-upload-options" class="create-options" role="menu" aria-label="上传菜单">
                 <button type="button" role="menuitem" aria-label="上传文件" :disabled="!mayWriteCurrent" @click="openUploadDialog"><Upload :size="17"/><span>上传文件</span></button>
                 <button type="button" role="menuitem" aria-label="从钉钉导入" :disabled="!canImportDingTalk || !mayWriteCurrent" @click="openDingTalkImport"><span class="dingtalk-menu-icon" aria-hidden="true">钉</span><span>从钉钉导入</span></button>
               </div>
             </div>
             <div v-if="showToolbarCreate" ref="createMenuRoot" class="create-menu" @keydown="createMenuKeydown">
-              <button ref="createMenuButton" type="button" class="source-button primary create-trigger" aria-label="新建" aria-haspopup="menu" :aria-expanded="createMenuOpen" aria-controls="knowledge-create-options" @click="closeUploadMenu(); createMenuOpen = !createMenuOpen"><Plus :size="17"/>新建</button>
+              <button ref="createMenuButton" type="button" class="source-button primary create-trigger" aria-label="新建" aria-haspopup="menu" :aria-expanded="createMenuOpen" aria-controls="knowledge-create-options" @click="closeUploadMenu(); createMenuOpen = !createMenuOpen"><Plus :size="16"/><span>新建</span></button>
               <div v-if="createMenuOpen" id="knowledge-create-options" class="create-options" role="menu" aria-label="新建菜单">
                 <button v-if="!selected" type="button" role="menuitem" aria-label="新建知识库" @click="openDialog('create')"><Plus :size="17"/><span>新建知识库</span></button>
                 <button v-if="selected && !nodePath.length" type="button" role="menuitem" aria-label="新建文件夹" :disabled="!canCreateFolderHere" @click="openFolderDialog"><FolderPlus :size="17"/><span>新建文件夹</span></button>
               </div>
             </div>
-            <button
-              v-if="!qaOpen && canRetrieveCurrentKnowledge"
-              class="source-button qa"
-              aria-label="小智问答"
-              @click="previewNode = null; qaOpen = true"
-            >
-              <Bot :size="17" />小智问答
-            </button>
           </div>
         </header>
 
-        <div v-if="!accessOpen && !recordsOpen" class="knowledge-query-bar" data-testid="knowledge-query-bar">
+        <div v-if="!isMainPanelOpen" class="knowledge-query-bar" data-testid="knowledge-query-bar">
           <label class="knowledge-query-input"><Search :size="15" /><input v-model="query" aria-label="搜索当前知识列表" :placeholder="selected ? '搜索当前目录名称' : '搜索知识库名称'" /></label>
-          <DateRangeFilter v-model="customRange" :label="selected ? '上传时间' : '创建时间'" />
           <span class="knowledge-query-count">{{ selected ? filteredNodes.length : visibleItems.length }} 项</span>
           <button v-if="listFiltered" type="button" aria-label="重置知识列表筛选" @click="resetListFilters">重置筛选</button>
         </div>
-        <KnowledgeAccessPanel v-if="(accessOpen && canManageKnowledgeAccess) || recordsOpen" :can-manage="accessOpen && canManageKnowledgeAccess" :viewer-user-id="appStore?.user?.id" :destinations="writableDestinations" :records="visibleImportTasks" :execution-records="visibleExecutionRecords" :agent-reference-options="agentReferenceOptions" @execute-task="executeDingTalkTask" @edit-task="openDingTalkTaskEditor" @toggle-task="toggleDingTalkTask" @delete-task="deleteDingTalkTask" @resync-document="resyncDocument" />
+        <KnowledgeAccessPanel
+          v-if="accessOpen || recordsOpen || activePanel === 'data-sources'"
+          :key="activePanel"
+          :can-manage="canManageKnowledgeAccess && activePanel !== 'records'"
+          :viewer-user-id="appStore?.user?.id"
+          :destinations="writableDestinations"
+          :records="visibleImportTasks"
+          :execution-records="visibleExecutionRecords"
+          :agent-reference-options="agentReferenceOptions"
+          @execute-task="executeDingTalkTask"
+          @edit-task="openDingTalkTaskEditor"
+          @toggle-task="toggleDingTalkTask"
+          @delete-task="deleteDingTalkTask"
+          @resync-document="resyncDocument"
+        />
+        <KnowledgeInsightsPanel
+          v-else-if="activePanel === 'graph' || activePanel === 'ontology'"
+          :mode="activePanel === 'graph' ? 'graph' : 'ontology'"
+        />
         <KnowledgeTable v-else
           :items="visibleItems"
           :detail="selected"
@@ -1129,6 +1231,7 @@ defineExpose({ importTasks })
           :filtered="listFiltered"
           :can-action="canResourceAction"
           :selected-ids="selectedIds"
+          :can-move="canMoveSelection"
           @select="selectItem"
           @navigate-node="navigateNode"
           @action="handleAction"
@@ -1140,7 +1243,7 @@ defineExpose({ importTasks })
         />
       </section>
 
-      <KnowledgeQaPanel v-if="qaOpen && canRetrieveCurrentKnowledge" @close="qaOpen = false" />
+      <KnowledgeQaPanel v-if="qaOpen && canRetrieveCurrentKnowledge" @close="closeQaPanel" />
 
       <aside v-if="previewNode" class="knowledge-preview" data-testid="knowledge-file-preview" aria-label="文件预览">
         <header>
@@ -1221,13 +1324,15 @@ defineExpose({ importTasks })
 </template>
 
 <style scoped>
-.knowledge-query-bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0 6px}.knowledge-query-input{display:flex;align-items:center;gap:7px;width:220px;max-width:100%;height:32px;padding:0 9px;box-sizing:border-box;border:1px solid #dce2ea;border-radius:6px;color:#8792a2;background:#fff}.knowledge-query-input input{width:100%;min-width:0;border:0;outline:0;font:inherit;font-size:12px;color:#303846}.knowledge-query-input:focus-within{outline:2px solid #85b4f6;outline-offset:2px}.knowledge-query-count{margin-left:auto;font-size:12px;color:#8792a2;white-space:nowrap}.knowledge-query-bar>button{border:0;background:transparent;color:#1677ff;font-size:12px;cursor:pointer}.knowledge-query-bar>button:focus-visible{outline:2px solid #85b4f6;outline-offset:2px}
+.knowledge-query-bar{display:flex;align-items:center;flex-wrap:nowrap;gap:12px;min-height:56px;padding:12px 0}.knowledge-query-input{display:flex;align-items:center;gap:7px;width:240px;max-width:100%;height:32px;padding:0 12px;box-sizing:border-box;border:1px solid #dfe2e6;border-radius:8px;color:#999;background:#fff;flex-shrink:0}.knowledge-query-input input{width:100%;min-width:0;border:0;outline:0;font:inherit;font-size:13px;color:#111}.knowledge-query-input input::placeholder{color:#999}.knowledge-query-input:focus-within{border-color:#111;outline:none}.knowledge-query-count{margin-left:auto;font-size:12px;color:#666;white-space:nowrap}.knowledge-query-bar>button{border:0;background:transparent;color:#1677ff;font-size:12px;cursor:pointer}.knowledge-query-bar>button:focus-visible{outline:2px solid #85b4f6;outline-offset:2px}
 .knowledge-page {
   position: relative;
-  height: calc(100vh - 56px);
-  min-height: 620px;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
-  background: #fff;
+  padding: 0 8px 8px 0;
+  background: #f9fafb;
   color: #111;
   font-family:
     system-ui,
@@ -1245,30 +1350,35 @@ defineExpose({ importTasks })
   transition: grid-template-columns 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .knowledge-shell.sidebar-is-open {
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 270px minmax(0, 1fr);
 }
 .knowledge-shell.qa-is-open {
   grid-template-columns: 0 minmax(0, 1fr) auto;
 }
 .knowledge-shell.sidebar-is-open.qa-is-open {
-  grid-template-columns: 280px minmax(0, 1fr) auto;
+  grid-template-columns: 270px minmax(0, 1fr) auto;
 }
 .knowledge-content {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  padding: 16px 32px 0 24px;
+  overflow: hidden;
+  border: 1px solid #edeef1;
+  border-radius: 12px;
+  background: #fff;
+  padding: 0 30px;
   transition: padding 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .knowledge-shell:not(.sidebar-is-open) .knowledge-content {
-  padding-left: 32px;
+  padding-left: 30px;
 }
 .knowledge-toolbar {
   display: flex;
   min-height: 32px;
   align-items: center;
   gap: 20px;
+  padding-top: 14px;
 }
 .toolbar-leading,
 .toolbar-actions {
@@ -1284,7 +1394,7 @@ defineExpose({ importTasks })
 .toolbar-actions {
   flex: 0 0 auto;
   margin-left: auto;
-  gap: 8px;
+  gap: 12px;
 }
 .icon-action {
   display: grid;
@@ -1331,38 +1441,82 @@ defineExpose({ importTasks })
 .create-menu{position:relative}.create-menu .create-trigger{border-radius:8px;padding:0 16px}.create-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;width:204px;border:1px solid #e2e4e8;border-radius:12px;background:#fff;padding:7px;box-shadow:0 10px 28px rgba(0,0,0,.12)}.create-options button{display:flex;width:100%;min-height:40px;align-items:center;gap:11px;border:0;border-radius:7px;background:#fff;padding:9px 12px;color:#30343a;font-size:13px;text-align:left;cursor:pointer}.create-options button:hover,.create-options button:focus-visible{background:#f5f6f8}.create-options button:disabled{opacity:.45;cursor:not-allowed}.create-options button>svg{color:#707b89}.create-divider{height:1px;margin:5px 5px;background:#eceef1}.dingtalk-menu-icon{display:grid;width:18px;height:18px;flex:none;place-items:center;border-radius:4px;background:#e9f3ff;color:#1677ff;font-size:11px;font-weight:700}
 .source-button {
   display: flex;
+  box-sizing: border-box;
   height: 32px;
   align-items: center;
   justify-content: center;
   gap: 8px;
   white-space: nowrap;
-  border: 1px solid #ddd;
+  border: 0;
   border-radius: 8px;
   padding: 0 16px;
   background: #fff;
+  box-shadow: inset 0 0 0 1px #d3d3d3;
+  color: #111;
   font-size: 14px;
   line-height: 22px;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
+  cursor: pointer;
+  transition: background 0.15s;
 }
-.source-button:disabled{opacity:.45;cursor:not-allowed}
-.source-button:hover {
-  background: #f7f7f9;
+.source-button > svg,
+.knowledge-action-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.source-button:disabled {
+  color: #999;
+  box-shadow: inset 0 0 0 1px #d3d3d3;
+  cursor: not-allowed;
+}
+.source-button:disabled .knowledge-action-icon {
+  opacity: 0.45;
+}
+.source-button:hover:not(:disabled) {
+  background: #f6f6f6;
 }
 .source-button.primary {
-  border-color: #111;
   background: #111;
+  box-shadow: none;
   color: #fff;
 }
-.source-button.primary:hover {
-  background: #292929;
+.source-button.primary:hover:not(:disabled) {
+  background: #333;
 }
 .source-button.qa {
   min-width: 112px;
 }
 .knowledge-preview{width:376px;min-width:376px;border-left:1px solid #e8e8e8;background:#f6f7f8;box-shadow:-2px 0 10px rgba(0,0,0,.025);overflow:auto}.knowledge-preview>header{display:grid;height:70px;grid-template-columns:32px minmax(0,1fr) 30px;align-items:center;gap:8px;border-bottom:1px solid #eee;background:#fff;padding:0 18px}.knowledge-preview>header>div{min-width:0}.knowledge-preview strong,.knowledge-preview small{display:block}.knowledge-preview>header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.knowledge-preview>header small{margin-top:3px;color:#999;font-size:11px}.knowledge-preview>header button{display:grid;width:30px;height:30px;place-items:center;border:0;border-radius:7px;background:transparent;color:#777}.knowledge-preview>header button:hover{background:#f3f3f3}.preview-file-icon{display:grid;width:30px;height:30px;place-items:center;border-radius:7px;background:#edf4ff;color:#4b82d0}.preview-paper{margin:20px;border-radius:4px;background:#fff;padding:28px 24px;box-shadow:0 3px 18px rgba(0,0,0,.08);color:#303846}.preview-paper>small{color:#8090a0;font-size:10px;letter-spacing:.8px}.preview-paper h2{margin:8px 0 16px;font-size:20px}.preview-paper>p{margin:0;color:#6b7581;font-size:12px;line-height:1.8}.preview-paper section{margin-top:24px;border-top:1px solid #edf0f3;padding-top:18px}.preview-paper h3{margin:0 0 12px;font-size:13px}.preview-paper dl{display:grid;grid-template-columns:70px 1fr;gap:9px;margin:0;font-size:11px}.preview-paper dt{color:#929ba7}.preview-paper dd{margin:0;color:#4d5662}
+@media (min-width: 721px) and (max-width: 1200px) {
+  .toolbar-actions {
+    gap: 8px;
+  }
+  .source-button {
+    padding: 0 12px;
+  }
+  .source-button.qa {
+    min-width: auto;
+  }
+}
+@media (min-width: 721px) and (max-width: 1000px) {
+  .toolbar-actions {
+    gap: 8px;
+  }
+  .source-button,
+  .create-menu .create-trigger {
+    width: 32px;
+    padding: 0;
+    font-size: 0;
+  }
+  .source-button.qa {
+    min-width: 32px;
+  }
+}
 @media (max-width: 900px) {
+  .knowledge-query-bar {
+    flex-wrap: wrap;
+  }
   .toolbar-actions {
     gap: 8px;
   }
@@ -1380,8 +1534,13 @@ defineExpose({ importTasks })
 .knowledge-sidebar-backdrop{position:fixed;inset:56px 0 0;z-index:190;border:0;background:rgba(0,0,0,.2)}
 @media (max-width: 720px) {
   .knowledge-page {
-    height: calc(100vh - 56px);
+    height: 100%;
     min-height: 0;
+    padding: 0;
+  }
+  .knowledge-content {
+    border: 0;
+    border-radius: 0;
   }
   .knowledge-shell,
   .knowledge-shell.sidebar-is-open,

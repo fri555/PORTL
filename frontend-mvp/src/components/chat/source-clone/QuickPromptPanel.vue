@@ -1,305 +1,427 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { BookmarkPlus, X, Pencil, Trash2, Plus } from 'lucide-vue-next'
+import { computed, nextTick, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { X } from 'lucide-vue-next'
+import {
+  quickPromptGroupOptions,
+  quickPromptLimit,
+  type DailyQuickPrompt,
+  type QuickPromptGroup,
+} from '@/utils/dailyQuickPromptStore'
 
-interface QuickPrompt {
-  id: string
-  scope: string
-  title: string
-  content: string
-}
-
-const props = defineProps<{ scope: string; scopeLabel: string; prompts: QuickPrompt[] }>()
+const props = withDefaults(
+  defineProps<{ open: boolean; prompts: DailyQuickPrompt[]; limit?: number; scopeLabel?: string }>(),
+  { limit: quickPromptLimit, scopeLabel: '日常办公模式' },
+)
 const emit = defineEmits<{
-  created: [prompt: QuickPrompt]
-  updated: [prompt: QuickPrompt]
+  close: []
+  created: [prompt: DailyQuickPrompt]
+  updated: [prompt: DailyQuickPrompt]
   deleted: [id: string]
 }>()
 
-type View = 'list' | 'form' | 'confirm-delete'
-const open = ref(false)
-const view = ref<View>('list')
+const draftName = ref('')
+const draftGroup = ref<QuickPromptGroup>('写作')
+const draftBody = ref('')
 const editingId = ref<string | null>(null)
-const deletingId = ref<string | null>(null)
-const draftTitle = ref('')
-const draftContent = ref('')
-const canSave = computed(() => Boolean(draftTitle.value.trim() && draftContent.value.trim()))
+const editing = computed(() => editingId.value !== null)
+const formRoot = ref<HTMLElement | null>(null)
+const nameInput = ref<HTMLInputElement | null>(null)
+let idSeq = 0
 
-const deletingItem = computed(() => props.prompts.find(p => p.id === deletingId.value))
+const usedCount = computed(() => props.prompts.length)
+const limitPercent = computed(() => Math.min(100, (usedCount.value / props.limit) * 100))
 
-function openPanel() {
-  view.value = 'list'
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) resetForm()
+  },
+)
+
+function resetForm() {
+  draftName.value = ''
+  draftGroup.value = '写作'
+  draftBody.value = ''
   editingId.value = null
-  deletingId.value = null
-  open.value = true
 }
 
-function close() {
-  open.value = false
-  view.value = 'list'
-  editingId.value = null
-  deletingId.value = null
-}
-
-function goCreate() {
-  editingId.value = null
-  draftTitle.value = ''
-  draftContent.value = ''
-  view.value = 'form'
-}
-
-function goEdit(item: QuickPrompt) {
+function startEdit(item: DailyQuickPrompt) {
   editingId.value = item.id
-  draftTitle.value = item.title
-  draftContent.value = item.content
-  view.value = 'form'
-}
-
-function goDelete(id: string) {
-  deletingId.value = id
-  view.value = 'confirm-delete'
+  draftName.value = item.name
+  draftGroup.value = item.group
+  draftBody.value = item.body
+  void nextTick(() => {
+    formRoot.value?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    nameInput.value?.focus()
+  })
 }
 
 function save() {
-  if (!canSave.value) return
-  if (editingId.value) {
+  const name = draftName.value.trim()
+  const body = draftBody.value.trim()
+  if (!name || !body) {
+    toast.error('名称和正文都要填')
+    return
+  }
+  if (editing.value) {
     emit('updated', {
-      id: editingId.value,
-      scope: props.scope,
-      title: draftTitle.value.trim(),
-      content: draftContent.value.trim(),
+      id: editingId.value!,
+      name,
+      group: draftGroup.value,
+      body,
     })
+    toast.success(`已更新「${name}」`)
   } else {
+    if (usedCount.value >= props.limit) {
+      toast.error(`已达 ${props.limit} 条上限，请先删除不用的提示词`)
+      return
+    }
     emit('created', {
-      id: `quick-${Date.now()}`,
-      scope: props.scope,
-      title: draftTitle.value.trim(),
-      content: draftContent.value.trim(),
+      id: `quick-${Date.now().toString(36)}-${(idSeq += 1).toString(36)}`,
+      name,
+      group: draftGroup.value,
+      body,
     })
+    toast.success(`已保存「${name}」，归入${draftGroup.value}`)
   }
-  view.value = 'list'
-  editingId.value = null
+  resetForm()
 }
 
-function confirmDelete() {
-  if (deletingId.value) {
-    emit('deleted', deletingId.value)
-    deletingId.value = null
-  }
-  view.value = 'list'
-}
-
-function backToList() {
-  view.value = 'list'
-  editingId.value = null
-  deletingId.value = null
+function remove(item: DailyQuickPrompt) {
+  emit('deleted', item.id)
+  if (editingId.value === item.id) resetForm()
+  toast('已删除')
 }
 </script>
 
 <template>
-  <div class="quick-wrap">
-    <button type="button" class="trigger" aria-label="快捷提示语" title="管理快捷提示语" @click="openPanel"><BookmarkPlus :size="18" /></button>
-
-    <Teleport to="body">
-      <div v-if="open" class="modal-mask" @mousedown.self="close">
-        <!-- 列表视图 -->
-        <div v-if="view === 'list'" class="panel" role="dialog" aria-modal="true" aria-label="快捷提示语列表">
-          <header>
-            <div>
-              <h2>快捷提示语</h2>
-              <p>{{ scopeLabel }}专属 · 共 {{ prompts.length }} 条</p>
-            </div>
-            <button type="button" class="close-btn" aria-label="关闭" @click="close"><X :size="18" /></button>
-          </header>
-
-          <div class="panel__body">
-            <ul v-if="prompts.length" class="prompt-list">
-              <li v-for="item in prompts" :key="item.id" class="prompt-item">
-                <div class="prompt-item__content">
-                  <strong>{{ item.title }}</strong>
-                  <span>{{ item.content }}</span>
-                </div>
-                <div class="prompt-item__actions">
-                  <button type="button" class="action-btn" title="编辑" @click="goEdit(item)"><Pencil :size="14" /></button>
-                  <button type="button" class="action-btn action-btn--danger" title="删除" @click="goDelete(item.id)"><Trash2 :size="14" /></button>
-                </div>
-              </li>
-            </ul>
-            <div v-else class="empty-state">
-              <BookmarkPlus :size="32" />
-              <p>暂无快捷提示语</p>
-              <small>点击下方按钮创建第一条</small>
+  <Teleport to="body">
+    <div v-if="open" class="qp-mask" @mousedown.self="emit('close')">
+      <div class="qp-dialog" role="dialog" aria-modal="true" aria-label="快捷提示词" data-testid="quick-prompt-dialog">
+        <header class="qp-head">
+          <div>
+            <h3>快捷提示词</h3>
+            <div class="qp-tags">
+              <span class="qp-tag">{{ scopeLabel }}</span>
+              <span class="qp-tag">上限 {{ limit }} 条</span>
             </div>
           </div>
+          <button type="button" class="qp-close" aria-label="关闭" @click="emit('close')"><X :size="16" /></button>
+        </header>
 
-          <footer>
-            <button type="button" class="create-btn" @click="goCreate"><Plus :size="15" />新建提示语</button>
-          </footer>
+        <div class="qp-body">
+          <div class="qp-limit">
+            <span data-testid="quick-prompt-limit-text">已用 {{ usedCount }}/{{ limit }}</span>
+            <span class="qp-limit__bar"><i :style="{ width: `${limitPercent}%` }" /></span>
+          </div>
+
+          <ul v-if="prompts.length" class="qp-list">
+            <li v-for="item in prompts" :key="item.id" class="qp-row" :class="{ 'is-editing': editingId === item.id }" data-testid="quick-prompt-row">
+              <strong>{{ item.name }}</strong>
+              <span class="qp-row__group">{{ item.group }}</span>
+              <button type="button" class="qp-row__edit" data-testid="quick-prompt-edit" :aria-label="`编辑提示词：${item.name}`" @click="startEdit(item)">编辑</button>
+              <button type="button" class="qp-row__delete" data-testid="quick-prompt-delete" @click="remove(item)">删除</button>
+            </li>
+          </ul>
+
+          <div ref="formRoot" class="qp-form">
+            <div class="qp-form__title">{{ editing ? '编辑提示词' : '新建提示词' }}</div>
+            <label class="qp-field">
+              <span>名称 <em>*</em></span>
+              <input ref="nameInput" v-model="draftName" aria-label="提示词名称" maxlength="20" placeholder="例：写一份周报" />
+            </label>
+            <label class="qp-field">
+              <span>分类 <em>*</em></span>
+              <select v-model="draftGroup" aria-label="提示词分类">
+                <option v-for="group in quickPromptGroupOptions" :key="group" :value="group">{{ group }}</option>
+              </select>
+              <small>分类必填，用于输入框上方的分组筛选</small>
+            </label>
+            <label class="qp-field">
+              <span>提示词正文 <em>*</em></span>
+              <textarea
+                v-model="draftBody"
+                aria-label="提示词正文"
+                placeholder="例：根据我上传的数据，写一份本周经营周报，包含动销、库存、异常三项"
+              />
+            </label>
+          </div>
         </div>
 
-        <!-- 新建/编辑表单视图 -->
-        <form v-else-if="view === 'form'" class="panel" role="dialog" aria-modal="true" :aria-label="editingId ? '编辑快捷提示语' : '新建快捷提示语'" @submit.prevent="save">
-          <header>
-            <div>
-              <h2>{{ editingId ? '编辑提示语' : '新建提示语' }}</h2>
-              <p>{{ scopeLabel }}专属，保存后展示在快捷开始最前面</p>
-            </div>
-            <button type="button" class="close-btn" aria-label="关闭" @click="close"><X :size="18" /></button>
-          </header>
-
-          <div class="panel__body">
-            <label><span>提示语名称</span><input v-model="draftTitle" aria-label="提示语名称" maxlength="20" placeholder="例如：周报总结" autofocus /><small>{{ draftTitle.length }}/20</small></label>
-            <label><span>提示语内容</span><textarea v-model="draftContent" aria-label="提示语内容" maxlength="500" rows="5" placeholder="输入需要快速复用的完整指令" /><small>{{ draftContent.length }}/500</small></label>
-          </div>
-
-          <footer>
-            <button type="button" class="back-btn" @click="backToList">返回列表</button>
-            <button type="submit" class="save-btn" :disabled="!canSave">{{ editingId ? '保存修改' : '保存' }}</button>
-          </footer>
-        </form>
-
-        <!-- 删除确认视图 -->
-        <div v-else-if="view === 'confirm-delete'" class="panel panel--sm" role="alertdialog" aria-modal="true" aria-label="确认删除">
-          <header>
-            <div><h2>确认删除</h2></div>
-            <button type="button" class="close-btn" aria-label="关闭" @click="backToList"><X :size="18" /></button>
-          </header>
-
-          <div class="panel__body">
-            <p class="confirm-text">确定要删除「<strong>{{ deletingItem?.title }}</strong>」吗？删除后无法恢复。</p>
-          </div>
-
-          <footer>
-            <button type="button" class="back-btn" @click="backToList">取消</button>
-            <button type="button" class="delete-btn" @click="confirmDelete">确认删除</button>
-          </footer>
-        </div>
+        <footer class="qp-foot">
+          <button type="button" class="qp-btn qp-btn--primary" data-testid="quick-prompt-save" @click="save">{{ editing ? '保存修改' : '保存提示词' }}</button>
+          <button v-if="editing" type="button" class="qp-btn qp-btn--ghost" data-testid="quick-prompt-cancel-edit" @click="resetForm">取消编辑</button>
+          <button type="button" class="qp-btn qp-btn--ghost" @click="emit('close')">关闭</button>
+        </footer>
       </div>
-    </Teleport>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.quick-wrap { position: relative }
-.trigger {
-  display: grid !important; width: 34px !important; height: 34px !important;
-  place-items: center; border: 0; border-radius: 9px;
-  background: transparent; color: #555; cursor: pointer
-}
-.trigger:hover { background: #f1f2f4 }
-
-/* 弹窗遮罩 */
-.modal-mask {
-  position: fixed; z-index: 1000; inset: 0;
-  display: grid; place-items: center; padding: 20px;
-  background: rgba(18,23,31,.36);
-  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif
+.qp-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(16, 18, 22, 0.42);
 }
 
-/* 面板 */
-.panel {
-  box-sizing: border-box; width: min(520px, calc(100vw - 32px));
-  border-radius: 16px; background: #fff;
-  box-shadow: 0 24px 72px rgba(20,26,35,.2);
-  display: flex; flex-direction: column; overflow: hidden
+.qp-dialog {
+  display: flex;
+  width: 100%;
+  max-width: 620px;
+  max-height: 86vh;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(20, 22, 26, 0.14);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
 }
-.panel--sm { width: min(400px, calc(100vw - 32px)) }
 
-/* 头部 */
-.panel > header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 20px 24px 16px; border-bottom: 1px solid #f0f0f0
+.qp-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 22px 12px;
 }
-.panel h2 { margin: 0; color: #111; font-size: 18px; font-weight: 600 }
-.panel p { margin: 4px 0 0; color: #999; font-size: 12px }
-.close-btn {
-  display: grid; width: 30px; height: 30px; place-items: center;
-  border: 0; border-radius: 8px; background: transparent; color: #777; cursor: pointer
-}
-.close-btn:hover { background: #f5f5f5 }
 
-/* 内容区 */
-.panel__body { padding: 16px 24px; flex: 1; overflow-y: auto; max-height: 400px }
+.qp-head h3 {
+  margin: 0;
+  color: #14161a;
+  font-size: 17px;
+  font-weight: 700;
+}
 
-/* 列表 */
-.prompt-list { list-style: none; margin: 0; padding: 0 }
-.prompt-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 0; border-bottom: 1px solid #f5f5f5
+.qp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
 }
-.prompt-item:last-child { border-bottom: none }
-.prompt-item__content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px }
-.prompt-item__content strong { font-size: 14px; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.prompt-item__content span { font-size: 12px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.prompt-item__actions { display: flex; gap: 4px; flex-shrink: 0 }
-.action-btn {
-  display: grid; width: 30px; height: 30px; place-items: center;
-  border: 0; border-radius: 7px; background: transparent; color: #888; cursor: pointer; transition: all .15s
-}
-.action-btn:hover { background: #f0f1f3; color: #555 }
-.action-btn--danger:hover { background: #fef2f2; color: #dc2626 }
 
-/* 空状态 */
-.empty-state {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 40px 0; color: #ccc
+.qp-tag {
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: #f7f8fa;
+  color: #3d434d;
+  font-size: 11px;
 }
-.empty-state p { margin: 0; font-size: 14px; color: #999 }
-.empty-state small { font-size: 12px; color: #bbb }
 
-/* 底部 */
-.panel > footer {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 16px 24px 20px; border-top: 1px solid #f0f0f0
+.qp-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
 }
-.create-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 36px; padding: 0 16px; border: 0; border-radius: 8px;
-  background: #111; color: #fff; font: 14px inherit; cursor: pointer; transition: background .15s
-}
-.create-btn:hover { background: #333 }
 
-/* 表单 */
-.panel__body > label { position: relative; display: block; margin-top: 16px }
-.panel__body > label:first-child { margin-top: 0 }
-.panel__body label > span { display: block; margin-bottom: 8px; color: #333; font-size: 14px }
-.panel__body input,
-.panel__body textarea {
-  box-sizing: border-box; width: 100%;
-  border: 1px solid #dedede; border-radius: 8px;
-  padding: 10px 12px; outline: 0; color: #222; font: 14px/22px inherit
+.qp-close:hover {
+  background: #f7f8fa;
+  color: #14161a;
 }
-.panel__body input { height: 42px; padding-right: 54px }
-.panel__body textarea { min-height: 126px; resize: none; padding-bottom: 28px }
-.panel__body input:focus,
-.panel__body textarea:focus { border-color: #777; box-shadow: 0 0 0 2px rgba(0,0,0,.05) }
-.panel__body label > small { position: absolute; right: 10px; bottom: 8px; color: #aaa; font-size: 11px }
 
-/* 表单底部 */
-.back-btn {
-  height: 36px; padding: 0 16px; border: 1px solid #dedede; border-radius: 8px;
-  background: #fff; color: #333; font: 14px inherit; cursor: pointer
+.qp-body {
+  overflow-y: auto;
+  padding: 0 22px;
 }
-.back-btn:hover { background: #f8f8f8 }
-.save-btn {
-  height: 36px; min-width: 80px; padding: 0 16px;
-  border: 0; border-radius: 8px;
-  background: #111; color: #fff; font: 14px inherit; cursor: pointer
-}
-.save-btn:disabled { background: #ddd; color: #aaa; cursor: not-allowed }
 
-/* 删除确认 */
-.confirm-text { margin: 0; font-size: 14px; color: #555; line-height: 1.6 }
-.confirm-text strong { color: #111 }
-.delete-btn {
-  height: 36px; min-width: 80px; padding: 0 16px;
-  border: 0; border-radius: 8px;
-  background: #dc2626; color: #fff; font: 14px inherit; cursor: pointer
+.qp-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: #6b7280;
+  font-size: 11.5px;
 }
-.delete-btn:hover { background: #b91c1c }
 
-@media (max-width: 640px) {
-  .modal-mask { align-items: end; padding: 0 }
-  .panel, .panel--sm { width: 100%; border-radius: 18px 18px 0 0 }
+.qp-limit__bar {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #f1f3f6;
+}
+
+.qp-limit__bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #111;
+  transition: width 160ms ease;
+}
+
+.qp-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid #f1f3f6;
+  padding: 10px 0;
+}
+
+.qp-row strong {
+  color: #14161a;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.qp-row.is-editing strong {
+  color: #e85a0c;
+}
+
+.qp-row__group {
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: #f2f2f2;
+  color: #666;
+  font-size: 11px;
+}
+
+.qp-row__edit,
+.qp-row__delete {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: transparent;
+  color: #6b7280;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qp-row__delete {
+  margin-left: auto;
+}
+
+.qp-row__edit:hover,
+.qp-row__delete:hover {
+  background: #f7f8fa;
+  color: #14161a;
+}
+
+.qp-form {
+  margin-top: 18px;
+  border-top: 1px solid #f1f3f6;
+  padding-top: 16px;
+}
+
+.qp-form__title {
+  color: #14161a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qp-field {
+  display: block;
+  margin-top: 12px;
+}
+
+.qp-field > span {
+  display: block;
+  margin-bottom: 6px;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.qp-field em {
+  color: #111;
+  font-style: normal;
+}
+
+.qp-field input,
+.qp-field select,
+.qp-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid #e8eaee;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+  color: #14161a;
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.qp-field input:focus,
+.qp-field select:focus,
+.qp-field textarea:focus {
+  border-color: #b7b7b7;
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.06);
+}
+
+.qp-field textarea {
+  height: 82px;
+  resize: none;
+}
+
+.qp-field small {
+  display: block;
+  margin-top: 5px;
+  color: #9aa1ac;
+  font-size: 11px;
+}
+
+.qp-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  border-top: 1px solid #f1f3f6;
+  padding: 16px 22px 20px;
+}
+
+.qp-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.qp-btn--primary {
+  background: #111;
+  color: #fff;
+}
+
+.qp-btn--primary:hover {
+  background: #333;
+}
+
+.qp-btn--ghost {
+  border: 1px solid #e8eaee;
+  background: #fff;
+  color: #3d434d;
+}
+
+.qp-btn--ghost:hover {
+  background: #f7f8fa;
 }
 </style>

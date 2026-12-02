@@ -8,6 +8,13 @@ const dailyAvatar = import.meta.env.BASE_URL + 'assets/agents-online/tianma-assi
 /** Prototype IDs that should render without permission (simulate no-access). */
 const noPermissionIds = new Set(['biz-03', 'biz-09', 'biz-12'])
 
+const prototypeCaseTemplates: Record<string, string[]> = {
+  'biz-02': ['c3', 'c9', 'c17', 'c18'],
+  'biz-04': ['c4', 'c10', 'c19', 'c20'],
+  'biz-07': ['c5', 'c11', 'c21', 'c22'],
+  'biz-12': ['c3', 'c9', 'c17', 'c18'],
+}
+
 // Unknown source values remain empty; the IDs are local prototype identifiers.
 function toAgent(profile: BusinessExpertProfile): Agent {
   const firstPublishedAt = profile.firstPublishedAt ? profile.firstPublishedAt + 'T00:00:00+08:00' : undefined
@@ -30,6 +37,7 @@ function toAgent(profile: BusinessExpertProfile): Agent {
       internetEnabled: profile.internetEnabled,
       supportedFileFormats: profile.supportedFileFormats ? [...profile.supportedFileFormats] : undefined,
       selectedToolNames: [],
+      caseTemplateIds: prototypeCaseTemplates[profile.id] ? [...prototypeCaseTemplates[profile.id]] : undefined,
       knowledgeBases: profile.knowledgeNames.map((name, index) => ({
         id: 'prototype-source:' + profile.id + ':' + index, name,
         ownerName: profile.developerName,

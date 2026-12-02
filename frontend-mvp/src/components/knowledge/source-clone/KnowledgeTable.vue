@@ -23,8 +23,9 @@ const props = withDefaults(
     canAction?: (action: KnowledgeAction, target: KnowledgeTarget) => boolean
     selectedIds?: Set<string>
     filtered?: boolean
+    canMove?: boolean
   }>(),
-  { detail: null, nodes: () => [], selectedIds: () => new Set<string>() },
+  { detail: null, nodes: () => [], selectedIds: () => new Set<string>(), canMove: true },
 )
 
 const emit = defineEmits<{
@@ -145,7 +146,7 @@ onBeforeUnmount(() => {
         <small v-if="hasOtherLocationSelection">（含其它位置或筛选外的已选项）</small>
       </span>
       <div class="knowledge-table__batch-actions">
-        <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" @click="emit('move')">移动</button>
+        <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" :disabled="!canMove" :title="canMove ? '移动所选文件' : '仅支持文件移动，请取消选择知识库或文件夹'" @click="emit('move')">移动</button>
         <button type="button" class="knowledge-table__batch-button danger" aria-label="批量删除" @click="emit('batch-delete')">批量删除</button>
         <button type="button" class="knowledge-table__batch-button ghost" aria-label="取消选择" @click="emit('clear-selection')">取消选择</button>
       </div>
@@ -638,6 +639,12 @@ onBeforeUnmount(() => {
 }
 .knowledge-table__batch-button:hover {
   background: #0f5fd6;
+}
+.knowledge-table__batch-button:disabled {
+  border-color: #d9dce1;
+  background: #f3f4f6;
+  color: #a0a5ad;
+  cursor: not-allowed;
 }
 .knowledge-table__batch-button.danger {
   border-color: #f0c2c4;

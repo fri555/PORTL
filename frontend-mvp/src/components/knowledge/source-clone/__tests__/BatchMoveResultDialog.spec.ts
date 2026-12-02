@@ -173,7 +173,7 @@ describe('BatchMoveResultDialog', () => {
     expect(wrapper.get('[data-testid="result-item-plain-2"]').text()).not.toContain('同步已停止')
   })
 
-  // F1（阻断一）：文件夹移入文件夹走真实 moveOne 链路被阻断，结果弹窗展示非空失败原因。
+  // 非文件选择走真实 moveOne 链路被阻断，结果弹窗展示非空失败原因。
   it('shows the folder-into-folder blocking reason from the real moveOne pipeline', () => {
     const items = ref<SourceKnowledgeBase[]>([
       {

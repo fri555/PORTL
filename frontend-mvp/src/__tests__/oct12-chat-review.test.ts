@@ -11,10 +11,12 @@ describe('October 12 chat review requirements',()=>{
   it('adds a top pinned group while retaining sessions in their original group',async()=>{
     const w=keep(mount(Sidebar,{props:{dailySessions:[{id:'unique-daily',title:'日常任务',timestamp:'2026-10-12 10:00',mode:'daily'}],expertSessions:[]}}))
     expect(w.find('[data-testid="pinned-group"]').exists()).toBe(false)
-    await w.get('[data-testid="session-unique-daily"] [aria-label="置顶"]').trigger('click')
+    await w.get('[data-testid="session-unique-daily"] [aria-label="更多操作"]').trigger('click')
+    await w.findAll('[role="menuitem"]').find(item => item.text().includes('置顶'))!.trigger('click')
     expect(w.get('[data-testid="pinned-group"]').text()).toContain('日常任务')
     expect(w.get('[aria-labelledby="daily-session-heading"]').text()).toContain('日常任务')
-    await w.get('[data-testid="pinned-group"] [aria-label="取消置顶"]').trigger('click')
+    await w.get('[data-testid="pinned-group"] [aria-label="更多操作"]').trigger('click')
+    await w.findAll('[role="menuitem"]').find(item => item.text().includes('取消置顶'))!.trigger('click')
     expect(w.find('[data-testid="pinned-group"]').exists()).toBe(false)
   })
   it('renders date/time below both the user bubble and the AI answer',()=>{

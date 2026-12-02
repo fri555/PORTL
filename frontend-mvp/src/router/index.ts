@@ -34,6 +34,9 @@ const routes = [
   { path: '/settings/monitor', name: 'settings-monitor', component: SettingsPlaceholderView, meta: { title: '智能体监控' } },
   { path: '/admin/feedback', name: 'admin-feedback', component: () => import('@/views/FeedbackAdminView.vue'), meta: { title: '建议箱' } },
   { path: '/automation', name: 'automation', component: () => import('@/views/AutomationView.vue'), meta: { title: '自动化' } },
+  { path: '/automation/automation-manage', name: 'automation-manage', component: () => import('@/views/AutomationView.vue'), meta: { title: '自动化' } },
+  { path: '/automation/run-records', name: 'automation-run-records', component: () => import('@/views/AutomationView.vue'), meta: { title: '运行记录' } },
+  { path: '/automation/template-manage', name: 'automation-template-manage', component: () => import('@/views/AutomationView.vue'), meta: { title: '模板管理' } },
   { path: '/:pathMatch(.*)*', redirect: '/chat' },
 ]
 

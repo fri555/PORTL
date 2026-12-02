@@ -64,7 +64,9 @@ function buildItems(): SourceKnowledgeBase[] {
           kind: 'folder',
           owner: '测试用户',
           updatedAt: '2026-11-15',
-          children: [],
+          children: [
+            { id: 'file-target', name: '目标文件.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15' },
+          ],
         },
       ],
     },
@@ -76,44 +78,33 @@ function moveFor(items: Ref<SourceKnowledgeBase[]>, importTasks?: Ref<DingTalkIm
 }
 
 describe('useKnowledgeMove', () => {
-  // F1（本轮按用户裁决「层级只支持空间、知识库、一层文件夹」纠正历史断言）：
-  // 原用例 `moves a folder into a one-level folder of the same knowledge base`
-  // 期望一层文件夹移入另一层文件夹成功，而该操作必然造出二层容器（其内同步副本
-  // 会掉出 documentsOf 枚举与同名阻断集，引用被误判失效），按新口径改为期望失败。
-  // 影响的用户可见行为：原先能移、现在会被拒绝。
-  it('refuses to move a folder into a one-level folder of the same knowledge base', async () => {
+  it('refuses to move a folder and leaves the tree untouched', async () => {
     const items = ref(buildItems())
     const move = moveFor(items)
     move.replaceSelection(['folder-deep'])
     await nextTick()
 
+    expect(move.moveTargets.value).toEqual([])
     const [result] = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
     expect(result).toMatchObject({ id: 'folder-deep', name: '深层文件夹', status: 'failed' })
-    expect(result.reason).toBeTruthy()
-    // 树未被改动：folder-deep 仍在库根，folder-one-level 内仍只有 file-source
+    expect(result?.reason).toBe('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
     const kbSource = items.value.find(item => item.id === 'kb-source')!
     expect(kbSource.nodes?.map(node => node.id)).toEqual(['folder-one-level', 'folder-deep'])
     const oneLevel = kbSource.nodes!.find(node => node.id === 'folder-one-level')!
     expect(oneLevel.children?.map(node => node.id)).toEqual(['file-source'])
-    // 失败项保留勾选，可重新发起
     expect(move.selectedIds.value.has('folder-deep')).toBe(true)
   })
 
-  // F1：展示层置灰与执行层阻断同源——纯文件夹批里一层文件夹目标不可选，
-  // 且执行失败原因与置灰原因逐字一致；库根目标不受影响。
-  it('greys folder targets for folder-only batches and blocks them with the same reason', async () => {
+  it('does not offer move targets for knowledge-base selections', async () => {
     const items = ref(buildItems())
     const move = moveFor(items)
-    move.replaceSelection(['folder-deep'])
+    move.replaceSelection(['kb-source'])
     await nextTick()
 
-    const oneLevelTarget = move.moveTargets.value.find(target => target.id === 'folder-one-level')!
-    expect(oneLevelTarget.selectable).toBe(false)
-    expect(oneLevelTarget.unavailableReason).toBeTruthy()
-    const [result] = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
-    expect(result.status).toBe('failed')
-    expect(result.reason).toBe(oneLevelTarget.unavailableReason)
-    expect(move.moveTargets.value.find(target => target.id === 'kb-source')?.selectable).toBe(true)
+    expect(move.moveTargets.value).toEqual([])
+    const [result] = move.executeMove({ targetId: 'kb-target', policy: 'follow', duplicatePolicy: 'rename' })
+    expect(result).toMatchObject({ status: 'failed', itemKind: 'kb' })
+    expect(result?.reason).toContain('仅支持文件移动')
   })
 
   // F1：执行层消费 selectable——移入 depth≥2 目标必须失败且原因沿用 unavailableReason。
@@ -161,16 +152,40 @@ describe('useKnowledgeMove', () => {
   })
 
   // D1：批量选中若跨库则整体阻断并提示分开操作。
-  it('blocks a batch selection that spans multiple knowledge bases', async () => {
+  it('blocks a pure-file batch selection that spans multiple knowledge bases without partial moves', async () => {
     const items = ref(buildItems())
-    const move = moveFor(items)
-    move.replaceSelection(['file-source', 'folder-target'])
+    const importTasks = ref<DingTalkImportTask[]>([{
+      importTaskId: 'task-cross-kb',
+      taskId: 'cross-kb',
+      platformUserId: 'u1',
+      userAlias: '测试',
+      destinationId: 'folder-one-level',
+      destinationPath: '来源知识库 / 一层文件夹',
+      latestSyncAt: '2026-11-15',
+      status: '同步成功',
+      documentMappings: [
+        { sourceDocumentId: 'doc-source', sourceName: '来源.pdf', localFileId: 'file-source', status: '成功', currentDestinationId: 'folder-one-level', currentDestinationPath: '来源知识库 / 一层文件夹' },
+        { sourceDocumentId: 'doc-target', sourceName: '目标.pdf', localFileId: 'file-target', status: '成功', currentDestinationId: 'folder-target', currentDestinationPath: '目标知识库 / 目标文件夹' },
+      ],
+    }])
+    const move = moveFor(items, importTasks)
+    const before = JSON.parse(JSON.stringify(items.value))
+    const mappingsBefore = JSON.parse(JSON.stringify(importTasks.value[0]!.documentMappings))
+    move.replaceSelection(['file-source', 'file-target'])
     await nextTick()
 
     const analysis = move.analyzeMove('folder-one-level')
     expect(analysis.blockedCrossKb).toBe(true)
     expect(analysis.blockedCrossKbReason).toContain('本期移动不支持跨库')
     expect(analysis.sameKnowledgeBase).toBe(false)
+    expect(move.moveTargets.value).toEqual([])
+
+    const results = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
+    expect(results.map(result => result.status)).toEqual(['failed', 'failed'])
+    expect(results.every(result => !result.syncDestinationUpdated)).toBe(true)
+    expect(items.value).toEqual(before)
+    expect(importTasks.value[0]!.documentMappings).toEqual(mappingsBefore)
+    expect(move.selectedIds.value).toEqual(new Set(['file-source', 'file-target']))
   })
 
   // D2：移动成功后原子回写命中映射的当前落点（同库一层内移动不触发重新同步）。
@@ -207,6 +222,274 @@ describe('useKnowledgeMove', () => {
     const mapping = importTasks.value[0]!.documentMappings[0]!
     expect(mapping.currentDestinationId).toBe('folder-deep')
     expect(mapping.currentDestinationPath).toBe('来源知识库 / 深层文件夹')
+  })
+
+  // D7：同源同库软提示——同库另有未一并移动的同源副本时命中；自身映射与跨库副本不计入。
+  it('reports a same-knowledge-base soft hint for another copy of the selected sync document', async () => {
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-dup',
+        name: '副本库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          {
+            id: 'folder-a',
+            name: '甲',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-a', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+            ],
+          },
+          {
+            id: 'folder-b',
+            name: '乙',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-b', name: '方案备份.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'kb-other',
+        name: '其他库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          { id: 'file-c', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+        ],
+      },
+    ])
+    const importTasks = ref<DingTalkImportTask[]>([
+      {
+        importTaskId: 'task-main',
+        name: '主任务',
+        platformUserId: 'u1',
+        userAlias: '测试',
+        destinationId: 'folder-a',
+        destinationPath: '副本库 / 甲',
+        latestSyncAt: '2026-11-15',
+        status: '同步成功',
+        documentMappings: [
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-a', status: '成功', currentDestinationId: 'folder-a', currentDestinationPath: '副本库 / 甲' },
+        ],
+      },
+      {
+        importTaskId: 'task-archive',
+        name: '归档任务',
+        platformUserId: 'u1',
+        userAlias: '测试',
+        destinationId: 'folder-b',
+        destinationPath: '副本库 / 乙',
+        latestSyncAt: '2026-11-15',
+        status: '同步成功',
+        documentMappings: [
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-b', status: '成功', currentDestinationId: 'folder-b', currentDestinationPath: '副本库 / 乙' },
+        ],
+      },
+      {
+        importTaskId: 'task-other',
+        name: '外部任务',
+        platformUserId: 'u1',
+        userAlias: '测试',
+        destinationId: 'kb-other',
+        destinationPath: '其他库',
+        latestSyncAt: '2026-11-15',
+        status: '同步成功',
+        documentMappings: [
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-c', status: '成功', currentDestinationId: 'kb-other', currentDestinationPath: '其他库' },
+        ],
+      },
+    ])
+    const move = moveFor(items, importTasks)
+    move.replaceSelection(['file-a'])
+    await nextTick()
+
+    const analysis = move.analyzeMove('kb-dup')
+    expect(analysis.softHints).toHaveLength(1)
+    expect(analysis.softHints[0]).toMatchObject({
+      sourceDocumentId: 'doc-dup',
+      documentName: '方案.pdf',
+      taskName: '归档任务',
+      otherCopyCount: 1,
+    })
+    expect(analysis.softHints[0]!.path).toContain('乙')
+    expect(analysis.softHints[0]!.path).toContain('方案备份.pdf')
+    expect(analysis.softHints[0]!.path).not.toContain('其他库')
+  })
+
+  it('clears the soft hint when same-source copies are selected together and excludes cross-knowledge-base copies', async () => {
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-dup',
+        name: '副本库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          { id: 'file-a', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+          { id: 'file-b', name: '方案备份.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+        ],
+      },
+      {
+        id: 'kb-other',
+        name: '其他库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          { id: 'file-c', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
+        ],
+      },
+    ])
+    const importTasks = ref<DingTalkImportTask[]>([
+      {
+        importTaskId: 'task-main',
+        platformUserId: 'u1',
+        userAlias: '测试',
+        destinationId: 'kb-dup',
+        destinationPath: '副本库',
+        latestSyncAt: '2026-11-15',
+        status: '同步成功',
+        documentMappings: [
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-a', status: '成功' },
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-b', status: '成功' },
+          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-c', status: '成功' },
+        ],
+      },
+    ])
+    const move = moveFor(items, importTasks)
+
+    move.replaceSelection(['file-a', 'file-b'])
+    await nextTick()
+    expect(move.analyzeMove('kb-dup').softHints).toHaveLength(0)
+
+    move.replaceSelection(['file-a'])
+    await nextTick()
+    const hints = move.analyzeMove('kb-dup').softHints
+    expect(hints).toHaveLength(1)
+    expect(hints[0]!.path).toContain('方案备份.pdf')
+    expect(hints[0]!.path).not.toContain('其他库')
+  })
+
+  // D7：同步副本同名一律硬阻断，不得自动加「（2）」后缀（历史实现会加后缀）。
+  it('blocks a sync copy from moving onto a same-name copy without auto-renaming', async () => {
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-sync',
+        name: '同步库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          {
+            id: 'folder-a',
+            name: '甲',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-a', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-a' },
+            ],
+          },
+          {
+            id: 'folder-b',
+            name: '乙',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-b', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-b' },
+            ],
+          },
+        ],
+      },
+    ])
+    const move = moveFor(items)
+    move.replaceSelection(['file-a'])
+    await nextTick()
+
+    const [result] = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    expect(result.status).toBe('failed')
+    expect(result.reason).toContain('同名')
+    const kb = items.value[0]!
+    expect(kb.nodes![0]!.children!.map(node => node.id)).toEqual(['file-a'])
+    expect(kb.nodes![1]!.children!.map(node => node.id)).toEqual(['file-b'])
+    expect(move.selectedIds.value.has('file-a')).toBe(true)
+  })
+
+  // DEC-SYNC-009：移动带停止标记的副本只更新当前落点，不清除停止标记与解除原因。
+  it('keeps the stop marker and reason when moving a stopped sync copy', async () => {
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-stop',
+        name: '停止库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          {
+            id: 'folder-a',
+            name: '甲',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-stop', name: '已停止.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-stop' },
+            ],
+          },
+          {
+            id: 'folder-b',
+            name: '乙',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [],
+          },
+        ],
+      },
+    ])
+    const importTasks = ref<DingTalkImportTask[]>([
+      {
+        importTaskId: 'task-stop',
+        platformUserId: 'u1',
+        userAlias: '测试',
+        destinationId: 'folder-a',
+        destinationPath: '停止库 / 甲',
+        latestSyncAt: '2026-11-15',
+        status: '同步成功',
+        documentMappings: [
+          {
+            sourceDocumentId: 'doc-stop',
+            sourceName: '已停止',
+            localFileId: 'file-stop',
+            status: '成功',
+            currentDestinationId: 'folder-a',
+            currentDestinationPath: '停止库 / 甲',
+            syncStoppedAt: '2026-11-20T00:00:00.000Z',
+            unboundReason: 'local_deleted',
+          },
+        ],
+      },
+    ])
+    const move = moveFor(items, importTasks)
+    move.replaceSelection(['file-stop'])
+    await nextTick()
+
+    const [result] = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    expect(result).toMatchObject({ status: 'success', syncDestinationUpdated: true })
+    const mapping = importTasks.value[0]!.documentMappings[0]!
+    expect(mapping.currentDestinationId).toBe('folder-b')
+    expect(mapping.currentDestinationPath).toBe('停止库 / 乙')
+    expect(mapping.syncStoppedAt).toBe('2026-11-20T00:00:00.000Z')
+    expect(mapping.unboundReason).toBe('local_deleted')
   })
 
   // F1：被阻断的文件夹→文件夹移动不得回写任何映射落点（造二层链路从源头断开）。
@@ -246,9 +529,7 @@ describe('useKnowledgeMove', () => {
     expect(mapping.currentDestinationPath).toBe('来源知识库 / 一层文件夹')
   })
 
-  // F1 落点契约：历史二层文件夹回到库根时，只有直接子文件拿到合法的一层落点；
-  // 子文件夹内的文件落点不可得——保持原值，绝不写 depth>1 容器 id 或三段路径。
-  it('rewrites only legal one-level destinations when a legacy nested folder returns to the root', async () => {
+  it('never rewrites mapping destinations when a legacy folder move is rejected', async () => {
     const items = ref<SourceKnowledgeBase[]>([
       {
         id: 'kb-legacy',
@@ -310,18 +591,16 @@ describe('useKnowledgeMove', () => {
     await nextTick()
 
     const [result] = move.executeMove({ targetId: 'kb-legacy', policy: 'follow', duplicatePolicy: 'rename' })
-    expect(result).toMatchObject({ status: 'success', syncDestinationUpdated: true })
+    expect(result).toMatchObject({ status: 'failed' })
+    expect(result?.reason).toContain('仅支持文件移动')
     const [direct, nested] = importTasks.value[0]!.documentMappings
-    // 合法路径：pkg 成为一层容器，直接子文件落点 = pkg，两段路径
-    expect(direct!.currentDestinationId).toBe('pkg')
-    expect(direct!.currentDestinationPath).toBe('历史库 / 资料包')
-    // 子文件夹内文件：不伪造 '历史库 / 资料包 / 子文件夹' 三段路径，保持原值
+    expect(direct!.currentDestinationId).toBe('holder')
+    expect(direct!.currentDestinationPath).toBe('历史库 / 承载夹')
     expect(nested!.currentDestinationId).toBe('holder')
     expect(nested!.currentDestinationPath).toBe('历史库 / 承载夹')
   })
 
-  // F1：混合批（文件+文件夹）里文件夹目标对文件项仍可用，文件夹项逐项同源阻断。
-  it('blocks folder items per item while file items still move in a mixed batch', async () => {
+  it('blocks the whole mixed batch when a folder is selected with files', async () => {
     const items = ref<SourceKnowledgeBase[]>([
       {
         id: 'kb-mix',
@@ -348,39 +627,40 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['fs', 'fa'])
     await nextTick()
 
-    // 批内含有文件项时，一层文件夹目标不置灰（置灰只覆盖纯文件夹批）
-    expect(move.moveTargets.value.find(target => target.id === 'fb')?.selectable).toBe(true)
+    expect(move.moveTargets.value).toEqual([])
     const results = move.executeMove({ targetId: 'fb', policy: 'follow', duplicatePolicy: 'rename' })
-    expect(results.find(result => result.id === 'fs')?.status).toBe('success')
-    const folderResult = results.find(result => result.id === 'fa')!
-    expect(folderResult.status).toBe('failed')
-    expect(folderResult.reason).toBeTruthy()
-    // 文件真实落位；文件夹留在原地且保留勾选可重试
+    expect(results.map(result => result.status)).toEqual(['failed', 'failed'])
+    expect(results.every(result => result.reason?.includes('仅支持文件移动'))).toBe(true)
     const fb = items.value[0]!.nodes!.find(node => node.id === 'fb')!
-    expect(fb.children?.map(node => node.id)).toContain('fs')
+    expect(fb.children?.map(node => node.id)).not.toContain('fs')
     expect(items.value[0]!.nodes!.map(node => node.id)).toContain('fa')
-    expect(move.selectedIds.value.has('fa')).toBe(true)
-    expect(move.selectedIds.value.has('fs')).toBe(false)
+    expect(move.selectedIds.value).toEqual(new Set(['fs', 'fa']))
   })
 
-  // F4（任务 #60）：恢复 HEAD `keeps failed and skipped items selected for a later retry` 的既有保证。
-  // 原用例靠「跨库多选 + skip」产生 skipped，而跨库选中已被 C-06/DEC-SYNC-003 整体阻断，入口不再存在；
-  // 这里用同库等价场景恢复：已在目标位的项产出 skipped，executeMove 只对 success 清勾选，
-  // skipped/failed 保留勾选可重试（failed 保留已由上方混合批与执行层阻断用例覆盖）。
   it('keeps skipped items selected and clears successful ones for a later retry', async () => {
-    const items = ref(buildItems())
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-retry',
+        name: '重试库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          { id: 'folder-a', name: '甲', kind: 'folder', owner: '测试用户', updatedAt: '2026-11-15', children: [{ id: 'file-move', name: '待移动.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15' }] },
+          { id: 'folder-b', name: '乙', kind: 'folder', owner: '测试用户', updatedAt: '2026-11-15', children: [{ id: 'file-stay', name: '已在此.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15' }] },
+        ],
+      },
+    ])
     const move = moveFor(items)
-    move.replaceSelection(['file-source', 'folder-deep'])
+    move.replaceSelection(['file-move', 'file-stay'])
     await nextTick()
 
-    const results = move.executeMove({ targetId: 'kb-source', policy: 'follow', duplicatePolicy: 'skip' })
+    const results = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'skip' })
 
-    // file-source 从一层文件夹移入库根 = success；folder-deep 本就在库根 = skipped（无需移动）
     expect(results.map(result => result.status)).toEqual(['success', 'skipped'])
     expect(results[1]!.reason).toBeTruthy()
-    expect(items.value[0]!.nodes!.map(node => node.id)).toEqual(['folder-one-level', 'folder-deep', 'file-source'])
-    // 重试选择态：成功项清除勾选，skipped 项保留勾选可直接重新发起
-    expect(move.selectedIds.value).toEqual(new Set(['folder-deep']))
+    expect(items.value[0]!.nodes!.find(node => node.id === 'folder-b')!.children!.map(node => node.id)).toEqual(['file-stay', 'file-move'])
+    expect(move.selectedIds.value).toEqual(new Set(['file-stay']))
   })
 
   // D3/D4：单删与批删收敛为同一路径（REQ-SYNC-009）——命中副本写停止标记、任务保留、
@@ -450,8 +730,37 @@ describe('useKnowledgeMove', () => {
     expect(importTasks.value).toHaveLength(1) // 任务保留
   })
 
-  // 防环：选中的文件夹自身及其后代禁止作为移动目标。
-  it('forbids a folder from moving into itself or a descendant', async () => {
+  it('records a failure when a moved document current destination is deleted while the task default remains', async () => {
+    const items = ref(buildItems())
+    const importTasks = ref<DingTalkImportTask[]>([{
+      importTaskId: 'task-moved',
+      taskId: 'moved',
+      platformUserId: 'u1',
+      userAlias: '测试',
+      destinationId: 'folder-one-level',
+      destinationPath: '来源知识库 / 一层文件夹',
+      latestSyncAt: '2026-11-15',
+      status: '同步成功',
+      documentMappings: [{
+        sourceDocumentId: 'doc-moved',
+        sourceName: '已移动.pdf',
+        localFileId: 'file-source',
+        status: '成功',
+        currentDestinationId: 'folder-deep',
+        currentDestinationPath: '来源知识库 / 深层文件夹',
+      }],
+    }])
+    const move = moveFor(items, importTasks)
+
+    const { destinationMissing } = move.applyDeleteToMappings(new Set(['folder-deep']))
+
+    expect(destinationMissing).toBe(1)
+    expect(importTasks.value[0]!.failureReason).toContain('落点已被删除')
+    expect(importTasks.value).toHaveLength(1)
+    expect(importTasks.value[0]!.destinationId).toBe('folder-one-level')
+  })
+
+  it('rejects folder self-target moves with the file-only rule', async () => {
     const items = ref(buildItems())
     const move = moveFor(items)
     move.replaceSelection(['folder-deep'])
@@ -459,14 +768,15 @@ describe('useKnowledgeMove', () => {
 
     expect(move.forbiddenIds.value).toEqual(new Set(['folder-deep', 'folder-deep-2']))
     const [result] = move.executeMove({ targetId: 'folder-deep', policy: 'follow', duplicatePolicy: 'rename' })
-    expect(result).toMatchObject({ status: 'failed', reason: '不能移入自身或其子文件夹' })
+    expect(result).toMatchObject({ status: 'failed' })
+    expect(result?.reason).toContain('仅支持文件移动')
   })
 
   // Fix #4: 跨库阻断文案含具体数量（N 项、M 个知识库）
   it('includes specific counts in the cross-kb blocking reason', async () => {
     const items = ref(buildItems())
     const move = moveFor(items)
-    move.replaceSelection(['file-source', 'folder-target'])
+    move.replaceSelection(['file-source', 'file-target'])
     await nextTick()
 
     const analysis = move.analyzeMove('folder-one-level')

@@ -1,0 +1,74 @@
+/* Production design tokens + app shell, mirrored from aiwork.tianmagroup.com mount.css */
+:root {
+  --figma-header-height: 56px;
+  --figma-sidebar-width: 270px;
+  --figma-brand-width: 246px;
+  --figma-chat-content-max-width: 1100px;
+  --figma-space-1: 4px;
+  --figma-space-2: 8px;
+  --figma-space-3: 12px;
+  --figma-space-4: 16px;
+  --figma-space-5: 24px;
+  --figma-space-6: 32px;
+  --figma-radius-sm: 4px;
+  --figma-radius-md: 6px;
+  --figma-radius-lg: 8px;
+  --figma-radius-card: 12px;
+  --figma-radius-xl: 16px;
+  --figma-radius-3xl: 24px;
+  --figma-radius-full: 9999px;
+  --figma-color-bg-shell: #f9fafb;
+  --figma-color-bg-page: #ffffff;
+  --figma-color-bg-light: #f7f7f9;
+  --figma-color-bg-sidebar: #f9fafb;
+  --figma-color-bg-header: #f9fafb;
+  --figma-color-border: #eaeaea;
+  --figma-color-border-surface: #edeef1;
+  --figma-color-border-card: #f2f2f2;
+  --figma-color-nav-selected: #edeef1;
+  --figma-color-sidebar-hover: #f7f7f9;
+  --figma-color-text-primary: #111111;
+  --figma-color-text-secondary: #666666;
+  --figma-color-text-muted: #999999;
+  --figma-color-text-placeholder: #bebebe;
+  --figma-color-primary: #0066ff;
+  --figma-color-mode-active-bg: #f1f7ff;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  background: var(--figma-color-bg-shell);
+}
+
+.app-shell {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--figma-color-bg-shell);
+}
+
+.app-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.app-body > * {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.app-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}

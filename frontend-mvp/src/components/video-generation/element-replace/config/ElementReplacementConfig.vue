@@ -1,18 +1,73 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Database, FileVideo, Film, Image, ImageOff, Link, Plus, Settings, Trash2, Upload, X } from 'lucide-vue-next'
+import { Check, ChevronDown, CircleHelp, Database, Film, ImageOff, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-vue-next'
 import { createElementReplacementInput, getDemoElementReplacementInput, getReplacementGroupReferences, getReplacementMediaUrl, isReplacementRemoteReference, MAX_REPLACEMENT_REFERENCES, MAX_REPLACEMENT_REFERENCES_PER_GROUP, replacementModels, replacementModelLabels, replacementResolutions, validateElementReplacement } from '@/composables/useElementReplacement'
 import { listVideoTasks } from '@/composables/useVideoPrototype'
 import { registerLocalVideo, releaseLocalVideo } from '@/components/video-generation/storyboard/local-preview'
-import type { ElementReplacementInput, ReplacementGroup, ReplacementMedia, ReplacementType } from '@/types/element-replacement'
+import type { ElementReplacementInput, ReplacementGroup, ReplacementMedia, ReplacementSettings, ReplacementType } from '@/types/element-replacement'
+import { planElementReplacementReasonRetry, planElementReplacementRetry, type ElementReplacementRetryPlan } from '@/utils/elementReplacementRetry'
+import { composeReplacementPrompt } from '@/utils/elementReplacementPrompt'
 import ReplacementMediaDialog from './ReplacementMediaDialog.vue'
+import ParamSelect from './ParamSelect.vue'
 
-const props = defineProps<{ initialData?: Record<string, any>; initialName?: string; queued?: boolean; submitting?: boolean; submissionStage?: string }>()
+const props = defineProps<{ initialData?: Record<string, any>; initialName?: string; queued?: boolean; submitting?: boolean; submissionStage?: string; retryVersion?: number; retryErrorCode?: string; retryReasonCodes?: string }>()
 const emit = defineEmits<{ submit: [payload: ElementReplacementInput, name: string]; updateName: [name: string] }>()
 const input = reactive<ElementReplacementInput>(createElementReplacementInput(props.initialData))
+const retryOriginalState = {
+  settings: { ...input.settings },
+  scope: input.scope,
+  personSelection: input.personSelection,
+  structure: input.structure,
+  strategy: input.strategy,
+  singleShotOptimization: input.singleShotOptimization,
+}
+const retryAdjustment = ref<ElementReplacementRetryPlan | null>(null)
+const retryAdjustmentUndone = ref(false)
+const retryAdjustmentManual = ref(false)
+if (props.retryVersion) {
+  const reasonCodes = (props.retryReasonCodes ?? '').split(',').filter(Boolean)
+  const plan = reasonCodes.length ? planElementReplacementReasonRetry(input, reasonCodes) : planElementReplacementRetry(input, props.retryErrorCode)
+  if (plan && (reasonCodes.length || plan.changes.length)) {
+    Object.assign(input.settings, plan.settings)
+    if (reasonCodes.length) {
+      input.scope = plan.scope
+      input.personSelection = plan.personSelection
+      input.structure = plan.structure
+      input.strategy = 'other'
+    }
+    retryAdjustment.value = plan
+  }
+}
 const taskTitle = ref(props.initialName ?? '元素替换')
 const sourceMode = ref<'upload' | 'url' | 'material'>(input.sourceVideo?.source === 'url' ? 'url' : input.sourceVideo?.source === 'upload' ? 'upload' : 'material')
+const videoLinkDraft = ref(input.sourceVideo && /^https?:\/\//i.test(input.sourceVideo.url) ? input.sourceVideo.url : '')
+const strategyChoices = [
+  { value: 'scene_all_surface', label: '默认', use: '默认首选，处理场景最多最广，大多数常规替换', limit: '人物特写、人物相似、人物遮挡方面效果一般' },
+  { value: 'scene_all_spatial', label: '优先背景', use: '替换背景时可选，替换物体时不推荐', limit: '存在表情丢失的情况' },
+  { value: 'scene_all_motion', label: '优先人物', use: '人脸比较相似，或前面模板替换后看上去有人脸融合时尝试；只在人物替换下推荐使用', limit: '存在表情丢失的情况' },
+] as const
+const caseChoices = strategyChoices
+const scopeChoices = [
+  { value: 'scene', label: '全画面处理', use: '整帧重绘，稳定性更高', limit: '其他人物或画面细节可能跟着变化' },
+  { value: 'persons', label: '只处理人物区域', use: '背景保留原视频', limit: '人物被遮挡、动作复杂时稳定性略低' },
+] as const
+const personSelectionChoices = [
+  { value: 'all', label: '所有人物', use: '处理画面中所有人物，稳定性更高', limit: '镜头切换频繁时非目标人物可能变动' },
+  { value: 'reference', label: '指定人物', use: '只处理与参考图绑定的人物，其余不动', limit: '侧面、背面角度可能识别失败而漏处理' },
+] as const
+const structureChoices = [
+  { value: 'surface', label: '表面优先', use: '口型保持更好', limit: '原人物与目标人脸接近时可能出现融合' },
+  { value: 'spatial', label: '空间优先', use: '保留人物身前的特效和遮挡', limit: '表情细节可能丢失' },
+  { value: 'motion', label: '动作优先', use: '优先保证动作连贯', limit: '人脸表情可能有所损失' },
+] as const
+const personInstructionPresets = ['保持人物面部特征一致', '保持人物发型与妆容', '保持人物服装与配饰细节']
+const sceneInstructionPresets = ['保持原视频镜头运动', '保持光影与色调一致', '保持背景元素不变']
 const advanced = ref(false)
+const attemptedSubmit = ref(false)
+const strategyOpen = ref(false)
+const casesOpen = ref(false)
+const strategyRoot = ref<HTMLElement | null>(null)
+const casesRoot = ref<HTMLElement | null>(null)
 const videoFile = ref<HTMLInputElement | null>(null)
 const referenceFile = ref<HTMLInputElement | null>(null)
 const uploadGroupId = ref('')
@@ -34,20 +89,33 @@ const ratioChoices: { value: ElementReplacementInput['settings']['ratio']; label
 const sourceUrl = computed(() => getReplacementMediaUrl(input.sourceVideo))
 const resolutionChoices = replacementResolutions
 const sourceNeedsServerPreview = computed(() => !sourceUrl.value && !!input.sourceVideo && isReplacementRemoteReference(input.sourceVideo.url, 'video'))
-const ratioLabel = computed(() => ratioChoices.find((choice) => choice.value === input.settings.ratio)?.label ?? '原视频比例')
 const currentDialogMedia = computed(() => dialog.value?.kind === 'video' ? input.sourceVideo : null)
 const totalReferences = computed(() => input.groups.reduce((total, group) => total + getReplacementGroupReferences(group).length, 0))
+const currentStrategy = computed(() => input.strategy === 'other' ? { label: '自定义' } : (strategyChoices.find((item) => item.value === input.strategy) ?? strategyChoices[0]))
 const descriptionPlaceholder = computed(() => ({ person: '描述原视频中需要替换的人物，如：左侧穿黑色外套的模特', product: '描述原视频中需要替换的商品，如：手中展示的运动鞋', background: '描述原视频中需要替换的背景，如：人物身后的街道' })[input.replacementType])
-const promptPresets = computed(() => [
-  input.replacementType === 'background' ? '保持原视频的人物、动作和镜头' : '保持原视频的动作、镜头和背景',
-  '保留原视频的光影，其他元素不变',
-  '保留目标参考图的细节',
-])
+const composedPrompt = computed(() => composeReplacementPrompt(input.replacementType, input.groups.map(group => group.description), input.preservePrompt, input.groups.map(group => getReplacementGroupReferences(group).length), input.structure))
+const singleShotFrameLimit = computed<number | null>(() => {
+  if (!input.singleShotOptimization) return null
+  const duration = input.sourceVideo?.duration
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return null
+  return duration > 10 ? 3 : 2
+})
+const singleShotDurationMissing = computed(() => !!input.singleShotOptimization && singleShotFrameLimit.value === null)
+const showMultiPersonHint = computed(() => input.replacementType === 'person' && input.groups.length > 1)
+const retryReasonSelected = computed(() => (props.retryReasonCodes ?? '').split(',').filter(Boolean).length > 0)
+const retryAdjustmentTitle = computed(() => {
+  if (retryAdjustmentUndone.value) return '已撤销自动调整'
+  if (retryAdjustmentManual.value) return '已手动调整'
+  return retryAdjustment.value?.changes.length ? '已自动调整' : '已补充提示词'
+})
+const referenceHelp = '文件上传支持JPG、JPEG、PNG、WEBP、GIF、BMP，最多5张；单张不超过 10 MiB'
 const MIB = 1024 * 1024
 const uploadRules = {
   video: { maximum: 100 * MIB, extensions: ['mp4', 'mov'], mime: { mp4: ['video/mp4'], mov: ['video/quicktime', 'video/mov'] } },
   image: { maximum: 10 * MIB, extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'], mime: { jpg: ['image/jpeg'], jpeg: ['image/jpeg'], png: ['image/png'], webp: ['image/webp'], gif: ['image/gif'], bmp: ['image/bmp', 'image/x-ms-bmp'] } },
 } as const
+const personInstruction = computed({ get: () => '', set: (value: string) => appendInstruction(value) })
+const sceneInstruction = computed({ get: () => '', set: (value: string) => appendInstruction(value) })
 
 function uploadError(file: File, kind: keyof typeof uploadRules): string {
   const rule = uploadRules[kind]
@@ -57,10 +125,33 @@ function uploadError(file: File, kind: keyof typeof uploadRules): string {
   if (file.size > rule.maximum) return kind === 'video' ? '本地上传视频不能超过 100 MiB' : '本地上传图片不能超过 10 MiB'
   return ''
 }
-const selectedPromptPreset = computed({
-  get: () => promptPresets.value.find(preset => preset === input.preservePrompt.trim()) ?? '',
-  set: (preset: string) => { if (preset) input.preservePrompt = preset },
-})
+function appendInstruction(value: string) {
+  const preset = value.trim()
+  if (!preset) return
+  const parts = input.preservePrompt.split(/[；;]/).map((part) => part.trim()).filter(Boolean)
+  if (parts.includes(preset)) return
+  const next = [...parts, preset].join('；')
+  if (next.length > 500) { notice.value = '补充要求不能超过 500 字，请先精简内容'; return }
+  input.preservePrompt = next
+}
+const strategyPresets: Partial<Record<ElementReplacementInput['strategy'] & string, { scope: 'scene' | 'persons'; personSelection: 'all' | 'reference'; structure: 'surface' | 'spatial' | 'motion' }>> = {
+  scene_all_surface: { scope: 'scene', personSelection: 'all', structure: 'surface' },
+  scene_all_spatial: { scope: 'scene', personSelection: 'all', structure: 'spatial' },
+  scene_all_motion: { scope: 'scene', personSelection: 'all', structure: 'motion' },
+}
+function selectStrategy(value: NonNullable<ElementReplacementInput['strategy']>) {
+  const preset = strategyPresets[value]
+  if (preset) {
+    input.scope = preset.scope
+    input.personSelection = preset.personSelection
+    input.structure = preset.structure
+  }
+  input.strategy = value
+  strategyOpen.value = false
+}
+function setScope(value: string) { input.scope = value as ElementReplacementInput['scope'] }
+function setPersonSelection(value: string) { input.personSelection = value as ElementReplacementInput['personSelection'] }
+function setStructure(value: string) { input.structure = value as ElementReplacementInput['structure'] }
 
 watch(() => input.replacementType, (type, previousType) => {
   const previousDefault = previousType === 'background' ? '保持原视频的人物、动作和镜头' : '保持原视频的动作、镜头和背景'
@@ -68,7 +159,27 @@ watch(() => input.replacementType, (type, previousType) => {
   input.preservePrompt = input.preservePrompt.split(/([；;])/).map((part, index) => index % 2 === 0 && part.trim() === previousDefault ? part.replace(previousDefault, nextDefault) : part).join('')
 }, { immediate: true })
 watch(input, () => { errors.value = [] }, { deep: true, flush: 'sync' })
+watch([() => input.scope, () => input.personSelection, () => input.structure], () => {
+  if (input.strategy !== 'other') input.strategy = 'other'
+}, { flush: 'sync' })
 watch(taskTitle, (name) => { errors.value = []; emit('updateName', name) })
+watch(() => input.settings.model, (model) => {
+  if (model !== 'seedance-2.5') return
+  input.settings.ratio = 'adaptive'
+  input.settings.duration = -1
+})
+function undoRetryAdjustment() {
+  retryAdjustmentUndone.value = true
+  Object.assign(input.settings, retryOriginalState.settings)
+  input.scope = retryOriginalState.scope
+  input.personSelection = retryOriginalState.personSelection
+  input.structure = retryOriginalState.structure
+  input.strategy = retryOriginalState.strategy
+  input.singleShotOptimization = retryOriginalState.singleShotOptimization
+}
+watch([() => input.scope, () => input.personSelection, () => input.structure, () => input.singleShotOptimization], () => {
+  if (retryAdjustment.value && !retryAdjustmentUndone.value) retryAdjustmentManual.value = true
+}, { flush: 'sync' })
 
 function referencedByTask(identifier: string) {
   function contains(value: unknown): boolean {
@@ -88,6 +199,7 @@ function releaseUnusedVideos(currentUrl?: string) {
 }
 function replaceVideo(media: ReplacementMedia) {
   input.sourceVideo = { ...media }
+  videoLinkDraft.value = /^https?:\/\//i.test(media.url) ? media.url : ''
   videoFailed.value = false
   notice.value = ''
   releaseUnusedVideos(media.url)
@@ -95,6 +207,25 @@ function replaceVideo(media: ReplacementMedia) {
 function chooseVideoMode(mode: 'upload' | 'url' | 'material') {
   if (mode === 'upload') videoFile.value?.click()
   else { sourceMode.value = mode; dialog.value = { kind: 'video', mode } }
+}
+function applyVideoLink() {
+  const value = videoLinkDraft.value.trim()
+  if (!value || input.sourceVideo?.url === value) return
+  try {
+    const parsed = new URL(value)
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) throw new Error('invalid')
+  } catch { notice.value = '请输入有效的 HTTP 或 HTTPS 视频链接'; return }
+  sourceMode.value = 'url'
+  replaceVideo({ id: `video-link-${Date.now()}`, name: parsedVideoName(value), kind: 'video', source: 'url', url: value })
+}
+function parsedVideoName(value: string) {
+  try { return decodeURIComponent(new URL(value).pathname.split('/').filter(Boolean).at(-1) || '视频链接') } catch { return '视频链接' }
+}
+function loadCase(strategy: NonNullable<ElementReplacementInput['strategy']>) {
+  useDemo()
+  input.strategy = strategy
+  taskTitle.value = `元素替换-${strategyChoices.find(item => item.value === strategy)?.label ?? '案例'}`
+  casesOpen.value = false
 }
 function uploadVideo(event: Event) {
   const target = event.target as HTMLInputElement
@@ -181,12 +312,13 @@ function removeReference(group: ReplacementGroup, referenceId: string) {
   setGroupReferences(group, getReplacementGroupReferences(group).filter(reference => reference.id !== referenceId))
   referenceFailures.value.delete(referenceId)
 }
-function moveReference(group: ReplacementGroup, referenceIndex: number, direction: -1 | 1) {
-  const references = [...getReplacementGroupReferences(group)]
-  const target = referenceIndex + direction
-  if (target < 0 || target >= references.length) return
-  ;[references[referenceIndex], references[target]] = [references[target]!, references[referenceIndex]!]
-  setGroupReferences(group, references)
+function groupError(group: ReplacementGroup) {
+  if (!attemptedSubmit.value) return ''
+  const references = getReplacementGroupReferences(group)
+  if (references.some((reference) => referenceFailures.value.has(reference.id))) return '参考图加载失败，请删除后重新添加'
+  if (!group.description.trim()) return '请补充原元素说明'
+  if (!references.length) return '请上传目标参考图'
+  return ''
 }
 function typeKeydown(event: KeyboardEvent, index: number) {
   let target = index
@@ -204,18 +336,26 @@ function removeGroup(id: string) { if (input.groups.length > 1) input.groups = i
 function useDemo() {
   Object.assign(input, createElementReplacementInput(getDemoElementReplacementInput()))
   sourceMode.value = 'material'
+  videoLinkDraft.value = input.sourceVideo && /^https?:\/\//i.test(input.sourceVideo.url) ? input.sourceVideo.url : ''
   videoFailed.value = false
   notice.value = ''
   releaseUnusedVideos(input.sourceVideo?.url)
 }
 function submit() {
   if (props.submitting) return
+  attemptedSubmit.value = true
+  if (videoLinkDraft.value.trim() && videoLinkDraft.value.trim() !== input.sourceVideo?.url) {
+    applyVideoLink()
+    if (notice.value === '请输入有效的 HTTP 或 HTTPS 视频链接') return
+  }
   const sourceDuration = input.sourceVideo?.duration
-  input.settings.duration = typeof sourceDuration === 'number' && Number.isFinite(sourceDuration) && sourceDuration > 0 ? Math.max(1, Math.round(sourceDuration)) : null
+  input.settings.duration = input.settings.model === 'seedance-2.5' ? -1 : typeof sourceDuration === 'number' && Number.isFinite(sourceDuration) && sourceDuration > 0 ? Math.max(1, Math.round(sourceDuration)) : null
+  input.settings.singleShotFrameLimit = singleShotFrameLimit.value
   input.audioUrls = []
   errors.value = validateElementReplacement(input)
   if (!taskTitle.value.trim()) errors.value.unshift('请输入任务名称')
-  else if (taskTitle.value.trim().length > 20) errors.value.unshift('任务名称不能超过20个字符')
+  else if (taskTitle.value.trim().length > 50) errors.value.unshift('任务名称不能超过50个字符')
+  if (input.preservePrompt.length > 500) errors.value.push('补充要求不能超过500个字符')
   if (imageReading.value) { errors.value.push('参考图读取中，请稍后再试'); return }
   if (errors.value.length) return
   emit('submit', JSON.parse(JSON.stringify({ ...input, prototypeDemo: false })) as ElementReplacementInput, taskTitle.value.trim())
@@ -232,101 +372,425 @@ function videoMetadata(event: Event) {
   if (input.sourceVideo && Number.isFinite(duration) && duration > 0) input.sourceVideo.duration = duration
 }
 function keydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && (strategyOpen.value || casesOpen.value)) {
+    strategyOpen.value = false
+    casesOpen.value = false
+    return
+  }
   if (!imagePreview.value) return
   if (event.key === 'Escape') { event.preventDefault(); closeImagePreview() }
   if (event.key === 'Tab') { event.preventDefault(); imagePreviewDialog.value?.querySelector<HTMLButtonElement>('button')?.focus() }
 }
-onMounted(() => window.addEventListener('keydown', keydown))
+function documentPointer(event: PointerEvent) {
+  const target = event.target as Node
+  if (strategyOpen.value && strategyRoot.value && !strategyRoot.value.contains(target)) strategyOpen.value = false
+  if (casesOpen.value && casesRoot.value && !casesRoot.value.contains(target)) casesOpen.value = false
+}
+onMounted(() => {
+  window.addEventListener('keydown', keydown)
+  document.addEventListener('pointerdown', documentPointer)
+})
 onBeforeUnmount(() => {
   disposed = true
   readers.forEach((reader) => reader.abort())
   releaseUnusedVideos()
   window.removeEventListener('keydown', keydown)
+  document.removeEventListener('pointerdown', documentPointer)
 })
 </script>
 
 <template>
   <form class="replacement-config" novalidate @submit.prevent="submit">
-    <label class="task-name-field"><span>任务名称</span><input v-model="taskTitle" aria-label="任务名称" maxlength="20" placeholder="请输入任务名称" /></label>
-    <input ref="videoFile" class="hidden-file" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" aria-label="上传原视频" data-testid="replacement-video-file" @change="uploadVideo" />
-    <input ref="referenceFile" class="hidden-file" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,image/jpeg,image/png,image/webp,image/gif,image/bmp" aria-label="上传目标参考图" data-testid="replacement-reference-file" @change="uploadReference" />
-    <div class="replacement-columns">
-      <section class="source-panel panel">
-        <h2>原视频</h2><p class="upload-constraint">本地上传支持 MP4、MOV，文件不超过 100 MiB</p>
-        <div class="video-sources" aria-label="原视频来源"><button type="button" data-testid="video-materials" :class="{ active: sourceMode === 'material' }" @click="chooseVideoMode('material')"><Database :size="17" />素材库</button><button type="button" :class="{ active: sourceMode === 'upload' }" @click="chooseVideoMode('upload')"><Upload :size="17" />本地上传</button><button type="button" data-testid="video-link" :class="{ active: sourceMode === 'url' }" @click="chooseVideoMode('url')"><Link :size="17" />视频链接</button></div>
-        <template v-if="input.sourceVideo">
-          <div class="video-file-bar"><FileVideo :size="18" /><span :title="input.sourceVideo.name">{{ input.sourceVideo.name }}</span><button type="button" @click="videoFile?.click()">更换视频</button></div>
-          <div class="video-preview"><video v-if="sourceUrl" :key="sourceUrl" :src="sourceUrl" :poster="input.sourceVideo.poster" controls playsinline preload="metadata" aria-label="原视频预览" @loadedmetadata="videoMetadata" @error="videoFailed = true" /><div v-else class="video-unavailable"><Film :size="36" :stroke-width="1" /><span>{{ sourceNeedsServerPreview ? '素材引用已记录，浏览器暂不支持直接预览' : '重新选择本地视频后预览' }}</span></div></div>
-          <p v-if="videoFailed" class="media-notice" role="status">当前视频暂时无法播放，可更换视频或检查链接。</p>
-          <p v-else-if="!sourceUrl && !sourceNeedsServerPreview" class="media-notice">本地视频预览仅在当前页面会话中保留。</p>
-        </template>
-        <div v-else class="video-empty"><Film :size="44" :stroke-width="1.1" /><h3>添加原视频</h3><p>从素材库选择、上传视频或粘贴链接</p><button type="button" class="demo-button" data-testid="use-demo-media" @click="useDemo">填充测试素材</button></div>
-      </section>
+    <div v-if="retryAdjustment" class="retry-adjustment-banner" data-testid="retry-adjustment-banner" role="status">
+      <RotateCcw :size="15" />
+      <div class="retry-adjustment-banner__content">
+        <strong data-testid="retry-adjustment-title">{{ retryAdjustmentTitle }}</strong>
+        <p v-if="retryAdjustment.reason">{{ retryAdjustment.reason }}</p>
+        <p v-if="retryReasonSelected" data-testid="retry-adjustment-unified">已根据您选择的具体原因，调整对应任务参数，调整后将重新生成。重新生成的视频将保存为 V{{ retryVersion }} 版本。</p>
+        <p v-for="change in retryAdjustment.changes" :key="change.field">{{ change.label }}：{{ change.before }} → {{ change.after }}</p>
+        <p v-if="retryAdjustment.changes.length === 0 && retryAdjustment.check">参数保持当前值，已按原因补充提示词约束。</p>
+        <p v-if="retryAdjustment.check" data-testid="retry-adjustment-check">{{ retryAdjustment.check }}</p>
+      </div>
+      <button v-if="!retryAdjustmentUndone && !retryAdjustmentManual" type="button" data-testid="undo-retry-adjustment" @click="undoRetryAdjustment">撤销调整</button>
+    </div>
+    <p v-if="retryVersion" class="retry-banner" data-testid="retry-banner" role="status"><RotateCcw :size="14" /><span>已带入上一版本配置，调整后将重新生成。重新生成的视频将保存为<strong>V{{ retryVersion }}</strong> 版本；原版本及其结果保持不变。</span></p>
 
-      <section class="settings-panel panel">
-        <div class="settings-heading"><h2>替换设置</h2><span data-testid="reference-total">2.0 接口 · 参考图总数 {{ totalReferences }}/{{ MAX_REPLACEMENT_REFERENCES }}</span></div>
-        <div class="replacement-type"><span>替换类型</span><div role="radiogroup" aria-label="替换类型"><button v-for="(type, typeIndex) in typeChoices" :key="type.value" type="button" role="radio" :aria-checked="input.replacementType === type.value" :data-type="type.value" :tabindex="input.replacementType === type.value ? 0 : -1" @keydown="typeKeydown($event, typeIndex)" :class="{ selected: input.replacementType === type.value }" @click="input.replacementType = type.value">{{ type.label }}</button></div></div>
-        <div class="mapping-groups">
-          <section v-for="(group, index) in input.groups" :key="group.id" class="mapping-group" data-testid="replacement-group">
-            <header><h3 data-testid="group-title">替换 {{ index + 1 }}</h3><button type="button" class="remove-group" data-testid="remove-group" :aria-label="`删除替换 ${index + 1}`" :disabled="input.groups.length === 1" @click="removeGroup(group.id)">删除<Trash2 :size="14" /></button></header>
-            <div class="mapping-row">
-              <label class="description-field"><span>原元素说明</span><input v-model="group.description" :aria-label="`替换 ${index + 1} 原元素说明`" :placeholder="descriptionPlaceholder" /></label>
-              <ArrowRight class="mapping-arrow" :size="23" :stroke-width="1.5" />
-              <div class="reference-field">
-                <div class="reference-label"><span>目标参考图</span><small>本组 {{ getReplacementGroupReferences(group).length }}/{{ MAX_REPLACEMENT_REFERENCES_PER_GROUP }}</small></div>
-                <small class="upload-constraint">支持 JPG、JPEG、PNG、WEBP、GIF、BMP 多选，单张不超过 10 MiB</small>
-                <div v-if="getReplacementGroupReferences(group).length" class="reference-grid">
-                  <article v-for="(reference, referenceIndex) in getReplacementGroupReferences(group)" :key="reference.id" class="reference-item">
-                    <button type="button" class="reference-thumb" :disabled="referenceFailures.has(reference.id) || !getReplacementMediaUrl(reference)" :aria-label="`预览替换 ${index + 1} 参考图 ${referenceIndex + 1}`" @click="previewReference(reference)"><img v-if="getReplacementMediaUrl(reference)" v-show="!referenceFailures.has(reference.id)" :src="getReplacementMediaUrl(reference)" :alt="reference.name" data-testid="reference-preview" @error="referenceFailures.add(reference.id)" @load="referenceFailures.delete(reference.id)" /><Link v-if="!getReplacementMediaUrl(reference)" :size="22" aria-label="素材引用暂不支持直接预览" /><ImageOff v-else-if="referenceFailures.has(reference.id)" :size="22" :stroke-width="1.2" aria-label="参考图加载失败" /></button>
-                    <span :title="reference.name">{{ referenceIndex + 1 }}. {{ reference.name }}</span>
-                    <div class="reference-order"><button type="button" :disabled="referenceIndex === 0" :aria-label="`参考图 ${referenceIndex + 1} 前移`" @click="moveReference(group, referenceIndex, -1)"><ArrowUp :size="13" /></button><button type="button" :disabled="referenceIndex === getReplacementGroupReferences(group).length - 1" :aria-label="`参考图 ${referenceIndex + 1} 后移`" @click="moveReference(group, referenceIndex, 1)"><ArrowDown :size="13" /></button><button type="button" :aria-label="`删除参考图 ${referenceIndex + 1}`" @click="removeReference(group, reference.id)"><Trash2 :size="13" /></button></div>
-                  </article>
-                </div>
-                <div v-else class="reference-empty" :aria-label="`替换 ${index + 1} 参考图待添加`"><Image :size="26" :stroke-width="1.1" /><span>添加参考图</span></div>
-                <div class="reference-actions"><button type="button" data-testid="add-reference" :aria-label="`替换 ${index + 1} 选择素材库`" :disabled="!canAddReference(group)" @click="dialog = { kind: 'image', mode: 'material', groupId: group.id }"><Database :size="15" />素材库</button><button type="button" data-testid="add-reference" :aria-label="`替换 ${index + 1} 上传参考图`" :disabled="imageReading || !canAddReference(group)" @click="chooseReferenceUpload(group.id)"><Upload :size="15" />上传</button><button type="button" data-testid="add-reference" :aria-label="`替换 ${index + 1} 参考图链接`" :disabled="!canAddReference(group)" @click="dialog = { kind: 'image', mode: 'url', groupId: group.id }"><Link :size="15" />链接</button></div>
-              </div>
-            </div>
-          </section>
+    <div class="config-toolbar">
+      <div class="config-toolbar__title"><strong>新建任务</strong><span>选择原视频与目标参考图，生成保持原视频动作和镜头的替换结果</span></div>
+      <div ref="casesRoot" class="cases-entry">
+        <button type="button" class="cases-button" data-testid="element-replace-cases" aria-haspopup="menu" :aria-expanded="casesOpen" @click="casesOpen = !casesOpen"><span>标杆案例</span><ChevronDown :size="14" :class="{ expanded: casesOpen }" /></button>
+        <div v-if="casesOpen" class="cases-menu" role="menu" aria-label="标杆案例">
+          <button v-for="item in caseChoices" :key="item.value" type="button" role="menuitem" @click="loadCase(item.value)"><strong>{{ item.label }}</strong><small>{{ item.use }}</small></button>
         </div>
-        <button type="button" class="add-group" data-testid="add-group" @click="addGroup"><Plus :size="18" :stroke-width="1.4" />添加替换组</button>
-      </section>
+      </div>
     </div>
 
-    <section class="panel prompt-section"><label class="preserve-field"><span>补充要求</span><textarea v-model="input.preservePrompt" rows="2" aria-label="补充要求" placeholder="输入希望保留的动作、光影或参考图细节" /></label><label class="prompt-preset-select"><span>常用要求</span><select v-model="selectedPromptPreset" aria-label="选择常用要求"><option value="">请选择</option><option v-for="preset in promptPresets" :key="preset" :value="preset">{{ preset }}</option></select></label></section>
+    <section class="cfg-section">
+      <h2 class="cfg-section-title">任务名称 <span class="cfg-required">*</span></h2>
+      <div class="name-field">
+        <input v-model="taskTitle" aria-label="任务名称" maxlength="50" placeholder="请输入任务名称" />
+        <span>{{ taskTitle.length }}/50</span>
+      </div>
+      <p v-if="attemptedSubmit && !taskTitle.trim()" class="field-error">请输入任务名称</p>
+    </section>
 
-    <section class="advanced-panel"><button type="button" class="advanced-trigger" data-testid="advanced-settings" aria-controls="replacement-advanced-fields" :aria-expanded="advanced" @click="advanced = !advanced"><Settings :size="19" :stroke-width="1.5" /><strong>高级设置</strong><span>{{ input.settings.resolution.toUpperCase() }} · {{ ratioLabel }}</span><ChevronDown :size="17" :class="{ expanded: advanced }" /></button>
-      <div v-if="advanced" id="replacement-advanced-fields" class="advanced-fields">
-        <label><span>视频模型</span><select v-model="input.settings.model" aria-label="视频模型"><option v-for="model in replacementModels" :key="model" :value="model">{{ replacementModelLabels[model] }}</option></select></label>
-        <label><span>输出分辨率</span><select v-model="input.settings.resolution" aria-label="输出分辨率"><option v-for="resolution in resolutionChoices" :key="resolution" :value="resolution">{{ resolution.toUpperCase() }}</option></select></label>
-        <label><span>画面比例</span><select v-model="input.settings.ratio" aria-label="画面比例"><option v-for="ratio in ratioChoices" :key="ratio.value" :value="ratio.value">{{ ratio.label }}</option></select></label>
-        <div class="generation-switches"><label class="audio-setting"><input v-model="input.settings.generateAudio" type="checkbox" aria-label="生成同步音频" /><span>生成同步音频</span></label></div>
+    <input ref="videoFile" class="hidden-file" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" aria-label="上传原视频" data-testid="replacement-video-file" @change="uploadVideo" />
+    <input ref="referenceFile" class="hidden-file" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,image/jpeg,image/png,image/webp,image/gif,image/bmp" aria-label="上传目标参考图" data-testid="replacement-reference-file" @change="uploadReference" />
+
+    <section class="cfg-section">
+      <div class="title-row">
+        <h2 class="cfg-section-title">原视频 <span class="cfg-required">*</span></h2>
+        <span class="inline-hint">本地上传支持 MP4、MOV，文件不超过 100 MiB</span>
+      </div>
+      <input v-model="videoLinkDraft" class="video-url" data-testid="video-url-input" aria-label="视频链接" placeholder="粘贴视频链接，当前仅支持1个视频" @keydown.enter.prevent="applyVideoLink" @blur="applyVideoLink" />
+      <div class="video-sources" aria-label="原视频来源">
+        <button type="button" data-testid="video-upload" :class="{ active: sourceMode === 'upload' }" @click="chooseVideoMode('upload')"><Upload :size="15" />本地上传</button>
+        <button type="button" data-testid="video-materials" :class="{ active: sourceMode === 'material' }" @click="chooseVideoMode('material')"><Database :size="15" />素材库</button>
+      </div>
+      <template v-if="input.sourceVideo">
+        <div class="video-preview">
+          <video v-if="sourceUrl" :key="sourceUrl" :src="sourceUrl" :poster="input.sourceVideo.poster" controls playsinline preload="metadata" aria-label="原视频预览" @loadedmetadata="videoMetadata" @error="videoFailed = true" />
+          <div v-else class="video-unavailable"><Film :size="36" :stroke-width="1" /><span>{{ sourceNeedsServerPreview ? '素材引用已记录，浏览器暂不支持直接预览' : '重新选择本地视频后预览' }}</span></div>
+        </div>
+        <p class="media-caption" :title="input.sourceVideo.name">{{ input.sourceVideo.name }}</p>
+        <p v-if="videoFailed" class="media-notice" role="status">当前视频暂时无法播放，可更换视频或检查链接。</p>
+        <p v-else-if="!sourceUrl && !sourceNeedsServerPreview" class="media-notice">本地视频预览仅在当前页面会话中保留。</p>
+      </template>
+      <div v-else class="video-empty">
+        <Film :size="40" :stroke-width="1.1" />
+        <h3>添加原视频</h3>
+        <p>从素材库选择、上传视频或粘贴链接</p>
+        <button type="button" class="demo-button" data-testid="use-demo-media" @click="useDemo">填充测试素材</button>
       </div>
     </section>
-    <div class="config-footer"><ul v-if="errors.length" class="validation-errors" role="alert"><li v-for="(error, index) in errors" :key="index">{{ error }}</li></ul><p v-if="input.groups.some(group => getReplacementGroupReferences(group).some(reference => referenceFailures.has(reference.id)))" class="form-notice" role="status">参考图暂时无法加载，请检查链接或重新选择</p><p v-if="notice" class="form-notice" role="status">{{ notice }}</p><button type="submit" class="generate-button" data-testid="generate-replacement" :disabled="submitting">{{ submitting ? submissionStage || '正在提交' : queued ? '保存修改' : '生成替换视频' }}</button></div>
+
+    <section class="cfg-section">
+      <div class="title-row title-row--settings">
+        <h2 class="cfg-section-title cfg-section-title--lg">替换设置</h2>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-field">
+          <span class="field-label">视频模型</span>
+          <select v-model="input.settings.model" class="settings-select" aria-label="视频模型"><option v-for="model in replacementModels" :key="model" :value="model">{{ replacementModelLabels[model] }}</option></select>
+        </div>
+        <div class="settings-field">
+          <span class="field-label">单人单镜头优化 <small class="field-subtext" data-testid="single-shot-subtext">上传视频是否为单人单镜头，不切换镜头</small></span>
+          <div class="single-shot-control">
+            <select :value="input.singleShotOptimization ? 'yes' : 'no'" class="settings-select" aria-label="单人单镜头优化" data-testid="single-shot-select" @change="input.singleShotOptimization = ($event.target as HTMLSelectElement).value === 'yes'">
+              <option value="no">否</option>
+              <option value="yes">是</option>
+            </select>
+            <span v-if="singleShotFrameLimit !== null" class="readonly-chip" data-testid="single-shot-frame-limit">单镜头帧上限 <strong>{{ singleShotFrameLimit }}</strong><small>只读</small></span>
+            <span v-else-if="singleShotDurationMissing" class="field-error" role="status" data-testid="single-shot-duration-error">无法读取视频时长，请重新选择源视频</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="strategy-block">
+        <span class="field-label">推荐策略</span>
+        <div ref="strategyRoot" class="strategy">
+          <button type="button" class="strategy-trigger" data-testid="recommend-strategy" aria-haspopup="listbox" :aria-expanded="strategyOpen" @click="strategyOpen = !strategyOpen">
+            <span>{{ currentStrategy.label }}</span>
+            <ChevronDown :size="16" :class="{ expanded: strategyOpen }" />
+          </button>
+          <div v-if="strategyOpen" class="strategy-menu" role="listbox" aria-label="推荐策略">
+            <button v-for="item in strategyChoices" :key="item.value" type="button" role="option" :aria-selected="input.strategy === item.value" :class="{ selected: input.strategy === item.value }" @click="selectStrategy(item.value)">
+              <span class="strategy-menu__text">
+                <strong>{{ item.label }}</strong>
+                <small>适用：{{ item.use }}</small>
+                <small v-if="item.limit">局限：{{ item.limit }}</small>
+              </span>
+              <Check v-if="input.strategy === item.value" :size="15" />
+            </button>
+          </div>
+        </div>
+        <p v-if="input.strategy === 'other'" class="field-hint" data-testid="custom-strategy-hint">自定义：请手动调整下方的作用范围、人物选择、结构保持</p>
+      </div>
+
+      <div class="param-grid">
+        <ParamSelect label="作用范围" testid="scope-select" :model-value="input.scope ?? ''" :options="scopeChoices" @update:model-value="setScope" />
+        <ParamSelect label="人物选择" testid="person-selection-select" :model-value="input.personSelection ?? ''" :options="personSelectionChoices" @update:model-value="setPersonSelection" />
+        <ParamSelect label="结构保持" testid="structure-select" :model-value="input.structure ?? ''" :options="structureChoices" @update:model-value="setStructure" />
+      </div>
+
+      <div class="pills-row">
+        <div class="pills" role="radiogroup" aria-label="替换类型">
+          <button v-for="(type, typeIndex) in typeChoices" :key="type.value" type="button" role="radio" :aria-checked="input.replacementType === type.value" :data-type="type.value" :tabindex="input.replacementType === type.value ? 0 : -1" :class="{ active: input.replacementType === type.value }" @keydown="typeKeydown($event, typeIndex)" @click="input.replacementType = type.value">{{ type.label }}</button>
+        </div>
+        <button type="button" class="add-group" data-testid="add-group" @click="addGroup"><Plus :size="15" />添加替换组</button>
+      </div>
+      <p class="field-hint reference-limit-hint" data-testid="reference-limit-hint">模特/商品/场景合计最多上传 5 张参考图，单个替换组可上传多张，推荐上传元素对应的三视图。</p>
+      <p v-if="showMultiPersonHint" class="field-hint" data-testid="multi-person-hint">人物替换有多个替换组时，每个重要人物分别上传参考图。</p>
+      <p class="field-hint reference-total" data-testid="reference-total">已上传 {{ totalReferences }}/{{ MAX_REPLACEMENT_REFERENCES }} 张参考图</p>
+
+      <div class="replace-box">
+        <section v-for="(group, index) in input.groups" :key="group.id" class="group" data-testid="replacement-group">
+          <header class="group-head">
+            <strong data-testid="group-title">替换 {{ index + 1 }}</strong>
+            <button type="button" class="group-remove" data-testid="remove-group" :aria-label="`删除替换 ${index + 1}`" :disabled="input.groups.length === 1" @click="removeGroup(group.id)"><Trash2 :size="15" /></button>
+          </header>
+          <div class="group-labels">
+            <span class="field-label field-label--required">原元素说明 <span class="cfg-required">*</span></span>
+            <div class="ref-label">
+              <span class="field-label field-label--required">目标参考图 <span class="cfg-required">*</span></span>
+              <button type="button" class="help-icon" :title="referenceHelp" :aria-label="referenceHelp"><CircleHelp :size="13" /></button>
+              <div class="reference-actions">
+                <button type="button" data-testid="add-reference" :aria-label="`替换 ${index + 1} 选择素材库`" :disabled="!canAddReference(group)" @click="dialog = { kind: 'image', mode: 'material', groupId: group.id }">素材库</button>
+                <button type="button" data-testid="add-reference" :aria-label="`替换 ${index + 1} 上传参考图`" :disabled="imageReading || !canAddReference(group)" @click="chooseReferenceUpload(group.id)">本地上传</button>
+              </div>
+            </div>
+          </div>
+          <div class="group-body">
+            <label class="desc-field">
+              <textarea v-model="group.description" rows="3" maxlength="100" :aria-label="`替换 ${index + 1} 原元素说明`" :placeholder="descriptionPlaceholder" />
+            </label>
+            <div class="ref-field">
+              <div class="image-row">
+                <div v-if="getReplacementGroupReferences(group).length" class="image-strip">
+                  <article v-for="(reference, referenceIndex) in getReplacementGroupReferences(group)" :key="reference.id" class="thumb-box">
+                    <img v-if="getReplacementMediaUrl(reference) && !referenceFailures.has(reference.id)" :src="getReplacementMediaUrl(reference)" :alt="reference.name" data-testid="reference-preview" @error="referenceFailures.add(reference.id)" @load="referenceFailures.delete(reference.id)" />
+                    <ImageOff v-else-if="getReplacementMediaUrl(reference)" :size="22" :stroke-width="1.2" aria-label="参考图加载失败" />
+                    <span v-else class="thumb-link"><span>素材引用</span><small>暂不支持预览</small></span>
+                    <div class="thumb-actions">
+                      <button type="button" :aria-label="`预览替换 ${index + 1} 参考图 ${referenceIndex + 1}`" :disabled="referenceFailures.has(reference.id) || !getReplacementMediaUrl(reference)" @click="previewReference(reference)">预览</button>
+                      <button type="button" :aria-label="`删除参考图 ${referenceIndex + 1}`" @click="removeReference(group, reference.id)">删除</button>
+                    </div>
+                  </article>
+                </div>
+                <button v-if="canAddReference(group)" type="button" class="thumb-add" @click="dialog = { kind: 'image', mode: 'material', groupId: group.id }"><Plus :size="18" :stroke-width="1.4" /><span>添加</span></button>
+              </div>
+            </div>
+          </div>
+          <p v-if="groupError(group)" class="field-error" role="status">{{ groupError(group) }}</p>
+        </section>
+      </div>
+    </section>
+
+    <section class="cfg-section">
+      <h2 class="cfg-section-title">补充要求</h2>
+      <div class="instruction-row">
+        <label class="instruction-field"><select v-model="personInstruction" aria-label="人物推荐指令"><option value="">请选择人物推荐指令</option><option v-for="preset in personInstructionPresets" :key="preset" :value="preset">{{ preset }}</option></select></label>
+        <label class="instruction-field"><select v-model="sceneInstruction" aria-label="画面推荐指令"><option value="">请选择画面推荐指令</option><option v-for="preset in sceneInstructionPresets" :key="preset" :value="preset">{{ preset }}</option></select></label>
+      </div>
+      <div class="prompt-field">
+        <textarea v-model="input.preservePrompt" maxlength="500" aria-label="补充要求" placeholder="请输入补充要求" />
+        <span class="prompt-count">{{ input.preservePrompt.length }}/500</span>
+      </div>
+      <div class="final-prompt-readonly" data-testid="final-prompt-readonly">
+        <span class="final-prompt-readonly__label">完整提示词（只读）</span>
+        <p>{{ composedPrompt }}</p>
+      </div>
+    </section>
+
+    <section class="cfg-section advanced-section">
+      <div class="advanced-head">
+        <h2 class="cfg-section-title">高级设置</h2>
+        <button type="button" class="advanced-trigger" data-testid="advanced-settings" aria-controls="replacement-advanced-fields" :aria-expanded="advanced" @click="advanced = !advanced"><span>{{ advanced ? '收起' : '展开' }}</span><ChevronDown :size="16" :class="{ expanded: advanced }" /></button>
+      </div>
+      <div v-if="advanced" id="replacement-advanced-fields" class="advanced-fields">
+        <label class="advanced-param"><span>输出分辨率</span><select v-model="input.settings.resolution" aria-label="输出分辨率"><option v-for="resolution in resolutionChoices" :key="resolution" :value="resolution">{{ resolution.toUpperCase() }}</option></select></label>
+        <label class="advanced-param"><span>画面比例</span><select v-model="input.settings.ratio" aria-label="画面比例" :disabled="input.settings.model === 'seedance-2.5'"><option v-for="ratio in ratioChoices" :key="ratio.value" :value="ratio.value">{{ ratio.label }}</option></select></label>
+        <label class="advanced-param"><span>同步音频</span><select :value="input.settings.generateAudio ? 'true' : 'false'" aria-label="生成同步音频" @change="input.settings.generateAudio = ($event.target as HTMLSelectElement).value === 'true'"><option value="true">生成</option><option value="false">不生成</option></select></label>
+      </div>
+    </section>
+
+    <div class="submit-bar">
+      <ul v-if="errors.length" class="validation-errors" role="alert"><li v-for="(error, index) in errors" :key="index">{{ error }}</li></ul>
+      <p v-if="input.groups.some(group => getReplacementGroupReferences(group).some(reference => referenceFailures.has(reference.id)))" class="form-notice" role="status">参考图暂时无法加载，请检查链接或重新选择</p>
+      <p v-if="notice" class="form-notice" role="status">{{ notice }}</p>
+      <button type="submit" class="submit-button" data-testid="generate-replacement" :disabled="submitting">{{ submitting ? submissionStage || '正在提交' : queued ? '保存修改' : retryVersion ? '生成新版本' : '开始替换' }}</button>
+    </div>
     <ReplacementMediaDialog v-if="dialog" :key="`${dialog.kind}-${dialog.mode}-${dialog.groupId ?? ''}`" :kind="dialog.kind" :mode="dialog.mode" :type="input.replacementType" :initial-media="currentDialogMedia" @select="selectMedia" @close="dialog = null" />
     <div v-if="imagePreview" ref="imagePreviewDialog" class="reference-preview-mask" role="dialog" aria-modal="true" aria-label="参考图预览" tabindex="-1" @click.self="closeImagePreview"><img :src="getReplacementMediaUrl(imagePreview)" :alt="imagePreview.name" /><button type="button" aria-label="关闭参考图预览" @click="closeImagePreview"><X :size="22" /></button></div>
   </form>
 </template>
 
 <style scoped>
-.settings-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 19px}.settings-heading h2{margin:0;font-size:20px;font-weight:600;line-height:26px}.settings-heading span{color:#767b84;font-size:12px;white-space:nowrap}.reference-label{display:flex;align-items:center;justify-content:space-between;gap:10px}.reference-label small{color:#8e939c;font-size:11px}.reference-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.reference-item{min-width:0}.reference-item>span{display:block;overflow:hidden;margin-top:3px;color:#777;font-size:10px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}.reference-order{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:3px}.reference-order button{display:grid;place-items:center;height:22px;padding:0;border:1px solid #e2e5ea;border-radius:5px;background:#fff;color:#777;cursor:pointer}.reference-order button:disabled{opacity:.3;cursor:not-allowed}.reference-empty{flex-direction:column;gap:5px;min-height:76px;border:1px dashed #d9dde4;font-size:11px}.reference-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.reference-actions button{width:100%}@media(max-width:1200px){.reference-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.settings-heading{align-items:flex-start;flex-direction:column;gap:4px}.settings-heading h2{font-size:17px}.reference-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.upload-constraint{margin:0 0 12px;color:#9297a1;font-size:11px;line-height:18px}.reference-field>.upload-constraint{margin:-7px 0 0}
-.replacement-config{display:flex;flex-direction:column;gap:14px;width:100%;height:100%;min-height:0;overflow-y:auto;padding:0 20px 16px;box-sizing:border-box;font-size:14px;line-height:22px;color:#111}.hidden-file{display:none}.replacement-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.07fr);gap:14px;align-items:stretch}.panel{min-width:0;padding:18px;border:1px solid #e9ebef;border-radius:12px;background:#fff;box-sizing:border-box}.panel>h2{margin:0 0 19px;font-size:20px;font-weight:600;line-height:26px}.source-panel{display:flex;flex-direction:column}.video-sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}.video-sources button,.video-file-bar button,.reference-actions button,.add-group,.back-button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;border:1px solid #dfe3eb;border-radius:7px;background:#fff;color:#222;font:inherit;cursor:pointer;box-sizing:border-box}.video-sources button{height:40px;font-size:14px;padding:5px 8px;white-space:nowrap}.video-sources button.active{border-color:#333;background:#fafafa}.video-sources button:hover,.video-file-bar button:hover,.reference-actions button:hover{border-color:#888;background:#fafafa}.video-file-bar{display:flex;align-items:center;gap:10px;min-height:54px;padding:7px 8px 7px 14px;border:1px solid #e9ebf0;border-radius:8px;background:#f6f7f9;margin-bottom:10px;box-sizing:border-box}.video-file-bar>svg{flex-shrink:0}.video-file-bar>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.video-file-bar button{flex-shrink:0;height:36px;padding:5px 16px;font-size:13px}.video-preview{width:100%;min-height:0;flex:1;overflow:hidden;border-radius:5px;background:#f4f5f7;aspect-ratio:.98}.video-preview video{display:block;width:100%;height:100%;min-height:380px;object-fit:contain;background:#111}.video-unavailable{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;height:100%;min-height:380px;color:#999}.video-empty{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:400px;padding:32px 12px;border:1px dashed #dfe3e9;border-radius:8px;background:#fafbfc;box-sizing:border-box;color:#999;text-align:center}.video-empty>svg{color:#a0a5af}.video-empty h3{margin:3px 0 0;font-size:16px;color:#555;font-weight:500}.video-empty p{margin:0;font-size:12px;line-height:20px}.demo-button{height:34px;margin-top:6px;padding:5px 14px;border:1px solid #dfe3eb;border-radius:7px;background:white;color:#555;font:inherit;font-size:13px;cursor:pointer}.demo-button:hover{border-color:#999;color:#111}.media-notice{margin:8px 0 0;color:#999;font-size:12px;line-height:18px}.settings-panel{display:flex;flex-direction:column}.replacement-type{display:flex;flex-direction:column;gap:8px;margin-bottom:19px}.replacement-type>span{font-weight:600}.replacement-type>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:352px;max-width:100%;height:38px;padding:1px;border:1px solid #dce1e9;border-radius:8px;background:#fcfcfd;box-sizing:border-box}.replacement-type button{border:0;border-radius:7px;background:none;color:#444;font:inherit;cursor:pointer}.replacement-type button.selected{background:#171717;color:#fff;box-shadow:0 1px 3px #0002}.mapping-groups{border-top:1px solid #e7e9ed}.mapping-group{padding:18px 0 19px}.mapping-group+.mapping-group{border-top:1px solid #e7e9ed}.mapping-group>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}.mapping-group h3{margin:0;font-size:15px;font-weight:600;line-height:22px}.remove-group{display:flex;align-items:center;gap:7px;border:0;padding:0 2px;background:none;color:#999;font:inherit;font-size:12px;cursor:pointer}.remove-group:hover{color:#d65b5b}.remove-group:disabled{opacity:.4;cursor:not-allowed}.mapping-row{display:grid;grid-template-columns:minmax(0,1fr) 30px minmax(200px,.84fr);align-items:start;gap:14px}.description-field,.reference-field{display:flex;flex-direction:column;min-width:0;gap:9px}.description-field>span,.reference-field>span{font-weight:400}.description-field input{width:100%;height:40px;min-width:0;padding:8px 12px;border:1px solid #dce1e9;border-radius:7px;background:#fff;font:inherit;font-size:13px;color:#333;outline:none;box-sizing:border-box}.description-field input:focus,.preserve-field textarea:focus{border-color:#888}.description-field input::placeholder{color:#a7aab0}.mapping-arrow{align-self:center;margin-top:8px;color:#9ba2ae}.reference-row{display:grid;grid-template-columns:minmax(70px,92px) minmax(85px,1fr);gap:15px;align-items:start}.reference-visual{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.reference-thumb,.reference-empty{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:1.03;border:0;border-radius:6px;background:#f2f3f5;overflow:hidden;padding:0;color:#a7acb5}.reference-thumb{cursor:zoom-in}.reference-thumb img{width:100%;height:100%;object-fit:cover}.reference-visual>span{font-size:11px;line-height:18px;color:#9297a1}.reference-actions{display:flex;flex-direction:column;gap:6px}.reference-actions button{height:30px;padding:3px 8px;font-size:12px;line-height:20px;gap:8px;white-space:nowrap}.reference-actions button:disabled{opacity:.4;cursor:not-allowed}.add-group{width:100%;height:44px;flex-shrink:0;background:#f8f9fb;border-radius:8px;color:#555}.add-group:hover{border-color:#999;background:#f4f5f7}.preserve-field{display:flex;flex-direction:column;gap:8px;margin-top:20px}.preserve-field>span{font-weight:600}.preserve-field textarea{width:100%;height:44px;min-height:44px;padding:10px 13px;border:1px solid #dce1e9;border-radius:8px;background:white;color:#444;font:inherit;font-size:13px;line-height:22px;resize:vertical;outline:none;box-sizing:border-box}.preserve-field textarea::placeholder{color:#a7aab0}.advanced-panel{border:1px solid #e9ebef;border-radius:11px;flex-shrink:0}.advanced-trigger{display:flex;align-items:center;gap:12px;width:100%;height:50px;padding:0 21px;border:0;background:transparent;color:#111;text-align:left;font:inherit;cursor:pointer}.advanced-trigger strong{font-weight:500}.advanced-trigger>span{margin-left:auto;font-size:12px;color:#8c919b}.advanced-trigger>svg:last-child{margin-left:2px;color:#656b73;transition:transform .2s}.advanced-trigger>svg.expanded{transform:rotate(180deg)}.advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 1fr;align-items:end;gap:18px;padding:4px 21px 20px}.advanced-fields>label{display:flex;flex-direction:column;gap:7px;font-size:13px;color:#555}.advanced-fields select{width:100%;height:36px;padding:5px 10px;border:1px solid #dce1e9;border-radius:7px;background:white;color:#222;font:inherit;outline:none}.advanced-fields .audio-setting{display:flex;flex-direction:row;align-items:center;justify-content:center;height:36px;gap:9px;color:#333;white-space:nowrap}.audio-setting input{width:15px;height:15px;margin:0;accent-color:#171717}.config-footer{display:flex;flex-direction:column;align-items:center;gap:9px;padding:0 0 2px;flex-shrink:0}.generate-button,.back-button{width:328px;max-width:100%;height:37px;border-radius:8px;font:inherit;cursor:pointer}.generate-button{border:1px solid #151515;background:#171717;color:#fff;font-weight:500;box-shadow:0 2px 5px #0000000c}.generate-button:hover{background:#292929}.back-button{background:#f8f9fb;color:#333}.back-button:hover{background:#f1f3f6}.prototype-note{margin:0;color:#a6a9ae;font-size:11px;line-height:18px}.validation-errors{width:100%;margin:0 0 3px;padding:10px 14px 10px 30px;border:1px solid #f3d6d6;border-radius:7px;background:#fff8f8;color:#c54c4c;box-sizing:border-box;font-size:12px;line-height:21px}.form-notice{margin:0;color:#bf7944;font-size:12px;line-height:20px;text-align:center}.reference-preview-mask{position:fixed;inset:0;z-index:1700;display:flex;align-items:center;justify-content:center;padding:30px;background:#111c;box-sizing:border-box;outline:none}.reference-preview-mask>img{max-width:90%;max-height:90%;object-fit:contain;border-radius:6px}.reference-preview-mask>button{position:absolute;right:24px;top:20px;display:flex;align-items:center;justify-content:center;width:36px;height:36px;border:0;border-radius:7px;background:#1119;color:white;cursor:pointer}@media(min-width:1500px){.replacement-config{padding:0 24px 18px}.panel{padding:20px}.replacement-columns{gap:16px}.mapping-row{grid-template-columns:minmax(0,1fr) 32px minmax(220px,.84fr);gap:17px}.mapping-group{padding-top:20px;padding-bottom:22px}}@media(max-width:1200px){.replacement-columns{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:12px}.panel{padding:16px}.mapping-row{grid-template-columns:minmax(0,1fr) 18px minmax(155px,.9fr);gap:9px}.reference-row{grid-template-columns:68px minmax(76px,1fr);gap:9px}.reference-actions button{padding:3px 5px;gap:5px}.video-sources{gap:7px}.video-sources button{font-size:12px;gap:6px}.advanced-fields{gap:12px}.description-field input{padding:8px 10px}.video-preview video{min-height:350px}.mapping-group{padding-top:17px;padding-bottom:18px}}@media(max-width:1000px){.replacement-columns{grid-template-columns:1fr}.video-preview{aspect-ratio:1;flex:auto;max-height:530px}.video-preview video{min-height:0}.video-empty{min-height:290px}.mapping-row{grid-template-columns:minmax(0,1fr) 30px minmax(210px,.7fr);gap:16px}.reference-row{grid-template-columns:92px minmax(95px,1fr);gap:14px}.video-sources button{font-size:14px}.source-panel{min-height:0}.advanced-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.advanced-fields .audio-setting{justify-content:flex-start}.replacement-config{height:auto;overflow:visible;padding:0 16px 16px}}@media(max-width:600px){.panel{padding:15px}.panel>h2{font-size:17px;margin-bottom:15px}.replacement-config{padding:0 12px 16px;gap:12px}.video-sources{gap:6px;margin-bottom:14px}.video-sources button{height:37px;font-size:12px;gap:5px;padding:5px}.video-sources svg{width:15px}.video-file-bar{font-size:12px;gap:7px;padding-left:10px}.video-file-bar button{padding:5px 11px;font-size:12px}.mapping-row{grid-template-columns:minmax(0,1fr);gap:12px}.mapping-arrow{display:none}.reference-row{display:flex;gap:14px}.reference-visual{width:82px;flex-shrink:0}.reference-actions{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;align-self:center}.reference-actions button{font-size:11px;gap:4px;padding:3px}.reference-actions svg{width:13px}.reference-field>span{font-size:13px}.advanced-trigger{padding:0 15px;gap:9px}.advanced-trigger>span{font-size:11px}.advanced-fields{padding:0 15px 16px;gap:12px}.advanced-fields>label{font-size:12px}.generate-button,.back-button{width:100%}.prototype-note{font-size:10px}}
-</style>
-<style scoped>
-.prompt-section{display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:end;gap:16px;flex-shrink:0}.prompt-section .preserve-field{margin-top:0}.prompt-section textarea{height:auto;min-height:66px}.prompt-preset-select{display:flex;flex-direction:column;gap:8px}.prompt-preset-select>span{font-weight:600}.prompt-preset-select select{width:100%;height:40px;padding:0 10px;border:1px solid #dce1e9;border-radius:8px;background:#fff;color:#444;font:inherit;outline:none}.prompt-preset-select select:focus{border-color:#888}.generate-button:disabled{opacity:.55;cursor:wait}@media(max-width:760px){.prompt-section{grid-template-columns:1fr}}
-</style>
-<style scoped>
-.task-name-field{display:flex;flex-direction:column;flex-shrink:0;gap:8px;font-size:14px}.task-name-field>span{font-weight:500}.task-name-field input,.advanced-fields input[type=number],.audio-reference-setting textarea{width:100%;min-width:0;padding:9px 12px;border:1px solid #dce1e9;border-radius:7px;background:#fff;color:#222;font:inherit;outline:none;box-sizing:border-box}.task-name-field input{height:40px}.task-name-field input:focus,.advanced-fields input[type=number]:focus,.audio-reference-setting textarea:focus{border-color:#888}.advanced-fields{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}.advanced-fields input[type=number]{height:36px}.advanced-fields small{font-size:11px;line-height:18px;color:#9197a0}.audio-reference-setting{grid-column:span 2}.audio-reference-setting textarea{min-height:60px;resize:vertical;font-size:12px;line-height:18px}.generation-switches{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:14px 28px}.generation-switches .audio-setting{display:flex;align-items:center;justify-content:flex-start;height:auto;gap:9px;font-size:13px;color:#333}.generation-switches input{width:15px;height:15px;margin:0;accent-color:#171717}@media(max-width:1000px){.advanced-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.audio-reference-setting{grid-column:1/-1}}@media(max-width:600px){.advanced-fields{grid-template-columns:1fr}.generation-switches{gap:12px}}
-</style>
-<style scoped>
-/* ── 自适应居中（同 VideoGenerateConfig 口径）──
-   根容器 .replacement-config 本身就是全宽滚动区，保持不变；只给直接内容块限宽 + margin-inline:auto。
-   本页原本没有限宽 token，取 1280px 定宽（双栏 + 预览比例不变形）；显式子选择器不命中
-   .hidden-file（display:none）、ReplacementMediaDialog 与 position:fixed 的 .reference-preview-mask。 */
-.replacement-config>.task-name-field,
-.replacement-config>.replacement-columns,
-.replacement-config>.prompt-section,
-.replacement-config>.advanced-panel,
-.replacement-config>.config-footer{box-sizing:border-box;width:100%;max-width:1280px;margin-inline:auto}
+.replacement-config{display:flex;flex-direction:column;gap:24px;width:100%;max-width:864px;margin:0 auto;padding:16px 32px 0;box-sizing:border-box;color:#111;font-size:14px;line-height:22px}
+.replacement-config.element-config-content{padding:16px 32px 0}
+.hidden-file{display:none}
+.config-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding-top:2px}
+.config-toolbar__title{display:flex;flex-direction:column;gap:4px;min-width:0}
+.config-toolbar__title strong{font-size:16px;font-weight:500;line-height:24px}
+.config-toolbar__title span{color:#999;font-size:12px;line-height:20px}
+.cases-entry{position:relative;flex-shrink:0}
+.cases-button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#333;font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
+.cases-button:hover{background:#f7f7f9}
+.cases-button svg{transition:transform .16s ease}
+.cases-button svg.expanded{transform:rotate(180deg)}
+.cases-menu{position:absolute;top:38px;right:0;z-index:20;display:flex;flex-direction:column;width:320px;padding:4px;border:1px solid #eaeaea;border-radius:10px;background:#fff;box-shadow:0 8px 24px #0000001a}
+.cases-menu button{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:0;border-radius:6px;background:transparent;text-align:left;cursor:pointer}
+.cases-menu button:hover{background:#f7f7f9}
+.cases-menu strong{color:#111;font-size:13px;font-weight:500;line-height:20px}
+.cases-menu small{color:#999;font-size:11px;line-height:17px}
+.cfg-section{display:flex;flex-direction:column;gap:8px}
+.cfg-section-title{margin:0;color:#111;font-size:14px;font-weight:400;line-height:22px}
+.cfg-section-title--lg{font-size:16px;font-weight:500;line-height:24px}
+.cfg-required{color:#ff3c3c}
+.title-row{display:flex;align-items:center;gap:8px;min-height:22px}
+.title-row--settings{gap:6px}
+.inline-hint{color:#999;font-size:12px;line-height:18px}
+.help-icon{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex-shrink:0;padding:0;border:0;border-radius:50%;background:transparent;color:#bebebe;cursor:help}
+.help-icon:hover{color:#888}
+.ref-total{margin-left:auto;color:#999;font-size:12px;line-height:18px;white-space:nowrap}
+.name-field{position:relative}
+.name-field input{width:100%;height:32px;padding:5px 48px 5px 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;outline:none;box-sizing:border-box}
+.name-field input:focus,.video-url:focus,.instruction-field select:focus,.advanced-param select:focus{border-color:#111}
+.name-field>span{position:absolute;top:50%;right:12px;transform:translateY(-50%);color:#bebebe;font-size:12px;line-height:20px}
+.video-url{width:100%;height:32px;padding:5px 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;outline:none;box-sizing:border-box}
+.video-url::placeholder{color:#bebebe}
+.video-sources{display:flex;align-items:center;gap:12px}
+.video-sources button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 16px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;line-height:22px;cursor:pointer;white-space:nowrap}
+.video-sources button:first-child{background:#fbfbfb}
+.video-sources button:hover{border-color:#c9ccd1;background:#f7f7f9}
+.video-sources button.active{border-color:#111;background:#f7f7f9;font-weight:500}
+.video-preview{width:min(100%,260px);aspect-ratio:3/4;margin-inline:auto;overflow:hidden;border-radius:6px;background:#111}
+.video-preview video{display:block;width:100%;height:100%;object-fit:contain;background:#111}
+.video-unavailable{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;height:100%;color:#888;font-size:12px}
+.media-caption{margin:0;overflow:hidden;color:#999;font-size:12px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+.media-notice{margin:0;color:#999;font-size:12px;line-height:18px}
+.video-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:200px;padding:32px 16px;border:1px dashed #dfe2e6;border-radius:8px;background:#fafafa;color:#999;text-align:center;box-sizing:border-box}
+.video-empty h3{margin:0;color:#555;font-size:14px;font-weight:500;line-height:22px}
+.video-empty p{margin:0;font-size:12px;line-height:18px}
+.demo-button{height:30px;margin-top:2px;padding:0 12px;border:1px solid #dfe2e6;border-radius:7px;background:#fff;color:#555;font:inherit;font-size:12px;cursor:pointer}
+.demo-button:hover{border-color:#999;color:#111}
+.strategy-block{display:flex;flex-direction:column;gap:8px;margin-top:4px;margin-bottom:12px}
+.settings-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.settings-field{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.field-subtext{margin-left:6px;color:#999;font-size:12px;font-weight:400}
+.single-shot-control{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.single-shot-control .settings-select{width:min(200px,100%)}
+.readonly-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid #e6e8eb;border-radius:14px;background:#f7f7f9;color:#555;font-size:12px;line-height:18px}
+.readonly-chip strong{color:#111;font-size:13px}
+.readonly-chip small{color:#999;font-size:11px}
+.reference-total{color:#666}
+.settings-select{width:min(392px,100%);height:32px;padding:5px 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;line-height:22px;outline:none;box-sizing:border-box}
+.settings-select:focus{border-color:#111}
+.param-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:4px}
+.final-prompt-readonly{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #eaeaea;border-radius:8px;background:#fafafa}
+.final-prompt-readonly__label{color:#999;font-size:12px;line-height:18px}
+.final-prompt-readonly p{margin:0;color:#333;font-size:13px;line-height:21px;white-space:pre-wrap;word-break:break-word}
+.field-label{color:#111;font-size:14px;line-height:22px}
+.field-label--required{font-weight:400}
+.strategy{position:relative;width:min(392px,100%)}
+.strategy-trigger{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:32px;padding:5px 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;line-height:22px;cursor:pointer;box-sizing:border-box}
+.strategy-trigger:hover{border-color:#c9ccd1}
+.strategy-trigger svg{flex-shrink:0;color:#999;transition:transform .16s ease}
+.strategy-trigger svg.expanded{transform:rotate(180deg)}
+.strategy-menu{position:absolute;top:38px;left:0;right:0;z-index:20;display:flex;flex-direction:column;gap:2px;padding:4px;border:1px solid #eaeaea;border-radius:10px;background:#fff;box-shadow:0 8px 24px #0000001a}
+.strategy-menu button{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#111;text-align:left;cursor:pointer}
+.strategy-menu button:hover{background:#f7f7f9}
+.strategy-menu button.selected{background:#f7f7f9}
+.strategy-menu__text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.strategy-menu__text strong{font-size:13px;font-weight:500;line-height:20px}
+.strategy-menu__text small{color:#999;font-size:11px;line-height:17px}
+.strategy-menu svg{flex-shrink:0;color:#111}
+.pills-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pills button{height:28px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:#999;font:inherit;font-size:14px;line-height:22px;cursor:pointer}
+.pills button:hover{color:#111}
+.pills button.active{background:#f7f7f9;color:#111;font-weight:500}
+.add-group{display:inline-flex;align-items:center;gap:4px;height:32px;margin-left:auto;padding:0 16px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
+.add-group:hover{border-color:#c9ccd1;background:#f7f7f9}
+.replace-box{display:flex;flex-direction:column;gap:12px;min-height:160px;margin-top:4px}
+.group{display:flex;flex-direction:column;gap:0;min-height:178px;padding:11px 12px 18px 16px;border:1px solid #eaeaea;border-radius:12px;background:#fff;box-sizing:border-box}
+.group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;margin-right:4px}
+.group-head strong{font-size:14px;font-weight:500;line-height:22px}
+.group-remove{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:transparent;color:#999;cursor:pointer}
+.group-remove:hover:not(:disabled){background:#f7f7f9;color:#d65b5b}
+.group-remove:disabled{opacity:.35;cursor:not-allowed}
+.group-labels{display:flex;align-items:center;margin-top:3px;min-height:22px}
+.group-labels>.field-label{width:376px;flex-shrink:0;max-width:100%}
+.ref-label{display:flex;align-items:center;gap:4px;flex:1;min-width:0;margin-left:16px}
+.group-body{display:flex;align-items:flex-start;min-width:0;margin-top:8px}
+.group>.field-error{margin-top:8px}
+.desc-field{position:relative;display:block;width:376px;max-width:100%;height:80px;flex-shrink:0;border:1px solid #dfe2e6;border-radius:8px;background:#fff;overflow:hidden;box-sizing:border-box}
+.desc-field:focus-within{border-color:#111}
+.desc-field textarea{width:100%;height:100%;padding:5px 12px 0;border:0;background:transparent;color:#111;font:inherit;font-size:13px;line-height:21px;resize:none;outline:none;box-sizing:border-box}
+.desc-field textarea::placeholder{color:#bebebe}
+.ref-field{display:flex;flex:1;min-width:0;flex-direction:column;gap:8px;margin-left:16px}
+.reference-actions{display:flex;align-items:center;gap:8px;height:24px;margin-left:auto}
+.reference-actions button{height:24px;padding:2px 10px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#333;font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap}
+.reference-actions button:hover:not(:disabled){border-color:#999;color:#111}
+.reference-actions button:disabled{opacity:.4;cursor:not-allowed}
+.image-row{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.image-strip{display:flex;gap:8px;height:80px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.image-strip::-webkit-scrollbar{display:none}
+.thumb-box{position:relative;width:80px;height:80px;flex-shrink:0;overflow:hidden;border:1px solid #eaeaea;border-radius:8px;background:#f7f7f9}
+.thumb-box img{display:block;width:100%;height:100%;object-fit:cover}
+.thumb-box>svg{position:absolute;inset:0;margin:auto;color:#a7acb5}
+.thumb-link{display:flex;width:100%;height:100%;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#999;font-size:11px;line-height:15px}
+.thumb-link small{font-size:10px;color:#b4b7bd}
+.thumb-actions{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;background:#1119;opacity:0;transition:opacity .15s ease}
+.thumb-box:hover .thumb-actions,.thumb-box:focus-within .thumb-actions{opacity:1}
+.thumb-actions button{height:22px;padding:0 7px;border:1px solid #ffffff80;border-radius:6px;background:#ffffff26;color:#fff;font:inherit;font-size:11px;line-height:18px;cursor:pointer}
+.thumb-actions button:hover:not(:disabled){background:#ffffff3d}
+.thumb-actions button:disabled{opacity:.4;cursor:not-allowed}
+.thumb-add{display:flex;width:80px;height:80px;flex-shrink:0;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px dashed #d5d8dd;border-radius:8px;background:#fafafa;color:#999;font:inherit;font-size:11px;line-height:16px;cursor:pointer}
+.thumb-add:hover{border-color:#999;color:#111}
+.field-hint{margin:0;color:#999;font-size:12px;line-height:18px}
+.field-error{margin:0;color:#e05454;font-size:12px;line-height:18px}
+.instruction-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.instruction-field{display:flex;flex-direction:column;min-width:0}
+.instruction-field select{width:100%;height:32px;padding:5px 12px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:14px;line-height:22px;outline:none;box-sizing:border-box}
+.prompt-field{position:relative}
+.prompt-field textarea{width:100%;height:154px;min-height:154px;padding:12px 16px 26px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:13px;line-height:22px;resize:none;outline:none;box-sizing:border-box}
+.prompt-field textarea:focus{border-color:#111}
+.prompt-field textarea::placeholder{color:#bebebe}
+.prompt-count{position:absolute;right:12px;bottom:8px;color:#bebebe;font-size:11px;line-height:16px;pointer-events:none}
+.advanced-section{gap:8px}
+.advanced-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.advanced-trigger{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0;border:0;background:transparent;color:#666;font:inherit;font-size:13px;line-height:20px;cursor:pointer}
+.advanced-trigger:hover{color:#111}
+.advanced-trigger svg{transition:transform .16s ease}
+.advanced-trigger svg.expanded{transform:rotate(180deg)}
+.advanced-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;row-gap:20px;padding-top:8px}
+.advanced-param{display:flex;flex-direction:column;gap:8px;min-width:0}
+.advanced-param>span{color:#111;font-size:13px;line-height:20px}
+.advanced-param select{width:100%;height:32px;padding:4px 10px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;color:#111;font:inherit;font-size:13px;outline:none;box-sizing:border-box}
+.advanced-param select:disabled{background:#f7f7f9;color:#999;cursor:not-allowed}
+.submit-bar{position:sticky;bottom:0;z-index:2;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;margin-top:-24px;padding:16px 0 0;background:#fff}
+.validation-errors{width:100%;margin:0;padding:10px 14px 10px 30px;border:1px solid #f3d6d6;border-radius:8px;background:#fff8f8;color:#c54c4c;box-sizing:border-box;font-size:12px;line-height:21px}
+.form-notice{margin:0;color:#bf7944;font-size:12px;line-height:20px}
+.submit-button{width:100%;height:36px;padding:0 16px;border:1px solid #111;border-radius:8px;background:#111;color:#fff;font:inherit;font-size:14px;font-weight:500;line-height:22px;cursor:pointer}
+.submit-button:hover:not(:disabled){background:#292929}
+.submit-button:disabled{opacity:.55;cursor:wait}
+.retry-banner{display:flex;align-items:flex-start;gap:7px;padding:9px 12px;border:1px solid #f3e2b5;border-radius:8px;background:#fff8e6;color:#8a5a00;font-size:12px;line-height:19px}
+.retry-banner>svg{flex-shrink:0;margin-top:2px}
+.retry-banner strong{font-weight:600}
+.retry-adjustment-banner{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border:1px solid #f3e2b5;border-radius:8px;background:#fff8e6;color:#8a5a00;font-size:12px;line-height:19px}
+.retry-adjustment-banner>svg{flex-shrink:0;margin-top:2px}
+.retry-adjustment-banner__content{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.retry-adjustment-banner__content strong{font-weight:600}
+.retry-adjustment-banner__content p{margin:0}
+.retry-adjustment-banner>button{flex-shrink:0;padding:4px 9px;border:1px solid #e4c77d;border-radius:6px;background:#fff;color:#8a5a00;cursor:pointer;font-size:12px;line-height:18px}
+.retry-adjustment-banner>button:hover{background:#fffdf6}
+.reference-preview-mask{position:fixed;inset:0;z-index:1700;display:flex;align-items:center;justify-content:center;padding:30px;background:#111c;box-sizing:border-box;outline:none}
+.reference-preview-mask>img{max-width:90%;max-height:90%;object-fit:contain;border-radius:6px}
+.reference-preview-mask>button{position:absolute;right:24px;top:20px;display:flex;align-items:center;justify-content:center;width:36px;height:36px;border:0;border-radius:7px;background:#1119;color:#fff;cursor:pointer}
+@media(max-width:760px){
+  .replacement-config.element-config-content{padding:16px 16px 0}
+  .config-toolbar__title span{display:none}
+  .group-labels{flex-direction:column;align-items:flex-start;gap:6px}
+  .group-labels>.field-label{width:100%}
+  .ref-label{width:100%;margin-left:0}
+  .group-body{flex-direction:column;gap:10px}
+  .desc-field{width:100%}
+  .ref-field{width:100%;margin-left:0}
+  .instruction-row{grid-template-columns:1fr}
+  .advanced-fields{grid-template-columns:1fr}
+  .param-grid{grid-template-columns:1fr}
+  .settings-row{grid-template-columns:1fr}
+  .add-group{margin-left:0}
+  .cases-menu{width:280px}
+}
+@media(max-width:520px){
+  .video-sources button{padding:0 12px}
+  .title-row{flex-wrap:wrap}
+  .ref-total{margin-left:0}
+  .retry-adjustment-banner{flex-wrap:wrap}
+  .retry-adjustment-banner>button{margin-left:25px}
+  .reference-actions{flex-wrap:wrap;height:auto;margin-left:0}
+}
 </style>

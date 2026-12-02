@@ -37,7 +37,7 @@ afterEach(() => {
 
 describe('图片素材提取原型', () => {
   it('shows the captured empty list and extraction fields', async () => {
-    const wrapper = await mountPage()
+    const wrapper = await mountPage('/video-gen/image-generate?demoState=empty')
     expect(wrapper.text()).toContain('暂无素材提取任务')
     expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['全部', '生成中', '成功', '失败'])
     await wrapper.get('[data-testid="new-extraction"]').trigger('click')
@@ -46,8 +46,16 @@ describe('图片素材提取原型', () => {
     expect(wrapper.get('[data-testid="extract-submit"]').attributes('disabled')).toBeDefined()
   })
 
-  it('creates a validated product demo and restores its result after remount', async () => {
+  it('shows populated demo extraction tasks by default', async () => {
     const wrapper = await mountPage()
+    expect(wrapper.findAll('[data-testid="material-row"]')).toHaveLength(6)
+    expect(wrapper.text()).toContain('雪地羽绒服模特')
+    expect(wrapper.text()).toContain('冲锋衣商品图')
+    expect(wrapper.text()).toContain('原型演示')
+  })
+
+  it('creates a validated product demo and restores its result after remount', async () => {
+    const wrapper = await mountPage('/video-gen/image-generate?demoState=empty')
     await wrapper.get('[data-testid="new-extraction"]').trigger('click')
     await wrapper.get('[data-type="PRODUCT"]').trigger('click')
     await wrapper.get('[data-testid="extract-name-input"]').setValue('跑步鞋素材')

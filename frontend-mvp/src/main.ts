@@ -6,6 +6,7 @@ import App from './App.vue'
 import router from './router'
 import { useAppStore } from './stores/app'
 import './assets/styles/globals.css'
+import './assets/styles/production-shell.css'
 
 const app = createApp(App)
 const pinia = createPinia()

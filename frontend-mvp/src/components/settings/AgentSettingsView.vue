@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CirclePlus, Copy, FileText, ImageIcon, MoreHorizontal, Plus, Search, Settings2, Trash2, WandSparkles, X } from 'lucide-vue-next'
+import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CirclePlus, Copy, FileText, ImageIcon, MoreHorizontal, Pencil, Plus, Search, Settings2, Trash2, WandSparkles, X } from 'lucide-vue-next'
 import { createUsageForm, usageContentFromForm, usageFormFromContent, validateUsageForm, validateUsageInstructions, normalizeSystemTags, stripAutomaticSystemTags, USAGE_TEXT_MAX_LENGTH, USAGE_TEMPLATE } from '@/utils/agentUsage'
 import { expertDrafts, getExpertDraft, publishExpertDraft, setExpertStatus, deleteExpert, isExpertDeleted } from '@/utils/expertPrototypeStore'
 import { AGENT_CATEGORY_META, type Agent } from '@/types/agent'
 import { ElInputTag } from 'element-plus'
 import { dailyAssistant } from '@/mock/agents'
 import { sourceKnowledgeBases } from '@/mock/knowledge-source'
+import { prototypeCases, addCaseTemplate, updateCaseTemplate, removeCaseTemplate, type PrototypeCase, type PrototypeCaseAsset } from '@/utils/casePrototypeStore'
+import { readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 import ResourcePermissionDialog, { type PermissionMember } from '@/components/common/ResourcePermissionDialog.vue'
 import { SKILL_DESCRIPTION_MISSING_HINT, useSkillDescription, type SkillInfo } from '@/composables/useSkillDescription'
@@ -64,6 +66,7 @@ async function focusInvalidField() {
 }
 const activeStep = ref(1)
 const editingId = ref('')
+const isDailyAssistant = computed(() => editingId.value === dailyAssistant.id)
 const searchInput = ref('')
 const appliedSearch = ref('')
 const categoryFilter = ref('')
@@ -83,12 +86,10 @@ const logoOptions = ref(['NEW', 'HOT'])
 const logoCustomInput = ref('')
 const logoDropdownOpen = ref(false)
 
-type QuickPromptDraft = { id: string; title: string; content: string }
-type UserScriptDraft = { id: string; name: string; description: string; content: string }
+type QuickPromptDraft = { id: string; title: string; content: string; group: string }
 let qpIdSeq = 1
-let usIdSeq = 1
 
-const steps = ['基础设定', '角色设定', '能力扩展', '快捷提示词', '使用说明']
+const steps = ['基础设定', '角色设定', '能力扩展', '快速上手', '使用说明']
 const categories = ['通用', '商品', '直播', 'B2B', 'B2C', '门店']
 const categoryByLabel: Record<string, Agent['category']> = {
   通用: 'finance_admin', 商品: 'supply_chain', 直播: 'marketing', B2B: 'tech_dev', B2C: 'customer_service', 门店: 'retail_ops',
@@ -97,6 +98,17 @@ const models = ['deepseek-v4-flash（deepseek-v4-flash）', 'Qwen3 企业主模�
 const departmentOptions = ['通用', '商品部', '平台部', 'B2C线上', 'B2C线下']
 const statusOptions = ['正式', '测试']
 const systemOptions = ['DWS', '文档', '数据平台']
+function isValidCaseTemplateId(id: string) {
+  return prototypeCases.some(item => item.id === id)
+}
+function normalizeCaseTemplateIds(ids: string[] | undefined) {
+  return [...new Set((ids ?? []).filter(id => isValidCaseTemplateId(id)))]
+}
+const visibleCaseTemplates = computed(() => isDailyAssistant.value
+  ? prototypeCases.filter(item => item.agent === '耶虎')
+  : draft.caseTemplateIds
+    .map(id => prototypeCases.find(item => item.id === id))
+    .filter((item): item is PrototypeCase => Boolean(item)))
 
 const usageForm = reactive(createUsageForm())
 watch(usageForm, () => {
@@ -146,14 +158,43 @@ const draft = reactive({
   selectedTools: [] as string[],
   supportedFileFormats: readAllowedFormats(),
   dailyQuickPrompts: [
-    { id: 'qp-1', title: '发消息', content: '给「花名」发条钉钉消息：「内容」' },
-    { id: 'qp-2', title: '建待办', content: '给我建个钉钉待办：「标题」「内容」，「时间」前完成' },
-    { id: 'qp-3', title: '建日程', content: '跟「花名」约钉钉会议：「时间」开「主题」会' },
-    { id: 'qp-4', title: '查知识库', content: '知识库中查下关于「关键词」的内容，并输出一份报告' },
+    { id: 'qp-1', title: '发消息', content: '给「花名」发条钉钉消息：「内容」', group: '沟通' },
+    { id: 'qp-2', title: '建待办', content: '给我建个钉钉待办：「标题」「内容」，「时间」前完成', group: '沟通' },
+    { id: 'qp-3', title: '建日程', content: '跟「花名」约钉钉会议：「时间」开「主题」会', group: '沟通' },
+    { id: 'qp-4', title: '查知识库', content: '知识库中查下关于「关键词」的内容，并输出一份报告', group: '检索' },
   ] as QuickPromptDraft[],
-  userScripts: [] as UserScriptDraft[],
+  caseTemplateIds: [] as string[],
   usageInstructions: '',
 })
+
+// ── 耶虎（日常办公）提示词分类 ──
+const promptCategoryOptions = ref<string[]>(['写作', '数据', '沟通', '检索', '流程', '未分类'])
+const promptCategoryTab = ref('写作')
+const promptCategoryAdding = ref(false)
+const newPromptCategory = ref('')
+const visibleQuickPrompts = computed(() => isDailyAssistant.value
+  ? draft.dailyQuickPrompts.filter(prompt => prompt.group === promptCategoryTab.value)
+  : draft.dailyQuickPrompts)
+function resetPromptCategories(prompts: QuickPromptDraft[]) {
+  const extras = prompts
+    .map(prompt => prompt.group)
+    .filter((group): group is string =>
+      Boolean(group) && group !== '写作' && group !== '数据' && group !== '沟通'
+      && group !== '检索' && group !== '流程' && group !== '未分类')
+  promptCategoryOptions.value = ['写作', '数据', '沟通', '检索', '流程', '未分类', ...new Set(extras)]
+  promptCategoryTab.value = promptCategoryOptions.value.find(category => prompts.some(prompt => prompt.group === category)) ?? promptCategoryOptions.value[0]
+  promptCategoryAdding.value = false
+  newPromptCategory.value = ''
+}
+function addPromptCategory() {
+  const name = newPromptCategory.value.trim()
+  if (!name) { notify('请输入分类名称'); return }
+  if (name.length > 8) { notify('分类名称不超过 8 个字'); return }
+  if (!promptCategoryOptions.value.includes(name)) promptCategoryOptions.value.push(name)
+  promptCategoryTab.value = name
+  promptCategoryAdding.value = false
+  newPromptCategory.value = ''
+}
 
 
 type KnowledgeDoc = { id: string; name: string; size: string; scope: string; kind: string }
@@ -297,14 +338,16 @@ function resetDraft() {
     longTermMemory: false, markdown: true, rolePrompt: defaultPrompt, strictKnowledge: false,
     monitoring: true, selectedDocs: [], legacySelectedDocs: [], selectedTools: [], supportedFileFormats: readAllowedFormats(),
     dailyQuickPrompts: [
-      { id: `qp-${++qpIdSeq}`, title: '发消息', content: '给「花名」发条钉钉消息：「内容」' },
-      { id: `qp-${++qpIdSeq}`, title: '建待办', content: '给我建个钉钉待办：「标题」「内容」，「时间」前完成' },
-      { id: `qp-${++qpIdSeq}`, title: '建日程', content: '跟「花名」约钉钉会议：「时间」开「主题」会' },
-      { id: `qp-${++qpIdSeq}`, title: '查知识库', content: '知识库中查下关于「关键词」的内容，并输出一份报告' },
+      { id: `qp-${++qpIdSeq}`, title: '发消息', content: '给「花名」发条钉钉消息：「内容」', group: '沟通' },
+      { id: `qp-${++qpIdSeq}`, title: '建待办', content: '给我建个钉钉待办：「标题」「内容」，「时间」前完成', group: '沟通' },
+      { id: `qp-${++qpIdSeq}`, title: '建日程', content: '跟「花名」约钉钉会议：「时间」开「主题」会', group: '沟通' },
+      { id: `qp-${++qpIdSeq}`, title: '查知识库', content: '知识库中查下关于「关键词」的内容，并输出一份报告', group: '检索' },
     ],
+    caseTemplateIds: [],
     usageInstructions: USAGE_TEMPLATE,
   })
   Object.assign(usageForm, createUsageForm())
+  resetPromptCategories(draft.dailyQuickPrompts)
 }
 
 function openCreate() {
@@ -319,22 +362,26 @@ function openEdit(agent: AgentRow) {
   refreshKnowledgeDocs()
   resetDraft()
   const existingDraft = getExpertDraft(agent.id)
+  const prompts = (existingDraft?.quickPromptDefinitions ?? existingDraft?.quickCommands.map(content => ({ title: content.slice(0, 20), content })) ?? [])
+    .map(prompt => ({ ...prompt, group: (prompt as { group?: string }).group ?? '未分类', id: `qp-${++qpIdSeq}` }))
   Object.assign(draft, {
     version: existingDraft?.version ?? 1,
     name: agent.name,
     category: agent.category,
-    status: (existingDraft as any)?.status ?? '测试',
+    status: existingDraft?.status === 'offline' ? '测试' : '正式',
     description: agent.description,
     avatar: agent.avatar,
     model: existingDraft?.defaultModel ?? '',
     rolePrompt: existingDraft?.systemPrompt ?? '',
-    dailyQuickPrompts: (existingDraft?.quickPromptDefinitions ?? existingDraft?.quickCommands.map(content => ({ title: content.slice(0, 20), content })) ?? []).map(prompt => ({ ...prompt, id: `qp-${++qpIdSeq}` })),
+    dailyQuickPrompts: prompts,
+    caseTemplateIds: agent.id === dailyAssistant.id ? [] : normalizeCaseTemplateIds(existingDraft?.capabilities?.caseTemplateIds),
     chainOfThought: true,
     historyTurns: 10,
     compressionThreshold: 128000,
     longTermMemory: true,
     usageInstructions: getExpertDraft(agent.id)?.usageInstructions ?? agent.usageInstructions ?? USAGE_TEMPLATE,
   })
+  resetPromptCategories(prompts)
   const selectedIds = [...new Set(existingDraft?.capabilities?.selectedDocumentIds ?? [])]
   const resolvedNames = new Set(selectedIds.map(id => knowledgeDocs.value.find(document => document.id === id)?.name).filter((name): name is string => Boolean(name)))
   const legacyNames = (existingDraft?.capabilities?.selectedDocumentNames ?? []).filter(name => !resolvedNames.has(name))
@@ -382,7 +429,7 @@ function nextStep() {
     void focusInvalidField()
     return
   }
-  activeStep.value = Math.min(5, activeStep.value + 1)
+  activeStep.value = Math.min(steps.length, activeStep.value + 1)
 }
 
 function saveAgent() {
@@ -434,13 +481,14 @@ function saveAgent() {
     version: String(draft.version), updatedAt: new Date().toISOString(),
     defaultModel: draft.model, systemPrompt: draft.rolePrompt,
     quickCommands: draft.dailyQuickPrompts.map(prompt => prompt.content),
-    quickPromptDefinitions: draft.dailyQuickPrompts.map(({ title, content }) => ({ title, content })),
+    quickPromptDefinitions: draft.dailyQuickPrompts.map(({ title, content, group }) => ({ title, content, group })),
     capabilities: {
       ...previous?.capabilities,
       connectedSystems: [...draft.connectedSystems],
       selectedDocumentNames: [...new Set([...draft.legacySelectedDocs, ...draft.selectedDocs.map(id => knowledgeDocs.value.find(document => document.id === id)?.name).filter((name): name is string => Boolean(name))])],
       selectedDocumentIds: [...new Set(draft.selectedDocs)],
       selectedToolNames: [...draft.selectedTools],
+      caseTemplateIds: isDailyAssistant.value ? [] : normalizeCaseTemplateIds(draft.caseTemplateIds),
       supportedFileFormats: [...draft.supportedFileFormats],
       internetEnabled: previous && JSON.stringify(normalizeSystemTags(draft.selectedTools).sort()) === JSON.stringify(normalizeSystemTags(previous.capabilities?.selectedToolNames ?? []).sort())
         ? previous.capabilities?.internetEnabled
@@ -552,12 +600,14 @@ const promptModalMode = ref<'add' | 'edit'>('add')
 const promptEditId = ref('')
 const promptFormTitle = ref('')
 const promptFormContent = ref('')
+const promptFormGroup = ref('')
 
 function openAddPrompt() {
   promptModalMode.value = 'add'
   promptEditId.value = ''
   promptFormTitle.value = ''
   promptFormContent.value = ''
+  promptFormGroup.value = isDailyAssistant.value ? promptCategoryTab.value : '未分类'
   promptModalOpen.value = true
 }
 function openEditPrompt(id: string) {
@@ -567,6 +617,7 @@ function openEditPrompt(id: string) {
   promptEditId.value = id
   promptFormTitle.value = qp.title
   promptFormContent.value = qp.content
+  promptFormGroup.value = qp.group
   promptModalOpen.value = true
 }
 function closePromptModal() {
@@ -579,12 +630,14 @@ function confirmPrompt() {
   if (!content) { notify('请输入提示词内容'); return }
   if (title.length > 20) { notify('提示词卡片不超过20字'); return }
   if (content.length > 500) { notify('提示词内容不超过500字'); return }
+  if (isDailyAssistant.value && !promptFormGroup.value) { notify('请选择分类'); return }
   if (promptModalMode.value === 'edit') {
     const qp = draft.dailyQuickPrompts.find(p => p.id === promptEditId.value)
-    if (qp) { qp.title = title; qp.content = content }
+    if (qp) { qp.title = title; qp.content = content; qp.group = promptFormGroup.value }
   } else {
-    draft.dailyQuickPrompts.push({ id: `qp-${++qpIdSeq}`, title, content })
+    draft.dailyQuickPrompts.push({ id: `qp-${++qpIdSeq}`, title, content, group: promptFormGroup.value })
   }
+  if (isDailyAssistant.value && promptFormGroup.value) promptCategoryTab.value = promptFormGroup.value
   promptModalOpen.value = false
 }
 
@@ -593,51 +646,103 @@ function removeQuickPrompt(id: string) {
   if (idx >= 0) draft.dailyQuickPrompts.splice(idx, 1)
 }
 
-// ── 用户剧本弹窗 
-const scriptModalOpen = ref(false)
-const scriptModalMode = ref<'add' | 'edit'>('add')
-const scriptEditId = ref('')
-const scriptFormName = ref('')
-const scriptFormDesc = ref('')
-const scriptFormContent = ref('')
+// ── 案例弹窗 ──
+const caseModalOpen = ref(false)
+const caseModalMode = ref<'add' | 'edit'>('add')
+const caseEditId = ref('')
+const caseImageInput = ref<HTMLInputElement | null>(null)
+const caseArtifactInput = ref<HTMLInputElement | null>(null)
+const caseAssetLoading = ref(false)
+const caseAssetError = ref('')
+const caseDepartmentOptions = ['通用', '商品', '直播', 'B2B', 'B2C', '门店']
+const emptyCaseForm = () => ({ title: '', intro: '', user: '', agent: editingId.value === dailyAssistant.id ? '耶虎' : (draft.name || ''), tag: '通用', subcategory: '', value: '', prompt: '', image: undefined as PrototypeCaseAsset | undefined, artifacts: [] as PrototypeCaseAsset[] })
+const caseForm = reactive(emptyCaseForm())
+const isYehuCase = computed(() => caseForm.agent.trim() === '耶虎')
+const caseUserOpen = ref(false)
+const caseUserOptions = computed(() => Array.from(new Set(prototypeCases.map(item => item.user.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')))
+const caseUserMatches = computed(() => {
+  const keyword = caseForm.user.trim()
+  return caseUserOptions.value.filter(name => name !== keyword && (!keyword || name.includes(keyword))).slice(0, 8)
+})
+function pickCaseUser(name: string) {
+  caseForm.user = name
+  caseUserOpen.value = false
+}
 
-function openAddScript() {
-  scriptModalMode.value = 'add'
-  scriptEditId.value = ''
-  scriptFormName.value = ''
-  scriptFormContent.value = ''
-  scriptModalOpen.value = true
+function openAddCase() {
+  caseModalMode.value = 'add'
+  caseEditId.value = ''
+  caseAssetError.value = ''
+  Object.assign(caseForm, emptyCaseForm())
+  caseModalOpen.value = true
 }
-function openEditScript(id: string) {
-  const s = draft.userScripts.find(s => s.id === id)
-  if (!s) return
-  scriptModalMode.value = 'edit'
-  scriptEditId.value = id
-  scriptFormName.value = s.name
-  scriptFormContent.value = s.content
-  scriptModalOpen.value = true
+function openEditCase(id: string) {
+  const item = prototypeCases.find(entry => entry.id === id)
+  if (!item) return
+  caseModalMode.value = 'edit'
+  caseEditId.value = id
+  caseAssetError.value = ''
+  Object.assign(caseForm, { title: item.title, intro: item.intro ?? '', user: item.user ?? '', agent: item.agent, tag: item.tag, subcategory: item.subcategory ?? '', value: item.value, prompt: item.prompt, image: item.image, artifacts: [...(item.artifacts ?? [])] })
+  caseModalOpen.value = true
 }
-function closeScriptModal() {
-  scriptModalOpen.value = false
+function closeCaseModal() {
+  caseModalOpen.value = false
 }
-function confirmScript() {
-  const name = scriptFormName.value.trim()
-  const content = scriptFormContent.value.trim()
-  if (!name) { notify('请输入提示词卡片'); return }
-  if (!content) { notify('请输入提示词内容'); return }
-  if (name.length > 20) { notify('提示词卡片不超过20字'); return }
-  if (content.length > 500) { notify('提示词内容不超过500字'); return }
-  if (scriptModalMode.value === 'edit') {
-    const s = draft.userScripts.find(s => s.id === scriptEditId.value)
-    if (s) { s.name = name; s.content = content }
-  } else {
-    draft.userScripts.push({ id: `us-${++usIdSeq}`, name, description: '', content })
+async function uploadCaseImage(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  caseAssetLoading.value = true
+  caseAssetError.value = ''
+  try { caseForm.image = await readCaseImage(file) } catch (error) { caseAssetError.value = error instanceof Error ? error.message : '图片上传失败' } finally { caseAssetLoading.value = false; input.value = '' }
+}
+async function uploadCaseArtifacts(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  if (!files.length) return
+  if (caseForm.artifacts.length + files.length > 3) { caseAssetError.value = '每个案例最多上传 3 个产物文件'; input.value = ''; return }
+  caseAssetLoading.value = true
+  caseAssetError.value = ''
+  try { caseForm.artifacts.push(...await readCaseArtifacts(files)) } catch (error) { caseAssetError.value = error instanceof Error ? error.message : '产物文件上传失败' } finally { caseAssetLoading.value = false; input.value = '' }
+}
+function removeCaseImage() { caseForm.image = undefined }
+function removeCaseArtifact(id: string) { caseForm.artifacts.splice(caseForm.artifacts.findIndex(item => item.id === id), 1) }
+function confirmCase() {
+  const title = caseForm.title.trim()
+  if (!title) { notify('请输入案例标题'); return }
+  if (!caseForm.prompt.trim()) { notify('请输入提示词'); return }
+  if (caseAssetLoading.value) return
+  const existing = prototypeCases.find(item => item.id === caseEditId.value)
+  const payload = {
+    title,
+    intro: caseForm.intro.trim(),
+    agent: caseForm.agent.trim() || draft.name.trim(),
+    tag: caseForm.tag.trim() || '通用',
+    ...(isYehuCase.value && caseForm.subcategory.trim() ? { subcategory: caseForm.subcategory.trim() } : {}),
+    value: caseForm.value.trim(),
+    prompt: caseForm.prompt.trim(),
+    ...(existing?.dept ? { dept: existing.dept } : {}),
+    ...(existing?.art ? { art: existing.art } : {}),
+    ...(caseForm.image ? { image: caseForm.image } : {}),
+    artifacts: caseForm.artifacts,
+    user: caseForm.user.trim(),
+    cloneCount: existing?.cloneCount ?? 0,
   }
-  scriptModalOpen.value = false
+  if (caseModalMode.value === 'edit') {
+    updateCaseTemplate(caseEditId.value, payload)
+  } else {
+    const created = addCaseTemplate(payload)
+    if (!isDailyAssistant.value) draft.caseTemplateIds.push(created.id)
+  }
+  caseModalOpen.value = false
+  notify(caseModalMode.value === 'edit' ? '案例已更新' : '案例已新增')
 }
-function removeScript(id: string) {
-  const idx = draft.userScripts.findIndex(s => s.id === id)
-  if (idx >= 0) draft.userScripts.splice(idx, 1)
+function removeCase(id: string) {
+  const item = prototypeCases.find(entry => entry.id === id)
+  const index = draft.caseTemplateIds.indexOf(id)
+  if (index >= 0) draft.caseTemplateIds.splice(index, 1)
+  if (isDailyAssistant.value || item?.agent === draft.name) removeCaseTemplate(id)
+  notify(isDailyAssistant.value || item?.agent === draft.name ? '案例已删除' : '已从该智能体移除案例')
 }
 
 function exportConfig() {
@@ -857,6 +962,29 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <input ref="avatarInput" class="hidden" type="file" accept=".jpg,.jpeg,.png,.svg,.webp" @change="handleAvatar" />
               </div>
 
+              <div v-if="draft.name === '耶虎'" class="mt-5 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label class="block text-sm font-medium">图标 <b class="text-red-500">*</b><span class="ml-1 inline-flex cursor-help items-center text-zinc-400 transition-colors hover:text-zinc-600" title="用于侧边栏、收藏等场景的小尺寸图标"><CircleHelp :size="12" /></span></label>
+                  <div class="mt-2 flex items-center gap-3">
+                    <button type="button" class="grid h-[44px] w-[44px] place-items-center overflow-hidden rounded-lg border border-dashed border-zinc-300 bg-white text-zinc-400 hover:border-zinc-400" aria-label="上传图标" @click="iconInput?.click()">
+                      <img v-if="draft.icon" :src="draft.icon" alt="图标" class="h-full w-full object-cover" />
+                      <span v-else class="flex items-center gap-1 text-xs"><ImageIcon :size="14" />图标</span>
+                    </button>
+                    <input ref="iconInput" class="hidden" type="file" accept=".jpg,.jpeg,.png,.svg,.webp" @change="handleIcon" />
+                  </div>
+                  <p class="mt-1 text-[11px] text-zinc-400">JPG/PNG/SVG，1:1，≥128px，≤2MB</p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium">标识<span class="ml-1 inline-flex cursor-help items-center text-zinc-400 transition-colors hover:text-zinc-600" title="聊天界面顶部展示的品牌标识"><CircleHelp :size="12" /></span></label>
+                  <div class="mt-2">
+                    <el-select v-model="draft.logo" placeholder="请选择标识" allow-create default-first-option filterable clearable style="width: 100%">
+                      <el-option v-for="opt in logoOptions" :key="opt" :label="opt" :value="opt" />
+                    </el-select>
+                  </div>
+                  <p class="mt-1 text-[11px] text-zinc-400">单选，可自定义选项</p>
+                </div>
+              </div>
+
               <div class="mt-5 grid gap-4 sm:grid-cols-[1fr_80px]">
                 <label class="block text-sm font-medium">名称 <b class="text-red-500">*</b>
                   <span class="relative mt-2 block"><input v-model="draft.name" :aria-invalid="nameInvalid || undefined" :class="{ 'usage-invalid': nameInvalid }" maxlength="50" class="h-10 w-full rounded-lg border border-zinc-200 px-3 pr-14 text-sm outline-none focus:border-zinc-400" placeholder="请输入智能体名称" /><small class="absolute right-3 top-3 text-zinc-300">{{ draft.name.length }}/50</small></span>
@@ -899,31 +1027,6 @@ function toggleLimited(list: string[], value: string, limit: number) {
               <div class="mt-4 flex items-center justify-between gap-4">
                 <div><div class="text-sm font-medium">发布为模版</div><p class="mt-1 text-xs text-zinc-400">发布后，该智能体会显示在“发现模版”中，供他人复制使用（保存后生效）。</p></div>
                 <button type="button" role="switch" :aria-checked="draft.publishTemplate" class="relative h-5 w-9 rounded-full transition" :class="draft.publishTemplate ? 'bg-[#171717]' : 'bg-zinc-200'" @click="draft.publishTemplate = !draft.publishTemplate"><i class="absolute top-0.5 h-4 w-4 rounded-full bg-white transition" :class="draft.publishTemplate ? 'left-[18px]' : 'left-0.5'" /></button>
-              </div>
-            </section>
-
-            <section class="border-t border-zinc-100 pt-5">
-              <div class="flex items-center justify-between">
-                <div>
-                  <h2 class="text-lg font-semibold">快捷提示词<span class="ml-1.5 inline-flex cursor-help items-center text-zinc-400 transition-colors hover:text-zinc-600" title="配置用户在「日常办公」模式下看到的快捷提示语卡片，点击即可快速填入输入框"><CircleHelp :size="14" /></span></h2>
-                  <p class="mt-1 text-xs text-zinc-400">配置常用提示词，方便快捷调用</p>
-                </div>
-                <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#171717] px-3 text-xs font-medium text-white hover:bg-black" @click="openAddPrompt">
-                  <Plus class="h-3.5 w-3.5" />添加提示词
-                </button>
-              </div>
-              <div class="mt-4 space-y-2">
-                <div v-for="qp in draft.dailyQuickPrompts" :key="qp.id" class="flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 hover:bg-zinc-50">
-                  <div class="min-w-0 flex-1">
-                    <div class="text-sm font-medium text-zinc-900">{{ qp.title || '未命名' }}</div>
-                    <div class="mt-0.5 truncate text-xs text-zinc-400">{{ qp.content || '暂无内容' }}</div>
-                  </div>
-                  <div class="flex items-center gap-1">
-                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" aria-label="编辑提示词" @click="openEditPrompt(qp.id)"><Copy class="h-3.5 w-3.5" /></button>
-                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-500" aria-label="删除提示词" @click="removeQuickPrompt(qp.id)"><Trash2 class="h-3.5 w-3.5" /></button>
-                  </div>
-                </div>
-                <p v-if="!draft.dailyQuickPrompts.length" class="py-8 text-center text-sm text-zinc-400">暂无快捷提示词，点击上方按钮添加</p>
               </div>
             </section>
 
@@ -1056,34 +1159,88 @@ function toggleLimited(list: string[], value: string, limit: number) {
             </section>
           </div>
 
-          <div v-else-if="activeStep === 4" class="min-h-[450px]">
-            <div class="flex items-center justify-between">
-              <div>
-                <h2 class="text-lg font-semibold">快捷提示词</h2>
-                <p class="mt-1 text-xs text-zinc-400">配置常用提示词，方便快捷调用</p>
-              </div>
-              <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#171717] px-3 text-xs font-medium text-white hover:bg-black" @click="openAddScript">
-                <Plus class="h-3.5 w-3.5" />添加提示词
-              </button>
-            </div>
-            <div class="mt-4 space-y-2">
-              <div v-for="s in draft.userScripts" :key="s.id" class="flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 hover:bg-zinc-50">
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-medium text-zinc-900">{{ s.name }}</div>
-                  <div class="mt-0.5 truncate text-xs text-zinc-400">{{ s.content || '暂无内容' }}</div>
-                </div>
-                <div class="flex items-center gap-1">
-                  <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" aria-label="编辑剧本" @click="openEditScript(s.id)"><Copy class="h-3.5 w-3.5" /></button>
-                  <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-500" aria-label="删除剧本" @click="removeScript(s.id)"><Trash2 class="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-              <div v-if="!draft.userScripts.length" class="grid min-h-[280px] place-items-center text-center">
+          <div v-else-if="activeStep === 4" class="min-h-[450px] space-y-8" data-testid="agent-prompt-case-step">
+            <section>
+              <div class="flex items-center justify-between">
                 <div>
-                  <FileText class="mx-auto h-12 w-12 text-zinc-300" />
-                  <p class="mt-4 text-sm text-zinc-400">暂无提示词，点击上方按钮添加</p>
+                  <h2 class="text-lg font-semibold">快捷提示词</h2>
+                  <p class="mt-1 text-xs text-zinc-400">{{ isDailyAssistant ? '耶虎为日常办公模式，先选择分类，再维护该分类下的提示词' : '配置常用提示词，方便快捷调用' }}</p>
+                </div>
+                <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#171717] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-add" @click="openAddPrompt">
+                  <Plus class="h-3.5 w-3.5" />添加提示词
+                </button>
+              </div>
+              <div v-if="isDailyAssistant" class="mt-4 flex flex-wrap items-center gap-2" data-testid="agent-prompt-categories">
+                <button
+                  v-for="category in promptCategoryOptions"
+                  :key="category"
+                  type="button"
+                  class="h-7 rounded-full border px-3 text-xs transition"
+                  :class="promptCategoryTab === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
+                  :data-testid="`agent-prompt-category-${category}`"
+                  @click="promptCategoryTab = category"
+                >{{ category }}</button>
+                <template v-if="promptCategoryAdding">
+                  <input v-model="newPromptCategory" maxlength="8" class="h-7 w-24 rounded-full border border-zinc-300 px-3 text-xs outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-prompt-new-category" @keyup.enter="addPromptCategory" />
+                  <button type="button" class="h-7 rounded-full bg-[#171717] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-category-confirm" @click="addPromptCategory">确定</button>
+                  <button type="button" class="h-7 rounded-full px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="promptCategoryAdding = false; newPromptCategory = ''">取消</button>
+                </template>
+                <button v-else type="button" class="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-prompt-add-category" @click="promptCategoryAdding = true"><Plus class="h-3 w-3" />新增分类</button>
+              </div>
+              <div class="mt-4 space-y-2">
+                <div v-for="qp in visibleQuickPrompts" :key="qp.id" class="flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 hover:bg-zinc-50">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-medium text-zinc-900">{{ qp.title || '未命名' }}</span>
+                      <span v-if="isDailyAssistant" class="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-500">{{ qp.group }}</span>
+                    </div>
+                    <div class="mt-0.5 truncate text-xs text-zinc-400">{{ qp.content || '暂无内容' }}</div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" aria-label="编辑提示词" @click="openEditPrompt(qp.id)"><Pencil class="h-3.5 w-3.5" /></button>
+                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-500" aria-label="删除提示词" @click="removeQuickPrompt(qp.id)"><Trash2 class="h-3.5 w-3.5" /></button>
+                  </div>
+                </div>
+                <p v-if="!visibleQuickPrompts.length" class="py-8 text-center text-sm text-zinc-400">{{ isDailyAssistant ? '该分类下还没有提示词，点击右上角「添加提示词」新建一条' : '暂无快捷提示词，点击上方按钮添加' }}</p>
+              </div>
+            </section>
+
+            <section class="border-t border-zinc-100 pt-6" data-testid="agent-case-template-step">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-lg font-semibold">案例</h2>
+                  <p class="mt-1 text-xs text-zinc-400">为当前智能体单独配置案例，仅在该智能体的对话首页展示</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-600" data-testid="agent-case-selected-count">已配置 {{ visibleCaseTemplates.length }} 个</span>
+                  <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50" data-testid="agent-case-add" @click="openAddCase">
+                    <Plus class="h-3.5 w-3.5" />新增案例
+                  </button>
                 </div>
               </div>
-            </div>
+              <div v-if="isDailyAssistant" class="mt-4 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 px-5 py-4 text-xs text-zinc-500" data-testid="agent-case-daily-note">耶虎的案例展示在日常办公首页的案例区，在此新增后会直接出现在首页。</div>
+              <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                <div
+                  v-for="item in visibleCaseTemplates"
+                  :key="item.id"
+                  class="group relative rounded-xl border border-zinc-200 transition hover:border-zinc-300"
+                  :data-testid="`agent-case-option-${item.id}`"
+                  :data-case-id="item.id"
+                >
+                  <div class="p-4 pr-16">
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400"><span>{{ item.tag }}</span><span>{{ item.agent }}</span></div>
+                    <div class="mt-1 text-sm font-medium text-zinc-900">{{ item.title }}</div>
+                    <div v-if="item.intro" class="mt-1 line-clamp-2 text-xs text-zinc-500">{{ item.intro }}</div>
+                    <div class="mt-1 text-xs text-orange-600">{{ item.value }}</div>
+                  </div>
+                  <div class="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-white hover:text-zinc-700" :aria-label="`编辑案例模板 ${item.title}`" @click.prevent="openEditCase(item.id)"><Pencil class="h-3.5 w-3.5" /></button>
+                    <button type="button" class="grid h-7 w-7 place-items-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-500" :aria-label="`删除案例模板 ${item.title}`" @click.prevent="removeCase(item.id)"><Trash2 class="h-3.5 w-3.5" /></button>
+                  </div>
+                </div>
+              </div>
+              <p v-if="!visibleCaseTemplates.length" class="py-16 text-center text-sm text-zinc-400">暂无案例，点击右上角「新增案例」为该智能体配置</p>
+            </section>
           </div>
 
           <div v-else-if="activeStep === 5" class="min-h-[450px]">
@@ -1110,7 +1267,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
           </div>
           <div class="flex gap-3">
             <button v-if="activeStep > 1" type="button" class="h-10 rounded-lg border border-zinc-200 px-5 text-sm font-medium hover:bg-zinc-50" @click="activeStep--">上一步</button>
-            <button v-if="activeStep < 5" type="button" class="h-10 rounded-lg bg-[#171717] px-5 text-sm font-medium text-white hover:bg-black" @click="nextStep">下一步：{{ steps[activeStep] }}</button>
+            <button v-if="activeStep < steps.length" type="button" class="h-10 rounded-lg bg-[#171717] px-5 text-sm font-medium text-white hover:bg-black" @click="nextStep">下一步：{{ steps[activeStep] }}</button>
             <button v-else type="button" class="h-10 rounded-lg bg-[#171717] px-5 text-sm font-medium text-white hover:bg-black" @click="saveAgent">保存</button>
           </div>
           </div>
@@ -1139,6 +1296,12 @@ function toggleLimited(list: string[], value: string, limit: number) {
             <button type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-100" @click="closePromptModal"><X class="h-4 w-4" /></button>
           </div>
           <div class="px-6 py-5 space-y-5">
+            <label v-if="isDailyAssistant" class="block">
+              <span class="text-sm font-medium">分类 <b class="text-red-500">*</b></span>
+              <select v-model="promptFormGroup" data-testid="agent-prompt-field-group" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400">
+                <option v-for="category in promptCategoryOptions" :key="category" :value="category">{{ category }}</option>
+              </select>
+            </label>
             <label class="block">
               <span class="text-sm font-medium">提示词卡片 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
@@ -1162,56 +1325,80 @@ function toggleLimited(list: string[], value: string, limit: number) {
       </div>
     </Transition>
 
-    <!-- 用户剧本弹窗 -->
+    <!-- 案例模板弹窗 -->
     <Transition enter-active-class="transition duration-200" enter-from-class="opacity-0" leave-active-class="transition duration-150" leave-to-class="opacity-0">
-      <div v-if="scriptModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/30" @mousedown.self="closeScriptModal">
-        <div class="w-full max-w-[480px] rounded-xl border border-zinc-200 bg-white shadow-2xl">
+      <div v-if="caseModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/30" data-testid="agent-case-modal" @mousedown.self="closeCaseModal">
+        <div class="w-full max-w-[560px] rounded-xl border border-zinc-200 bg-white shadow-2xl">
           <div class="flex items-center justify-between border-b border-zinc-100 px-6 py-4">
-            <h3 class="text-base font-semibold">{{ scriptModalMode === 'add' ? '添加' : '编辑' }}提示词</h3>
-            <button type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-100" @click="closeScriptModal"><X class="h-4 w-4" /></button>
+            <h3 class="text-base font-semibold">{{ caseModalMode === 'add' ? '新增' : '编辑' }}案例</h3>
+            <button type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-100" aria-label="关闭案例模板弹窗" @click="closeCaseModal"><X class="h-4 w-4" /></button>
           </div>
-          <div class="px-6 py-5 space-y-5">
-            <!-- 耶虎专属：图标和标识 -->
-            <template v-if="draft.name === '耶虎'">
-              <div>
-                <label class="block text-sm font-medium">图标 <b class="text-red-500">*</b><span class="ml-1 inline-flex cursor-help items-center text-zinc-400 transition-colors hover:text-zinc-600" title="用于侧边栏、收藏等场景的小尺寸图标"><CircleHelp :size="12" /></span></label>
-                <div class="mt-2 flex items-center gap-3">
-                  <button type="button" class="grid h-[44px] w-[44px] place-items-center overflow-hidden rounded-lg border border-dashed border-zinc-300 bg-white text-zinc-400 hover:border-zinc-400" aria-label="上传图标" @click="iconInput?.click()">
-                    <img v-if="draft.icon" :src="draft.icon" alt="图标" class="h-full w-full object-cover" />
-                    <span v-else class="flex items-center gap-1 text-xs"><ImageIcon :size="14" />图标</span>
-                  </button>
-                  <input ref="iconInput" class="hidden" type="file" accept=".jpg,.jpeg,.png,.svg,.webp" @change="handleIcon" />
-                </div>
-                <p class="mt-1 text-[11px] text-zinc-400">JPG/PNG/SVG，1:1，≥128px，≤2MB</p>
-              </div>
-              <div>
-                <label class="block text-sm font-medium">标识<span class="ml-1 inline-flex cursor-help items-center text-zinc-400 transition-colors hover:text-zinc-600" title="聊天界面顶部展示的品牌标识"><CircleHelp :size="12" /></span></label>
-                <div class="mt-2">
-                  <el-select v-model="draft.logo" placeholder="请选择标识" allow-create default-first-option filterable clearable style="width: 100%">
-                    <el-option v-for="opt in logoOptions" :key="opt" :label="opt" :value="opt" />
-                  </el-select>
-                </div>
-                <p class="mt-1 text-[11px] text-zinc-400">单选，可自定义选项</p>
-              </div>
-            </template>
+          <div class="max-h-[62vh] space-y-4 overflow-y-auto px-6 py-5">
             <label class="block">
-              <span class="text-sm font-medium">提示词卡片 <b class="text-red-500">*</b></span>
-              <span class="relative mt-2 block">
-                <input v-model="scriptFormName" maxlength="20" class="h-10 w-full rounded-lg border border-zinc-200 px-3 pr-14 text-sm outline-none focus:border-zinc-400" placeholder="用于在列表中快速识别该提示词" />
-                <small class="absolute right-3 top-3 text-zinc-300">{{ scriptFormName.length }}/20</small>
-              </span>
+              <span class="text-sm font-medium">案例标题 <b class="text-red-500">*</b></span>
+              <input v-model="caseForm.title" data-testid="agent-case-field-title" maxlength="50" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="例如：大促复盘：6 家店铺一晚上出完" />
             </label>
             <label class="block">
-              <span class="text-sm font-medium">提示词内容 <b class="text-red-500">*</b></span>
-              <span class="relative mt-2 block">
-                <textarea v-model="scriptFormContent" maxlength="500" rows="6" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="详细的提示词内容..." />
-                <small class="absolute bottom-3 right-3 text-zinc-300">{{ scriptFormContent.length }}/500</small>
-              </span>
+              <span class="text-sm font-medium">案例简介</span>
+              <textarea v-model="caseForm.intro" data-testid="agent-case-field-intro" maxlength="120" rows="2" class="mt-2 w-full resize-none rounded-lg border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400" placeholder="一句话说明案例做了什么，例如：一次导入 6 家店铺大促数据，按店铺输出动销结构与下一步动作" />
             </label>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <label class="block">
+                <span class="text-sm font-medium">部门</span>
+                <select v-model="caseForm.tag" data-testid="agent-case-field-tag" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400">
+                  <option v-for="department in caseDepartmentOptions" :key="department" :value="department">{{ department }}</option>
+                  <option v-if="caseForm.tag && !caseDepartmentOptions.includes(caseForm.tag)" :value="caseForm.tag">{{ caseForm.tag }}</option>
+                </select>
+              </label>
+              <label v-if="isYehuCase" class="block">
+                <span class="text-sm font-medium">细分标签</span>
+                <input v-model="caseForm.subcategory" data-testid="agent-case-field-subcategory" maxlength="20" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="例如：文案创作 / 数据分析" />
+              </label>
+              <label class="block">
+                <span class="text-sm font-medium">业务价值</span>
+                <input v-model="caseForm.value" data-testid="agent-case-field-value" maxlength="40" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="例如：复盘从 1 天压到 40 分钟" />
+              </label>
+              <div class="block">
+                <span class="text-sm font-medium">落地人</span>
+                <div class="relative mt-2">
+                  <input v-model="caseForm.user" data-testid="agent-case-field-user" maxlength="20" autocomplete="off" class="h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="搜索姓名，例如：张伟（云舟）" @focus="caseUserOpen = true" @input="caseUserOpen = true" @blur="caseUserOpen = false" />
+                  <div v-if="caseUserOpen && caseUserMatches.length" class="absolute left-0 right-0 top-11 z-10 overflow-hidden rounded-lg border border-zinc-200 bg-white py-1 shadow-lg" data-testid="agent-case-user-options">
+                    <button v-for="name in caseUserMatches" :key="name" type="button" data-testid="agent-case-user-option" class="block w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" @mousedown.prevent="pickCaseUser(name)">{{ name }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <label class="block">
+              <span class="text-sm font-medium">提示词 <b class="text-red-500">*</b></span>
+              <textarea v-model="caseForm.prompt" data-testid="agent-case-field-prompt" maxlength="500" rows="4" class="mt-2 w-full resize-none rounded-lg border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400" placeholder="填写用户可直接复用的提示词内容..." />
+            </label>
+            <div class="rounded-xl border border-zinc-200 p-4" data-testid="agent-case-field-uploads">
+              <div class="flex items-center justify-between"><span class="text-sm font-medium">案例图片</span><span class="text-xs text-zinc-400">建议上传 16:10 图片，每个案例一张</span></div>
+              <div class="mt-3 flex items-start gap-4">
+                <div class="grid h-24 w-40 flex-none place-items-center overflow-hidden rounded-lg border border-dashed border-zinc-300 bg-zinc-50">
+                  <img v-if="caseForm.image" :src="caseForm.image.dataUrl" alt="案例图片预览" class="h-full w-full object-cover" data-testid="agent-case-image-preview" />
+                  <ImageIcon v-else class="h-7 w-7 text-zinc-300" />
+                </div>
+                <div class="space-y-2 text-xs text-zinc-500">
+                  <div class="flex flex-wrap gap-2"><button type="button" class="rounded-lg border border-zinc-200 px-3 py-1.5 hover:bg-zinc-50" :disabled="caseAssetLoading" @click="caseImageInput?.click()">{{ caseForm.image ? '更换图片' : '上传图片' }}</button><button v-if="caseForm.image" type="button" class="rounded-lg border border-zinc-200 px-3 py-1.5 text-red-500 hover:bg-red-50" @click="removeCaseImage">移除</button></div>
+                  <p>支持 JPG、PNG、WebP、GIF，不超过 2MB；未上传时继续使用默认图形。</p>
+                </div>
+              </div>
+              <input ref="caseImageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" aria-label="上传案例图片" @change="uploadCaseImage" />
+
+              <div class="mt-5 border-t border-zinc-100 pt-4">
+                <div class="flex flex-wrap items-center justify-between gap-2"><span class="text-sm font-medium">产物文件</span><button type="button" class="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs hover:bg-zinc-50" :disabled="caseAssetLoading || caseForm.artifacts.length >= 3" @click="caseArtifactInput?.click()">上传产物文件</button></div>
+                <div v-if="caseForm.artifacts.length" class="mt-3 space-y-2"><div v-for="artifact in caseForm.artifacts" :key="artifact.id" class="flex items-center gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs"><FileText class="h-4 w-4 flex-none text-zinc-400" /><span class="min-w-0 flex-1 truncate">{{ artifact.name }}</span><small class="text-zinc-400">{{ Math.max(1, Math.round(artifact.size / 1024)) }} KB</small><button type="button" :aria-label="`移除产物文件${artifact.name}`" class="text-zinc-400 hover:text-red-500" @click="removeCaseArtifact(artifact.id)"><X class="h-3.5 w-3.5" /></button></div></div>
+                <p v-else class="mt-2 text-xs text-zinc-400">可上传案例对应的报告、表格等文件，最多 3 个，每个不超过 1MB。</p>
+                <input ref="caseArtifactInput" type="file" multiple class="hidden" aria-label="上传案例产物文件" @change="uploadCaseArtifacts" />
+              </div>
+              <p v-if="caseAssetLoading" class="mt-3 text-xs text-zinc-500">正在读取文件...</p>
+              <p v-if="caseAssetError" class="mt-3 text-xs text-red-500" role="alert">{{ caseAssetError }}</p>
+            </div>
           </div>
           <div class="flex items-center justify-end gap-3 border-t border-zinc-100 px-6 py-4">
-            <button type="button" class="h-9 rounded-lg border border-zinc-200 px-5 text-sm font-medium hover:bg-zinc-50" @click="closeScriptModal">取消</button>
-            <button type="button" class="h-9 rounded-lg bg-[#171717] px-5 text-sm font-medium text-white hover:bg-black" @click="confirmScript">确定</button>
+            <button type="button" class="h-9 rounded-lg border border-zinc-200 px-5 text-sm font-medium hover:bg-zinc-50" @click="closeCaseModal">取消</button>
+            <button type="button" class="h-9 rounded-lg bg-[#171717] px-5 text-sm font-medium text-white hover:bg-black" data-testid="agent-case-confirm" @click="confirmCase">确定</button>
           </div>
         </div>
       </div>

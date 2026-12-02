@@ -96,6 +96,8 @@ export interface FontAsset {
   authorizationDoc?: string
   /** 可见时长（上传表单单选，缺省视为永久可见） */
   visibilityDuration?: FontVisibilityDuration
+  /** 标签（上传时从内容中心标签组选取，历史数据与预置字体可为空） */
+  tags?: string[]
   /** 素材描述（上传表单必填） */
   description?: string
 
@@ -144,6 +146,10 @@ export interface FontUploadPayload {
   authorizationStart?: string
   /** 授权期限结束日（YYYY-MM-DD），仅限时授权 */
   authorizationEnd?: string
+  /** 可见时长：单选项，必填且默认「永久可见」 */
+  visibilityDuration: FontVisibilityDuration
+  /** 标签：复用内容中心标签组，至少一个 */
+  tags: string[]
   /** 素材描述（表单必填） */
   description: string
   /** 字体包内全部文件变体（含包内相对路径，供清单/面包屑与整包下载） */

@@ -17,9 +17,9 @@ const knowledgeBase: SourceKnowledgeBase = {
   id: 'kb-one', name: '集团知识库', owner: '测试用户', createdAt: '2026-10-30', space: 'public', nodes: [folder],
 }
 
-function mountSidebar(canNodeAction: (action: string, target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string) => boolean) {
+function mountSidebar(canNodeAction: (action: string, target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string) => boolean, searchRequested = 0) {
   return mount(KnowledgeSidebar, {
-    props: { open: true, items: [knowledgeBase], canNodeAction },
+    props: { open: true, items: [knowledgeBase], canNodeAction, searchRequested },
     attachTo: document.body,
     global: { stubs: { Teleport: true } },
   })
@@ -27,9 +27,12 @@ function mountSidebar(canNodeAction: (action: string, target: SourceKnowledgeBas
 
 describe('KnowledgeSidebar node actions', () => {
   it('searches the current tree and keeps only matching files with their ancestors', async () => {
-    const wrapper = mountSidebar(() => true)
+    const wrapper = mountSidebar(() => true, 0)
+    await wrapper.setProps({ searchRequested: 1 })
+    await nextTick()
     try {
-      await wrapper.get('button[aria-label="搜索"]').trigger('click')
+      expect(wrapper.find('button[aria-label="搜索"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="折叠侧栏"]').exists()).toBe(false)
       const input = wrapper.get('input[aria-label="搜索知识树"]')
       expect(document.activeElement).toBe(input.element)
       await input.setValue('会议')
@@ -45,9 +48,12 @@ describe('KnowledgeSidebar node actions', () => {
   })
 
   it('matches knowledge bases and folders without expanding unrelated descendants, then restores the tree on clear', async () => {
-    const wrapper = mountSidebar(() => true)
+    const wrapper = mountSidebar(() => true, 0)
+    await wrapper.setProps({ searchRequested: 1 })
+    await nextTick()
     try {
-      await wrapper.get('button[aria-label="搜索"]').trigger('click')
+      expect(wrapper.find('button[aria-label="搜索"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="折叠侧栏"]').exists()).toBe(false)
       const input = wrapper.get('input[aria-label="搜索知识树"]')
       await input.setValue('人事')
       expect(wrapper.find('.knowledge-sidebar__row[data-node-id="kb-one"]').exists()).toBe(true)
@@ -163,18 +169,38 @@ describe('KnowledgeSidebar node actions', () => {
     }
   })
 
-  it('does not duplicate access and sync navigation beside the knowledge tree', () => {
+  it('renders the production space navigation and knowledge tree without duplicate management entries', () => {
     const wrapper = mount(KnowledgeSidebar, {
-      props: { open: true, items: [knowledgeBase] },
+      props: { open: true, items: [knowledgeBase], canManageAccess: true, canAsk: true, activePanel: 'list' },
     })
     try {
       expect(wrapper.find('button[aria-label="新建"]').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="上传"]').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="公共空间"]').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="个人空间"]').exists()).toBe(true)
-      expect(wrapper.findAll('.knowledge-sidebar__access')).toHaveLength(0)
-      expect(wrapper.text()).not.toContain('知识接入')
-      expect(wrapper.text()).not.toContain('同步记录')
+      expect(wrapper.find('[data-testid="knowledge-panel-nav"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="知识接入"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="小智问答"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="全局图谱"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="本体管理"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="数据源管理"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('集团知识库')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps local creation tools when a parent management panel is active', async () => {
+    const wrapper = mount(KnowledgeSidebar, {
+      props: { open: true, items: [knowledgeBase], canManageAccess: false, canAsk: false, activePanel: 'graph' },
+    })
+    try {
+      expect(wrapper.find('button[aria-label="公共空间"]').exists()).toBe(true)
+      expect(wrapper.find('button[aria-label="个人空间"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="knowledge-panel-nav"]').exists()).toBe(false)
+      await wrapper.get('button[aria-label="新建"]').trigger('click')
+      expect(wrapper.get('[role="menu"][aria-label="新建菜单"]').text()).toContain('新建知识库')
+      expect(wrapper.emitted('panel-change')).toBeUndefined()
     } finally {
       wrapper.unmount()
     }
@@ -243,10 +269,9 @@ describe('KnowledgeSidebar node actions', () => {
       await wrapper.get('button[aria-label="展开集团知识库"]').trigger('click')
       await wrapper.get('button[aria-label="人事制度更多操作"]').trigger('click')
       expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '重命名', '移动', '上传文件', '从钉钉导入', '权限管理', '删除',
+        '重命名', '上传文件', '从钉钉导入', '权限管理', '删除',
       ])
-      await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
-      expect(wrapper.emitted('node-action')?.at(-1)).toEqual([{ kind: 'move', target: folder, kbId: 'kb-one' }])
+      expect(wrapper.find('[role="menuitem"][aria-label="移动"]').exists()).toBe(false)
       await wrapper.get('button[aria-label="人事制度更多操作"]').trigger('click')
       await wrapper.get('button[aria-label="展开人事制度"]').trigger('click')
       await wrapper.get('button[aria-label="制度.pdf更多操作"]').trigger('click')

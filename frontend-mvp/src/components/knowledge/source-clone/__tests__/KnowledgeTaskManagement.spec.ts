@@ -83,6 +83,69 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(0)
   })
 
+  it('uses each mapping current destination with default fallback for task labels and filters', async () => {
+    const movedPath = '制度库 / 行政'
+    const wrapper = createPanel({ records: [{
+      ...baseTask,
+      documentMappings: [
+        { ...baseTask.documentMappings[0]!, currentDestinationId: 'folder-admin', currentDestinationPath: movedPath },
+        { sourceDocumentId: 'doc-b', sourceName: '知识库 / 制度 B', localFileId: 'file-b', status: '成功' },
+      ],
+    }] })
+
+    expect(wrapper.get('[data-testid="task-destination"]').text()).toBe('已分布至 2 个位置')
+    expect(wrapper.get('[aria-label="筛选保存位置"]').findAll('option').map(option => option.text())).toEqual(['全部位置', movedPath, baseTask.destinationPath])
+    await wrapper.get('[aria-label="筛选保存位置"]').setValue(movedPath)
+    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
+    await wrapper.get('[aria-label="筛选保存位置"]').setValue('all')
+    await wrapper.get('[aria-label="搜索同步记录"]').setValue('行政')
+    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
+  })
+
+  it('opens read-only task details with current mapping destinations and stopped state', async () => {
+    const movedPath = '制度库 / 行政'
+    const wrapper = createPanel({ records: [{
+      ...baseTask,
+      documentMappings: [
+        { ...baseTask.documentMappings[0]!, currentDestinationId: 'folder-admin', currentDestinationPath: movedPath },
+        { sourceDocumentId: 'doc-b', sourceName: '知识库 / 制度 B', localFileId: 'file-b', status: '成功', syncStoppedAt: '2026-10-29 10:00' },
+      ],
+    }] })
+
+    await wrapper.get('button[aria-label="任务25操作菜单"]').trigger('click')
+    await wrapper.get('button[aria-label="查看任务25"]').trigger('click')
+
+    const detail = wrapper.get('[data-testid="dingtalk-task-detail"]')
+    expect(detail.findAll('th').map(cell => cell.text())).toEqual([
+      '来源文档', '同步状态', '失败原因', '当前保存位置', '已停止同步', '操作',
+    ])
+    expect(detail.text()).toContain(movedPath)
+    expect(detail.text()).toContain(baseTask.destinationPath)
+    expect(detail.get('[data-testid="task-detail-stopped-count"]').text()).toContain('1 篇已停止同步')
+    expect(wrapper.emitted('edit-task')).toBeUndefined()
+    await detail.get('button[aria-label="重新同步此文档知识库 / 制度 B"]').trigger('click')
+    expect(wrapper.emitted('resync-document')?.[0]?.[0]).toEqual({ importTaskId: 'task-1', localFileId: 'file-b' })
+  })
+
+  it('shows current mapping destinations on record rows and in record details', async () => {
+    const movedPath = '制度库 / 行政'
+    const wrapper = createPanel({ records: [], executionRecords: [{
+      ...baseTask,
+      documentMappings: [
+        { ...baseTask.documentMappings[0]!, currentDestinationId: 'folder-admin', currentDestinationPath: movedPath },
+        { sourceDocumentId: 'doc-b', sourceName: '知识库 / 制度 B', localFileId: 'file-b', status: '成功' },
+      ],
+    }] })
+    await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
+
+    expect(wrapper.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
+    expect(wrapper.get('[data-testid="record-destination"]').attributes('title')).toBe('已分布至 2 个位置')
+    await wrapper.get('[aria-label="查看同步记录R1"]').trigger('click')
+    const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
+    expect(detail.text()).toContain(movedPath)
+    expect(detail.text()).toContain(baseTask.destinationPath)
+  })
+
   it('limits ordinary users to their own tasks and hides connection configuration', () => {
     const wrapper = createPanel({ canManage: false, records: [baseTask, { ...baseTask, importTaskId: 'other', platformUserId: 'u2' }] })
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)

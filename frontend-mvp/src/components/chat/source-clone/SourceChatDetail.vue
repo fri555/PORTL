@@ -1768,8 +1768,8 @@ onBeforeUnmount(() => {
   transition: flex-basis 180ms ease;
 }
 .artifact-side--wide {
-  flex-basis: min(54%, 860px);
-  max-width: calc(100% - 280px);
+  flex-basis: min(70%, 1200px);
+  max-width: max(380px, calc(100% - 520px));
 }
 /* 文件侧栏打开时对话列收窄，右侧只要给窄轨留位，不再按 215px 空留。 */
 .detail-shell--artifacts .conversation {
@@ -1798,8 +1798,10 @@ onBeforeUnmount(() => {
     display: none;
   }
   .detail-shell--artifacts .artifact-side {
-    flex: 1 1 auto;
-    max-width: 100%;
+    width: 100%;
+    min-width: min(320px, 100%);
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
 .plan-card {

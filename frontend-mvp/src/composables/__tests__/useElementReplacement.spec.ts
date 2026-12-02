@@ -28,13 +28,13 @@ describe('element replacement input and media recovery', () => {
     expect(input.sourceVideo).toBeNull()
     expect(input.settings).toEqual({ model: 'seedance-2.0-mini', resolution: '720p', ratio: 'adaptive', generateAudio: true, duration: null, watermark: false, returnLastFrame: true, priority: 0, executionExpiresAfter: 172800 })
     expect(input.audioUrls).toEqual([])
-    const restored = createElementReplacementInput({ settings: { model: 'seedance-2.5', resolution: '4k', ratio: 'bad' }, groups: [null] })
+    const restored = createElementReplacementInput({ settings: { model: 'seedance-3.0', resolution: '4k', ratio: 'bad' }, groups: [null] })
     expect(restored.settings.model).toBe('seedance-2.0-mini')
     expect(restored.settings.resolution).toBe('720p')
     expect(restored.settings.ratio).toBe('adaptive')
     expect(restored.groups).toHaveLength(1)
   })
-  it.each(['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini'])('recovers the allowed %s model without changing valid settings', (model) => {
+  it.each(['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5'])('recovers the allowed %s model without changing valid settings', (model) => {
     const restored = createElementReplacementInput({ settings: { model, resolution: '480p', ratio: '9:16', generateAudio: false, duration: 18, watermark: true, returnLastFrame: true, priority: -3, executionExpiresAfter: 259200 }, audioUrls: ['https://example.com/audio.mp3', 'tos://bucket/audio.mp3', 'asset://audio-id'] })
     expect(restored.settings).toEqual({ model, resolution: '480p', ratio: '9:16', generateAudio: false, duration: 18, watermark: true, returnLastFrame: true, priority: -3, executionExpiresAfter: 259200 })
     expect(restored.audioUrls).toEqual(['https://example.com/audio.mp3', 'tos://bucket/audio.mp3', 'asset://audio-id'])
@@ -50,7 +50,7 @@ describe('element replacement input and media recovery', () => {
     expect(initial.audioUrls).toEqual(['https://example.com/audio.mp3'])
   })
   it.each([
-    ['model', 'seedance-2.5'], ['model', 'unknown'], ['resolution', '1080p'], ['resolution', '4k'], ['ratio', '2:1'],
+    ['model', 'seedance-3.0'], ['model', 'unknown'], ['resolution', '1080p'], ['resolution', '4k'], ['ratio', '2:1'],
     ['duration', -2], ['duration', 1.5], ['duration', '8'], ['duration', Infinity],
     ['generateAudio', 'true'], ['watermark', 1], ['returnLastFrame', null], ['priority', 0.5], ['priority', Infinity],
     ['executionExpiresAfter', 3599], ['executionExpiresAfter', 259201], ['executionExpiresAfter', 3600.5],
@@ -145,11 +145,11 @@ describe('element replacement input and media recovery', () => {
   it('renumbers reference images after deleting or reordering mapping groups', () => {
     const input = getDemoElementReplacementInput()
     input.groups.reverse()
-    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[0]!.description}完整替换为参考图1`)
+    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[0]!.description}完整替换为@图片1`)
     expect(buildElementReplacementPrompt(input)).toContain('保持原视频时长和时间线')
     input.groups.shift()
-    expect(buildElementReplacementPrompt(input)).not.toContain('参考图2')
-    expect(buildElementReplacementPrompt(input)).toContain(input.preservePrompt)
+    expect(buildElementReplacementPrompt(input)).not.toContain('@图片2')
+    expect(buildElementReplacementPrompt(input)).toContain('保持原视频的动作、表情、镜头和背景不变')
   })
   it('numbers every image in a multi-image group using the flattened submission order', () => {
     const input = getDemoElementReplacementInput()
@@ -163,17 +163,17 @@ describe('element replacement input and media recovery', () => {
     ]
     input.groups[1]!.reference = input.groups[1]!.references[0]!
 
-    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[0]!.description}完整替换为参考图1、参考图2中的人物`)
-    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[1]!.description}完整替换为参考图3中的人物`)
+    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[0]!.description}完整替换为@图片1、@图片2中的人物`)
+    expect(buildElementReplacementPrompt(input)).toContain(`${input.groups[1]!.description}完整替换为@图片3中的人物`)
   })
-  it('rejects a tenth reference image across replacement groups', () => {
+  it('rejects a sixth reference image across replacement groups', () => {
     const input = getDemoElementReplacementInput()
     input.groups = [
-      { ...input.groups[0]!, reference: null, references: Array.from({ length: 6 }, (_, index) => ({ id: `a-${index}`, name: `A${index}`, kind: 'image', source: 'url', url: `https://example.com/a-${index}.png` })) } as any,
-      { ...input.groups[1]!, reference: null, references: Array.from({ length: 4 }, (_, index) => ({ id: `b-${index}`, name: `B${index}`, kind: 'image', source: 'url', url: `https://example.com/b-${index}.png` })) } as any,
+      { ...input.groups[0]!, reference: null, references: Array.from({ length: 3 }, (_, index) => ({ id: `a-${index}`, name: `A${index}`, kind: 'image', source: 'url', url: `https://example.com/a-${index}.png` })) } as any,
+      { ...input.groups[1]!, reference: null, references: Array.from({ length: 3 }, (_, index) => ({ id: `b-${index}`, name: `B${index}`, kind: 'image', source: 'url', url: `https://example.com/b-${index}.png` })) } as any,
     ]
 
-    expect(validateElementReplacement(input).join(' ')).toContain('参考图总数最多 9 张')
+    expect(validateElementReplacement(input).join(' ')).toContain('参考图总数最多 5 张')
   })
   it('rejects unsafe and expired media URLs', () => {
     const video = getDemoElementReplacementInput().sourceVideo!

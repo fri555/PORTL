@@ -25,6 +25,8 @@ export interface StoredFontMeta {
   authorizationDoc?: string
   /** 可见时长（永久可见 / 3天 / 7天 / 15天可见） */
   visibilityDuration?: FontVisibilityDuration
+  /** 标签（复用内容中心标签组选取） */
+  tags?: string[]
   /** 素材描述（上传表单必填） */
   description?: string
   /** 字体包文件夹名 */

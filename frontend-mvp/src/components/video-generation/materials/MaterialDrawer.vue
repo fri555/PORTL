@@ -6,7 +6,7 @@
  * items 直接透传父级响应式数组并原地增删（保存/关闭即回写，不做深拷贝，避免
  * Vue 响应式对象被 structuredClone 后同步失效的历史问题）；上限与既有计数口径由父级沿用。
  * 图片类 tab 提供两颗动作按钮：添加X图片 / 从货号导入（「从图片生成任务导入」已按批注下线）。
- * 关闭仅靠右上角 Close 或「保存」，点空白与 Esc 均不关闭。
+ * 关闭：右上角 Close、「保存」，或点击抽屉外的空白遮罩。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Film, ImageOff, Music, Plus, ScanLine, Trash2, X } from 'lucide-vue-next'
@@ -341,7 +341,7 @@ watch(
 
 <template>
   <div v-if="open" class="vg-asset-mask">
-    <div class="vg-asset-mask__overlay" aria-hidden="true" @click.prevent />
+    <div class="vg-asset-mask__overlay" aria-hidden="true" @click="emit('close')" />
     <section class="vg-asset" role="dialog" aria-modal="true" aria-label="素材管理" data-testid="material-drawer">
       <header class="vg-asset__head">
         <h2>素材管理</h2>

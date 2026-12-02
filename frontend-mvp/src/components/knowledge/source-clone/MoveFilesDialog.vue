@@ -28,10 +28,9 @@ const targetId = ref('')
 const policy = ref<VisibilityPolicy>('follow')
 const duplicatePolicy = ref<DuplicatePolicy>('rename')
 const acknowledged = ref(false)
+const softAcknowledged = ref(false)
 
-/** D1：目标树已由 moveTargets 限定为与选中项同库；这里展示全部节点，
- * 仅 selectable（同库、一层、可写、非自身子树，且纯文件夹批时的文件夹目标）可点选，
- * 更深层级与「文件夹移入文件夹」置灰不可选（F1，与执行层同源）。 */
+/** 目标树已由 moveTargets 限定为与所选文件同库；仅同库、一层、可写的目标可选。 */
 const availableTargets = computed(() => props.targets)
 const hasSelectableTargets = computed(() => props.targets.some((target) => target.selectable))
 const analysis = computed(() => props.analyze(targetId.value))
@@ -39,15 +38,13 @@ const needsSecondConfirm = computed(
   () => analysis.value.crossSpace || analysis.value.independentCount > 0,
 )
 const canSubmit = computed(
-  () => Boolean(targetId.value) && !analysis.value.blockedCrossKb && (!needsSecondConfirm.value || acknowledged.value),
+  () => Boolean(targetId.value)
+    && !analysis.value.blockedCrossKb
+    && (!needsSecondConfirm.value || acknowledged.value)
+    && (!analysis.value.softHints.length || softAcknowledged.value),
 )
 const previewSelections = computed(() => props.selections.slice(0, 6))
-const dialogTitle = computed(() => {
-  const kinds = new Set(props.selections.map((item) => item.kind))
-  if (kinds.size === 1 && kinds.has('folder')) return '移动文件夹'
-  if (kinds.size === 1 && kinds.has('file')) return '移动文件'
-  return '移动文件与文件夹'
-})
+const dialogTitle = computed(() => '移动文件')
 
 function spaceLabel(space: MoveTargetOption['space']): string {
   return space === 'personal' ? '个人空间' : '公共空间'
@@ -56,11 +53,13 @@ function spaceLabel(space: MoveTargetOption['space']): string {
 function chooseTarget(target: MoveTargetOption) {
   if (!target.selectable) return
   targetId.value = target.id
+  softAcknowledged.value = false
 }
 
 function goConfirm() {
   if (!targetId.value || analysis.value.blockedCrossKb) return
   acknowledged.value = false
+  softAcknowledged.value = false
   step.value = 'confirm'
 }
 
@@ -126,7 +125,7 @@ function submit() {
             <p v-if="!availableTargets.length" class="target-empty">同知识库内暂无可选目标位置</p>
             <p v-else-if="!hasSelectableTargets" class="target-empty">同知识库内暂无你有写入权的一层目标位置</p>
           </div>
-          <p class="move-hint">本期仅支持移动到同一知识库的库根或一层文件夹；更深层级可见但置灰（本期不支持更深层级），且文件夹不能被移入文件夹（层级仅支持一层文件夹）。同步副本移动后仅更新当前落点，不会重新同步。</p>
+          <p class="move-hint">本期仅支持文件移动，且只能移动到同一知识库的库根或一层文件夹；知识库与文件夹不支持移动，更深层级可见但置灰（本期不支持更深层级）。同步副本移动后仅更新当前落点，不会重新同步。</p>
           <footer class="dialog-footer">
             <button class="button secondary" type="button" @click="emit('close')">取消</button>
             <button class="button primary" type="button" :disabled="!targetId || analysis.blockedCrossKb" @click="goConfirm">下一步</button>
@@ -184,6 +183,19 @@ function submit() {
                 <span><strong>跳过同名项</strong><small>该项留在原地并标记跳过</small></span>
               </label>
             </fieldset>
+          </div>
+
+          <div v-if="analysis.softHints.length" class="move-warning" data-testid="move-soft-hint">
+            <p class="warning-title"><AlertTriangle :size="16" />同一知识库内已存在同源副本</p>
+            <ul>
+              <li v-for="hint in analysis.softHints" :key="hint.sourceDocumentId">
+                该文档已由任务「{{ hint.taskName }}」同步至〈{{ hint.path }}〉，继续将产生第二份副本。<small>（{{ hint.documentName }}<template v-if="hint.otherCopyCount > 1">，同库另有 {{ hint.otherCopyCount - 1 }} 篇同源副本</template>）</small>
+              </li>
+            </ul>
+            <label class="ack-row">
+              <input v-model="softAcknowledged" type="checkbox" data-testid="move-soft-hint-ack" />
+              <span>我了解继续移动将产生第二份副本，确认继续提交</span>
+            </label>
           </div>
 
           <footer class="dialog-footer">

@@ -6,17 +6,20 @@
  * 包内多格式与子目录层级由 File.webkitRelativePath 记录，弹窗内展示具体文件清单、清单下方用面包屑显示层级；
  * 包内全部字体文件连同相对路径落进 IndexedDB，整包下载时按原层级打包 zip。
  *
- * 表单字段（对齐线上表单图：必填红星、单选横排、取消/确定）：
- * 字体名称（取自上传文件夹名，只读展示、不可手填）、上传目录*（线上先按分类建好目录，上传时选择对应目录、
- * 分类从所选目录自动派生：categoryTop = 中文字体 / 英文字体，categorySub 仅中文字体有值，取两类捆绑标签'黑体 / 创意体'或'宋体 / 楷体 / 行书 / 手写体'，英文字体无二级）、
+ * 表单字段（对齐内容中心上传弹窗：字段名在左、控件在右的单列行，必填红星，取消/确认）：
+ * 字体名称（取自上传文件夹名，只读展示、不可手填）、上传目录*（「选择目录」按钮 + 目录树弹窗，线上先按分类建好目录，
+ * 上传时选择对应目录、分类从所选目录自动派生：categoryTop = 中文字体 / 英文字体，categorySub 仅中文字体有值，
+ * 取两类捆绑标签'黑体 / 创意体'或'宋体 / 楷体 / 行书 / 手写体'，英文字体无二级）、
+ * 标签*（「添加标签」按钮 + 标签弹窗，复用内容中心 assetTagGroups 同一套标签组与自定义标签）、
  * 是否可商用*（radio，默认「可商用」）、授权时长*（radio，默认「永久授权」，选「限时授权」出现日期时间范围）、
- * 素材描述*（必填）。
- * 本期不做目录新建/管理（目录仍在原内容中心统一管理）。不做文件大小与数量限制（仅扩展名白名单），不做标签；提交后走内容中心既有审核队列。
+ * 可见时长*（radio，默认「永久可见」）、素材描述*（必填）。
+ * 本期不做目录新建/管理（目录仍在原内容中心统一管理）。不做文件大小与数量限制（仅扩展名白名单）；提交后走内容中心既有审核队列。
  */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { Calendar, FolderSearch, FolderUp, Loader2, Trash2, X } from 'lucide-vue-next'
-import type { FontAuthType, FontFileVariant, FontTopCategory, FontUploadPayload } from '@/types/content-asset'
-import { FONT_AUTH_TYPES } from '@/types/content-asset'
+import { Calendar, Check, ChevronDown, ChevronRight, FolderSearch, FolderUp, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import type { FontAuthType, FontFileVariant, FontTopCategory, FontUploadPayload, FontVisibilityDuration } from '@/types/content-asset'
+import { FONT_AUTH_TYPES, FONT_VISIBILITY_DURATIONS } from '@/types/content-asset'
+import { assetTagGroups } from '@/mock/content-assets'
 import { useFontLibrary, type FontPackageFile } from '@/composables/useFontLibrary'
 import FontPackageFiles from './FontPackageFiles.vue'
 
@@ -43,10 +46,12 @@ const PRIMARY_ORDER: FontFileVariant['format'][] = ['ttf', 'otf', 'woff', 'woff2
 // 分类由所选「上传目录」自动派生：先按分类建好目录，上传时选目录、不单独手选分类。
 const form = reactive({
   uploadDir: '',
+  tags: [] as string[],
   commercial: '是' as '是' | '否',
   authType: '永久授权' as FontAuthType,
   authStart: '',
   authEnd: '',
+  visibility: '永久可见' as FontVisibilityDuration,
   description: '',
 })
 
@@ -109,15 +114,76 @@ const selectedDir = computed<UploadDirOption | null>(
 /** 限时授权才出现日期时间范围选择器。 */
 const showAuthRange = computed(() => form.authType === '限时授权')
 
+/**
+ * 目录树弹窗数据：按大类分组，有子分类的大类下钻到子分类，
+ * 无子分类的大类（英文字体）以大类自身作为唯一可选项，与 uploadDirOptions 保持同一口径。
+ */
+const dirGroups: { top: FontTopCategory; items: UploadDirOption[] }[] =
+  (topCategories as FontTopCategory[]).map((top) => {
+    const subs = uploadDirOptions.filter((option) => option.top === top && option.sub)
+    return { top, items: subs.length ? subs : uploadDirOptions.filter((option) => option.top === top) }
+  })
+
+const dirOpen = ref(false)
+const dirDraft = ref('')
+const tagOpen = ref(false)
+const tagsDraft = ref<string[]>([])
+const customTagOpen = ref(false)
+const customTag = ref('')
+
+function openDirPicker() {
+  dirDraft.value = form.uploadDir
+  dirOpen.value = true
+}
+
+function confirmDir() {
+  if (!dirDraft.value) return
+  form.uploadDir = dirDraft.value
+  dirOpen.value = false
+}
+
+function openTagPicker() {
+  tagsDraft.value = [...form.tags]
+  customTagOpen.value = false
+  customTag.value = ''
+  tagOpen.value = true
+}
+
+function toggleTag(tag: string) {
+  tagsDraft.value = tagsDraft.value.includes(tag)
+    ? tagsDraft.value.filter((item) => item !== tag)
+    : [...tagsDraft.value, tag]
+}
+
+function addCustomTag() {
+  const value = customTag.value.trim()
+  if (!value) return
+  if (!tagsDraft.value.includes(value)) tagsDraft.value = [...tagsDraft.value, value]
+  customTag.value = ''
+}
+
+function confirmTags() {
+  form.tags = [...tagsDraft.value]
+  tagOpen.value = false
+}
+
 function resetForm() {
   Object.assign(form, {
     uploadDir: '',
+    tags: [] as string[],
     commercial: '是',
     authType: '永久授权',
     authStart: '',
     authEnd: '',
+    visibility: '永久可见' as FontVisibilityDuration,
     description: '',
   })
+  dirOpen.value = false
+  dirDraft.value = ''
+  tagOpen.value = false
+  tagsDraft.value = []
+  customTagOpen.value = false
+  customTag.value = ''
   packageFiles.value = []
   skippedCount.value = 0
   folderName.value = ''
@@ -327,6 +393,10 @@ async function handleSubmit() {
     error.value = '请选择上传目录'
     return
   }
+  if (!form.tags.length) {
+    error.value = '请至少选择一个标签'
+    return
+  }
   if (showAuthRange.value && (!form.authStart || !form.authEnd)) {
     error.value = '限时授权需填写授权开始与结束日期'
     return
@@ -368,6 +438,8 @@ async function handleSubmit() {
       commercialUse: form.commercial,
       authorizationPeriod,
       authorizationDoc: '未关联',
+      visibilityDuration: form.visibility,
+      tags: [...form.tags],
       description: form.description.trim(),
       folder: folderName.value || undefined,
       variants: variants.value,
@@ -396,6 +468,8 @@ async function handleSubmit() {
     authType: form.authType,
     authorizationStart: showAuthRange.value ? form.authStart : undefined,
     authorizationEnd: showAuthRange.value ? form.authEnd : undefined,
+    visibilityDuration: form.visibility,
+    tags: [...form.tags],
     description: form.description.trim(),
     variants: variants.value,
     fontPackage: folderName.value || primary.variant.fileName,
@@ -549,25 +623,31 @@ onBeforeUnmount(() => {
           :primary-path="primaryPath"
         />
 
-        <!-- 表单字段 -->
+        <!-- 表单字段：字段名在左、控件在右的单列行（对齐内容中心上传弹窗布局，配色沿用全站近黑 Token） -->
         <div class="fu-form">
           <!-- 字体名称：来自所选文件夹，只读展示，不可手填（一个文件夹=一个字体条目） -->
-          <div v-if="hasFiles" class="fu-field fu-field--full" data-testid="font-upload-name-display">
-            <span class="fu-label">字体名称（来自文件夹）</span>
-            <p class="fu-readonly-name" :title="displayName">{{ displayName }}</p>
+          <div v-if="hasFiles" class="fu-field" data-testid="font-upload-name-display">
+            <span class="fu-label">字体名称</span>
+            <p class="fu-readonly-name" :title="displayName">{{ displayName }}<small>（来自文件夹）</small></p>
           </div>
 
           <div class="fu-field">
             <span class="fu-label">上传目录 <b>*</b></span>
-            <div class="fu-select">
-              <select v-model="form.uploadDir" data-testid="font-upload-dir" aria-label="上传目录">
-                <option value="" disabled>请选择上传目录</option>
-                <option v-for="option in uploadDirOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-            </div>
+            <button type="button" class="fu-pick" :class="{ 'has-value': !!form.uploadDir }" data-testid="font-upload-dir-picker" @click="openDirPicker">
+              <span data-testid="font-upload-dir">{{ form.uploadDir || '请选择目录' }}</span>
+              <FolderSearch :size="15" />
+            </button>
           </div>
 
-          <div class="fu-field fu-field--full">
+          <div class="fu-field">
+            <span class="fu-label">标签 <b>*</b></span>
+            <button type="button" class="fu-pick" :class="{ 'has-value': form.tags.length > 0 }" data-testid="font-upload-tag-picker" @click="openTagPicker">
+              <span data-testid="font-upload-selected-tags">{{ form.tags.length ? form.tags.join('、') : '请添加标签' }}</span>
+              <Plus :size="15" />
+            </button>
+          </div>
+
+          <div class="fu-field">
             <span class="fu-label">是否可商用 <b>*</b></span>
             <div class="fu-radios" role="radiogroup" aria-label="是否可商用" data-testid="font-upload-commercial">
               <label class="fu-radio">
@@ -591,7 +671,17 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="showAuthRange" class="fu-field fu-field--full" data-testid="font-upload-auth-range">
+          <div class="fu-field">
+            <span class="fu-label">可见时长 <b>*</b></span>
+            <div class="fu-radios" role="radiogroup" aria-label="可见时长" data-testid="font-upload-visibility">
+              <label v-for="opt in FONT_VISIBILITY_DURATIONS" :key="opt" class="fu-radio">
+                <input v-model="form.visibility" type="radio" name="fu-visibility" :value="opt" />
+                <span>{{ opt }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div v-if="showAuthRange" class="fu-field" data-testid="font-upload-auth-range">
             <span class="fu-label">授权期限 <b>*</b></span>
             <div class="fu-range">
               <span class="fu-range-icon"><Calendar :size="15" /></span>
@@ -601,7 +691,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <label class="fu-field fu-field--full">
+          <label class="fu-field fu-field--top">
             <span class="fu-label">素材描述 <b>*</b></span>
             <textarea
               v-model="form.description"
@@ -625,10 +715,79 @@ onBeforeUnmount(() => {
           :disabled="parsing || submitting"
           @click="handleSubmit"
         >
-          {{ submitting ? '提交中…' : parsing ? '解析中…' : '确定' }}
+          {{ submitting ? '提交中…' : parsing ? '解析中…' : '确认' }}
         </button>
       </footer>
     </section>
+
+    <div v-if="dirOpen" class="fu-nested" @click.self="dirOpen = false">
+      <section class="fu-picker" role="dialog" aria-label="选择上传目录" aria-modal="true" data-testid="font-upload-dir-modal">
+        <header>
+          <h3>选择上传目录</h3>
+          <button type="button" aria-label="关闭目录选择" @click="dirOpen = false"><X :size="18" /></button>
+        </header>
+        <div class="fu-tree" role="tree">
+          <section v-for="group in dirGroups" :key="group.top" class="fu-tree-group">
+            <div class="fu-tree-root"><ChevronDown :size="15" /><FolderSearch :size="15" />{{ group.top }}</div>
+            <button
+              v-for="option in group.items"
+              :key="option.value"
+              type="button"
+              role="treeitem"
+              class="fu-tree-item"
+              data-testid="font-upload-dir-option"
+              :class="{ selected: dirDraft === option.value }"
+              :aria-selected="dirDraft === option.value"
+              @click="dirDraft = option.value"
+            ><span></span>{{ option.sub || option.top }}<Check v-if="dirDraft === option.value" :size="14" /></button>
+          </section>
+        </div>
+        <footer>
+          <button type="button" class="fu-btn fu-btn--plain" @click="dirOpen = false">取消</button>
+          <button type="button" class="fu-btn fu-btn--primary" data-testid="font-upload-dir-confirm" :disabled="!dirDraft" @click="confirmDir">确认</button>
+        </footer>
+      </section>
+    </div>
+
+    <div v-if="tagOpen" class="fu-nested" @click.self="tagOpen = false">
+      <section class="fu-picker fu-picker--wide" role="dialog" aria-label="添加标签" aria-modal="true" data-testid="font-upload-tag-modal">
+        <header>
+          <h3>添加标签</h3>
+          <button type="button" aria-label="关闭标签选择" @click="tagOpen = false"><X :size="18" /></button>
+        </header>
+        <div class="fu-tag-toolbar">
+          <label class="fu-tag-search"><Search :size="15" /><input aria-label="标签搜索" placeholder="搜索标签" /></label>
+          <button type="button" class="fu-btn fu-btn--ghost" data-testid="font-upload-show-custom-tag" @click="customTagOpen = !customTagOpen"><Plus :size="15" />添加自定义标签</button>
+        </div>
+        <div v-if="customTagOpen" class="fu-custom-tag">
+          <input v-model="customTag" maxlength="20" data-testid="font-upload-custom-tag-input" placeholder="输入自定义标签" @keydown.enter.prevent="addCustomTag" />
+          <button type="button" data-testid="font-upload-add-custom-tag" @click="addCustomTag">添加</button>
+        </div>
+        <div class="fu-tag-groups">
+          <section v-for="group in assetTagGroups" :key="group.name" class="fu-tag-group">
+            <strong>{{ group.name }}</strong>
+            <div>
+              <button
+                v-for="tag in group.options"
+                :key="tag"
+                type="button"
+                class="fu-tag-option"
+                data-testid="font-upload-tag-option"
+                :class="{ selected: tagsDraft.includes(tag) }"
+                @click="toggleTag(tag)"
+              >{{ tag }}<Check v-if="tagsDraft.includes(tag)" :size="13" /></button>
+            </div>
+          </section>
+        </div>
+        <div v-if="tagsDraft.length" class="fu-tag-selected">
+          <span v-for="tag in tagsDraft" :key="tag">{{ tag }}<button type="button" :aria-label="`移除标签 ${tag}`" @click="toggleTag(tag)"><X :size="12" /></button></span>
+        </div>
+        <footer>
+          <button type="button" class="fu-btn fu-btn--plain" @click="tagOpen = false">取消</button>
+          <button type="button" class="fu-btn fu-btn--primary" data-testid="font-upload-tag-confirm" @click="confirmTags">确认</button>
+        </footer>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -804,18 +963,17 @@ onBeforeUnmount(() => {
 .fu-spin { animation: fu-rotate 900ms linear infinite; }
 @keyframes fu-rotate { to { transform: rotate(360deg); } }
 
-/* Form */
+/* Form：字段名在左、控件在右的单列行，配色沿用全站近黑 Token */
 .fu-form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
 }
-.fu-field { display: flex; min-width: 0; flex-direction: column; gap: 7px; }
-.fu-field--full { grid-column: 1 / -1; }
-.fu-field--note { justify-content: flex-end; margin: 0; color: var(--fu-text-subtle); font-size: 12px; }
+.fu-field { display: grid; min-width: 0; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 14px; }
+.fu-field--top { align-items: start; }
+.fu-field--top > .fu-label { padding-top: 7px; }
 .fu-label { color: var(--fu-text); font-size: 14px; }
 .fu-label b { color: var(--fu-danger); font-weight: 400; }
-.fu-hint { color: var(--fu-text-subtle); font-size: 12px; font-style: normal; }
 /* 只读字体名称（来自文件夹）：灰底非输入态，视觉上与可编辑字段区分 */
 .fu-readonly-name {
   margin: 0;
@@ -834,7 +992,6 @@ onBeforeUnmount(() => {
 }
 .fu-field input[type="text"],
 .fu-field textarea,
-.fu-select select,
 .fu-range input[type="date"] {
   width: 100%;
   box-sizing: border-box;
@@ -854,29 +1011,35 @@ onBeforeUnmount(() => {
 .fu-field textarea::placeholder { color: var(--fu-text-subtle); }
 .fu-field input[type="text"]:focus,
 .fu-field textarea:focus,
-.fu-select select:focus,
 .fu-range input[type="date"]:focus {
   border-color: var(--fu-accent);
   box-shadow: 0 0 0 2px var(--fu-accent-ring);
 }
 
-.fu-select { position: relative; }
-.fu-select select { appearance: none; -webkit-appearance: none; padding-right: 32px; cursor: pointer; }
-.fu-select select:invalid,
-.fu-select select[value=""] { color: var(--fu-text-subtle); }
-.fu-select select:disabled { cursor: not-allowed; opacity: 0.6; }
-.fu-select::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 12px;
-  width: 8px;
-  height: 8px;
-  border-right: 1.5px solid var(--fu-text-muted);
-  border-bottom: 1.5px solid var(--fu-text-muted);
-  transform: translateY(-70%) rotate(45deg);
-  pointer-events: none;
+/* 目录 / 标签选择触发器：与内容中心上传弹窗同款「已选值 + 右侧图标」按钮 */
+.fu-pick {
+  display: flex;
+  min-width: 0;
+  height: 32px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--fu-border-strong);
+  border-radius: var(--fu-radius-sm);
+  background: #fff;
+  padding: 0 12px;
+  color: var(--fu-text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
+.fu-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fu-pick svg { flex: none; color: var(--fu-text-muted); }
+.fu-pick:hover { border-color: var(--fu-accent); }
+.fu-pick:focus-visible { outline: 2px solid var(--fu-accent); outline-offset: 2px; }
+.fu-pick:not(.has-value) > span { color: var(--fu-text-subtle); }
 
 /* Radio 横排（对齐线上表单图：圆点选中态） */
 .fu-radios { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; min-height: 32px; }
@@ -957,10 +1120,68 @@ onBeforeUnmount(() => {
 .fu-btn--primary:disabled { background: #e5e5e5; color: #999; cursor: not-allowed; transform: none; }
 .fu-btn:focus-visible { outline: 2px solid var(--fu-accent); outline-offset: 2px; }
 
+/* 只读字体名称的「来自文件夹」注记 */
+.fu-readonly-name small { margin-left: 6px; color: var(--fu-text-subtle); font-size: 12px; font-weight: 400; }
+
+/* 目录 / 标签二级弹窗：叠在上传弹窗之上，沿用同一套 Token */
+.fu-nested {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, .35);
+}
+.fu-picker {
+  display: flex;
+  max-width: 520px;
+  max-height: calc(100dvh - 48px);
+  flex-direction: column;
+  border-radius: var(--fu-radius-modal);
+  background: #fff;
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .25), 0 8px 20px -8px rgba(0, 0, 0, .12);
+}
+.fu-picker--wide { max-width: 820px; }
+.fu-picker > header { display: flex; min-height: 60px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--fu-border-card); padding: 0 20px; }
+.fu-picker > header h3 { margin: 0; color: var(--fu-text); font-size: 16px; font-weight: 600; }
+.fu-picker > header button { display: grid; width: 32px; height: 32px; place-items: center; border: 0; background: transparent; color: var(--fu-text-muted); cursor: pointer; }
+.fu-picker > footer { display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--fu-border-card); padding: 14px 20px; }
+
+/* 目录树 */
+.fu-tree { overflow: auto; padding: 12px 20px; }
+.fu-tree-group + .fu-tree-group { margin-top: 6px; }
+.fu-tree-root { display: flex; height: 34px; align-items: center; gap: 7px; color: var(--fu-text); font-size: 14px; font-weight: 600; }
+.fu-tree-item { display: flex; width: 100%; height: 34px; align-items: center; gap: 8px; border: 0; border-radius: var(--fu-radius-sm); background: transparent; padding: 0 10px 0 28px; color: var(--fu-text); font-size: 14px; text-align: left; cursor: pointer; }
+.fu-tree-item:hover,
+.fu-tree-item.selected { background: var(--fu-surface-muted); }
+.fu-tree-item > span { width: 10px; height: 10px; border-left: 1px solid var(--fu-border-strong); border-bottom: 1px solid var(--fu-border-strong); }
+.fu-tree-item svg { margin-left: auto; }
+
+/* 标签选择 */
+.fu-tag-toolbar { display: flex; gap: 12px; padding: 16px 20px 8px; }
+.fu-tag-search { display: flex; height: 32px; flex: 1; align-items: center; gap: 8px; border-radius: var(--fu-radius-sm); background: var(--fu-surface-muted); padding: 0 12px; color: var(--fu-text-muted); }
+.fu-tag-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--fu-text); font: inherit; font-size: 14px; }
+.fu-btn--ghost { border: 1px solid var(--fu-border-strong); background: var(--fu-surface); color: var(--fu-text); }
+.fu-btn--ghost:hover { border-color: var(--fu-accent); }
+.fu-custom-tag { display: flex; gap: 8px; padding: 0 20px 8px; }
+.fu-custom-tag input { flex: 1; height: 32px; box-sizing: border-box; border: 1px solid var(--fu-border-strong); border-radius: var(--fu-radius-sm); padding: 0 12px; font: inherit; font-size: 14px; outline: 0; }
+.fu-custom-tag button { height: 32px; border: 0; border-radius: var(--fu-radius-sm); background: var(--fu-accent); padding: 0 16px; color: #fff; font-size: 14px; cursor: pointer; }
+.fu-tag-groups { max-height: 320px; overflow: auto; padding: 6px 20px 4px; }
+.fu-tag-group { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: start; padding: 10px 0; }
+.fu-tag-group > strong { padding-top: 7px; color: var(--fu-text-subtle); font-size: 12px; font-weight: 600; }
+.fu-tag-group > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.fu-tag-option { display: flex; height: 32px; align-items: center; gap: 4px; border: 1px solid transparent; border-radius: 6px; background: var(--fu-surface-muted); padding: 0 12px; color: var(--fu-text); font-size: 12px; cursor: pointer; }
+.fu-tag-option.selected { border-color: var(--fu-accent); background: #fff; }
+.fu-tag-selected { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--fu-border-card); padding: 12px 20px; }
+.fu-tag-selected > span { display: flex; height: 24px; align-items: center; gap: 4px; border-radius: 6px; background: var(--fu-surface-muted); padding: 0 5px 0 8px; color: var(--fu-text); font-size: 12px; }
+.fu-tag-selected button { display: grid; width: 18px; height: 18px; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+
 @media (max-width: 560px) {
-  .fu-form { grid-template-columns: 1fr; }
-  .fu-field--full,
-  .fu-field--note { grid-column: auto; }
+  .fu-field { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .fu-field--top > .fu-label { padding-top: 0; }
+  .fu-tag-group { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .fu-nested { padding: 12px; }
   .font-upload-mask { padding: 12px; }
   .fu-dialog { border-radius: 16px; }
 }

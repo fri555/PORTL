@@ -12,6 +12,11 @@ describe('prototype task queue boundaries', () => {
     saveVideoTask({ ...task('timeout'), status: 'timeout' })
     expect(listVideoTasks().map(item => item.status)).toEqual(['timeout', 'queued'])
   })
+  it('preserves video super-resolution and transfer tasks through the storage whitelist', () => {
+    saveVideoTask({ ...task('super-resolution'), operator: 'video-super-resolution' })
+    saveVideoTask({ ...task('transfer'), operator: 'video-transfer' })
+    expect(listVideoTasks().map(item => item.operator)).toEqual(['video-transfer', 'video-super-resolution'])
+  })
   it('starts one task and leaves the next editable without a fabricated execution time', () => {
     enqueuePrototypeVideoTask(task('first'))
     enqueuePrototypeVideoTask(task('second'))

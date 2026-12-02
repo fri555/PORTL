@@ -19,7 +19,7 @@ async function measure() {
   let count = props.tags.length
   const overflowWidth = measures.value?.querySelector<HTMLElement>('.measure-overflow')?.getBoundingClientRect().width || 32
   while (count > 0) {
-    const needed = widths.slice(0, count).reduce((sum, item) => sum + item, 0) + Math.max(0, count - 1) * 5 + (count < props.tags.length ? overflowWidth + 5 : 0)
+    const needed = widths.slice(0, count).reduce((sum, item) => sum + item, 0) + Math.max(0, count - 1) * 4 + (count < props.tags.length ? overflowWidth + 4 : 0)
     if (needed <= width) break
     count--
   }
@@ -49,15 +49,16 @@ onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('resi
   </div>
 </template>
 <style scoped>
-.system-tags { position:relative; display:flex; width:100%; min-height:26px; gap:5px; align-items:center; justify-content:flex-start; margin:9px 0 13px; overflow:hidden; }
-.system-tag,.system-overflow,.measure-tag,.measure-overflow { display:block; flex:0 0 auto; border:0; border-radius:5px; background:#f0f4f8; padding:3px 6px; color:#65778a; font:10px/17px system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif; white-space:nowrap; }
-.system-overflow { cursor:pointer; background:#eaf1fa; color:#2670bf; }
+.system-tags { position:relative; display:flex; width:100%; min-height:20px; gap:4px; align-items:center; justify-content:flex-start; margin:8px 0 0; overflow:hidden; }
+.system-tag,.system-overflow,.measure-tag,.measure-overflow { display:block; flex:0 0 auto; border:0; border-radius:4px; background:#f6f6f6; padding:3px 5px; color:#999; font:12px/18px system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif; white-space:nowrap; }
+.system-overflow { cursor:pointer; color:#666; }
+.system-overflow:hover { color:#111; }
 .system-overflow:focus-visible { outline:2px solid #1677ff; outline-offset:2px; }
-.system-tag-popover { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); z-index:20; display:flex; flex-wrap:wrap; gap:6px; width:max-content; max-width:min(320px,calc(100vw - 48px)); max-height:220px; overflow:auto; border:1px solid #dfe5ed; border-radius:9px; padding:12px; background:#fff; box-shadow:0 6px 22px #2538521c; }
-.system-tag-popover span { max-width:100%; overflow-wrap:anywhere; border-radius:5px; padding:4px 7px; background:#f0f4f8; color:#506477; font:12px/18px system-ui,sans-serif; }
+.system-tag-popover { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); z-index:20; display:flex; flex-wrap:wrap; gap:6px; width:max-content; max-width:min(320px,calc(100vw - 48px)); max-height:220px; overflow:auto; border:1px solid #edeef1; border-radius:9px; padding:12px; background:#fff; box-shadow:0 6px 24px -6px rgba(0,0,0,.08); }
+.system-tag-popover span { max-width:100%; overflow-wrap:anywhere; border-radius:4px; padding:3px 5px; background:#f6f6f6; color:#666; font:12px/18px system-ui,sans-serif; }
 .tag-measures { position:absolute; inset:0 auto auto 0; display:flex; visibility:hidden; pointer-events:none; width:max-content; }
-.system-empty { font-size:12px; color:#929cab; }
+.system-empty { font-size:12px; color:#999; }
 .system-tags.detail { justify-content:flex-start; margin:0; }
-.detail .system-tag,.detail .system-overflow,.detail .measure-tag,.detail .measure-overflow { font-size:12px; padding:4px 8px; line-height:18px; }
+.detail .system-tag,.detail .system-overflow,.detail .measure-tag,.detail .measure-overflow { font-size:12px; padding:3px 5px; line-height:18px; }
 .detail .system-tag-popover { bottom:auto; top:calc(100% + 8px); left:0; transform:none; }
 </style>

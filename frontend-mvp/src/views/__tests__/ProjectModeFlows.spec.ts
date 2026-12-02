@@ -206,18 +206,21 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(panel.text()).toContain('仅对项目内新建会话生效，拼接在智能体系统提示词之后；已移入的对话不追加')
   })
 
-  it('侧栏分组顺序为置顶/项目/未分组会话，旧锚点全部保留', async () => {
+  it('侧栏视觉顺序为置顶/最近会话/项目，旧锚点与项目入口全部保留', async () => {
     const { wrapper } = await mountAt('/chat?sidebar=1')
     const heading = wrapper.get('#daily-session-heading')
-    expect(heading.text()).toContain('未分组会话')
+    expect(heading.text()).toContain('最近会话')
     expect(heading.text()).not.toContain('全部会话')
     expect(wrapper.find('[data-testid="all-sessions-group"]').exists()).toBe(true)
     expect(wrapper.find('#all-session-heading').exists()).toBe(true)
     expect(wrapper.find('[data-testid="project-group"]').exists()).toBe(true)
 
+    const pinnedGroup = wrapper.get('[data-testid="pinned-group"]').element
     const projectGroup = wrapper.get('[data-testid="project-group"]').element
     const looseGroup = wrapper.get('[data-testid="all-sessions-group"]').element
-    expect(projectGroup.compareDocumentPosition(looseGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(getComputedStyle(pinnedGroup).order).toBe('1')
+    expect(getComputedStyle(looseGroup).order).toBe('2')
+    expect(getComputedStyle(projectGroup).order).toBe('3')
   })
 
   it('项目卡片「更多」菜单承载重命名与删除，删除弹窗使用权威文案并带动态计数', async () => {
@@ -227,6 +230,7 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     const nameInput = () => renameDialog().get('input[aria-label="项目名称"]')
     const confirmDialog = () => wrapper.get('[role="alertdialog"][aria-label="删除项目确认"]')
 
+    await wrapper.get('[data-testid="project-group"] [aria-label="展开项目"]').trigger('click')
     await wrapper.get('[data-testid="project-menu-trigger-project-a"]').trigger('click')
     const menu = wrapper.get('[data-testid="project-menu-project-a"]')
     expect(menu.text()).toContain('重命名')

@@ -292,10 +292,8 @@ describe('项目资源池：云端资源可以是从知识库导入的文档（B
     expect(panel.text()).not.toContain('来源已失效')
   })
 
-  // F1 链路回归：走真实移动管线，把含同步副本的文件夹移进另一层文件夹——必须被
-  // 同源阻断；随后把当前树整体写回持久化（模拟移动后落盘），被携带的同步副本仍在
-  // 枚举内，项目资源池引用保持有效（从源头杜绝「造二层 → 掉出枚举 → 误判失效」链路）。
-  it('文件夹移入文件夹被阻断后，被携带同步副本的项目引用仍判定有效', async () => {
+  // 非文件移动被阻断后，被携带同步副本的项目引用仍应判定有效。
+  it('文件夹移动被阻断后，被携带同步副本的项目引用仍判定有效', async () => {
     // 在默认树上补一个一层文件夹作为目标，其余保持 seed 不变
     const bases = knowledgeBases() as unknown as SourceKnowledgeBase[]
     const alpha = bases.find(base => base.id === 'kb-alpha')!
@@ -309,7 +307,7 @@ describe('项目资源池：云端资源可以是从知识库导入的文档（B
     await nextTick()
     const [result] = move.executeMove({ targetId: 'alpha-folder-b', policy: 'follow', duplicatePolicy: 'rename' })
     expect(result).toMatchObject({ id: 'alpha-folder', status: 'failed' })
-    expect(result.reason).toContain('本期不支持将文件夹移入文件夹')
+    expect(result.reason).toContain('本期仅支持文件移动')
 
     // 把阻断后的当前树写回持久化：副本仍可枚举，引用不得被误判失效
     localStorage.setItem(KNOWLEDGE_KEY, JSON.stringify(items.value))

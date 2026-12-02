@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 // 以原始文本引入组件源码，用于校验 jsdom 无法求值的样式声明（vite/client 已声明 *?raw）。
 import assetLibrarySource from '@/components/video-generation/assets/AssetLibrary.vue?raw'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import VideoGenerationView from '../VideoGenerationView.vue'
-import { listVideoTasks } from '@/composables/useVideoPrototype'
+import { advancePrototypeVideoQueue, listVideoTasks } from '@/composables/useVideoPrototype'
+import type { VideoTask } from '@/types/video-generation'
 import { getDemoElementReplacementInput } from '@/composables/useElementReplacement'
 import { ElMessage } from 'element-plus'
+
+// 用例断言失败时也卸载组件，避免残留的真实队列 interval 污染后续假计时器用例。
+enableAutoUnmount(afterEach)
 
 // Mock useFontLibrary：测试环境下用 initialFontAssets 作为静态数据源，避免真实 fetch/IndexedDB。
 vi.mock('@/composables/useFontLibrary', async () => {
@@ -35,14 +39,26 @@ vi.mock('@/composables/useFontLibrary', async () => {
   }
 })
 
-async function open(path = '/video-gen/capability-square') {
+async function open(path = '/video-gen/capability-square', options: { legacyAsset?: boolean } = {}) {
+  const legacyAsset = options.legacyAsset ?? true
+  const target = legacyAsset && path === '/video-gen/asset-library' ? `${path}?legacy=1` : path
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/video-gen/:capability', component: VideoGenerationView }] })
-  await router.push(path); await router.isReady()
+  await router.push(target); await router.isReady()
   const wrapper = mount(VideoGenerationView, { global: { plugins: [router] } })
   await flushPromises()
+  if (legacyAsset && target === '/video-gen/asset-library?legacy=1') {
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(0))
+  }
   return { wrapper, router }
 }
 type PrototypeWrapper = Awaited<ReturnType<typeof open>>['wrapper']
+async function waitForAssetCards(wrapper: PrototypeWrapper) {
+  await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(0))
+}
+async function openAssetCard(wrapper: PrototypeWrapper, index = 0) {
+  await wrapper.findAll('[data-testid="asset-card"]')[index]!.trigger('click')
+  await vi.waitFor(() => expect(wrapper.findAll('[data-testid="detail-section-title"]').length).toBeGreaterThan(0))
+}
 
 /** 资产库上传弹窗填满必填项并提交一次，返回弹窗容器（供名称推导类用例复用） */
 async function uploadAssetFile(wrapper: PrototypeWrapper, fileName: string) {
@@ -60,39 +76,128 @@ async function uploadAssetFile(wrapper: PrototypeWrapper, fileName: string) {
   await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '可复用素材')!.trigger('click')
   await tags.get('[data-testid="confirm-tags"]').trigger('click')
   await dialog.get('[data-testid="asset-item-code-field"] input').setValue('PL-JF-2026-1103')
+  await dialog.get('[data-testid="asset-description-field"] textarea').setValue('防水面料细节展示')
   await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
+  await flushPromises()
   return dialog
 }
 
 describe('video prototype complete flow', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
-  it('aligns the content sidebar around 爆款发现、能力广场、素材库 and 资产库', async () => {
+  it('aligns the complete grouped content-center navigation with production', async () => {
     const { wrapper } = await open('/video-gen/douyin-hot-video')
     const navigation = wrapper.get('[aria-label="视频生成菜单"]')
-    expect(navigation.findAll('button').map(button => button.text())).toEqual([
-      '爆款发现',
-      '能力广场',
-      '素材库',
-      '资产库',
+    expect(navigation.findAll('.video-sidebar__label').map(label => label.text())).toEqual([
+      '首页', '内容素材库', '素材库', '资产库', '任务管理', '短视频任务',
+      '平台数据', '内容数据',
+      '爆款发现', '竞品监控',
+      '爆款复刻', '元素替换', '智能混剪', '智能画布', '能力广场',
+      '极速主图', '多角度主图', '商品替换', '商品详情页', '搭配套装',
     ])
-    expect(navigation.findAll('button')[0]?.classes()).toContain('active')
+    expect(navigation.findAll('.video-sidebar__group-title').map(title => title.text())).toEqual(['数据中心', '创意中心', '视频生成', '图片生成'])
+    expect(wrapper.get('[data-testid="video-nav-douyin-hot-video"]').classes()).toContain('active')
+    expect(wrapper.get('[data-testid="video-nav-douyin-hot-video"] .video-sidebar__badge').text()).toBe('开放内测')
     expect(wrapper.get('.list-header h1').text()).toBe('爆款发现')
+    wrapper.unmount()
+  })
+  it('keeps unimplemented production menu entries reachable and supports sidebar collapse', async () => {
+    const { wrapper, router } = await open('/video-gen/smart-create')
+    expect(wrapper.get('[data-testid="video-placeholder-smart-create"] h1').text()).toBe('智能画布')
+    expect(wrapper.get('[data-testid="video-nav-smart-create"]').classes()).toContain('active')
+    await wrapper.get('[aria-label="收起侧边栏"]').trigger('click')
+    expect(wrapper.get('.video-layout').classes()).toContain('video-layout--collapsed')
+    await wrapper.get('[aria-label="展开侧边栏"]').trigger('click')
+    await wrapper.get('[data-testid="video-nav-capability-square"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/video-gen/capability-square')
+    wrapper.unmount()
+  })
+  it('keeps production capability copy and order while retaining local prototype entries', async () => {
+    const { wrapper } = await open()
+    const cards = wrapper.findAll('.capability-card')
+    expect(cards.map(card => card.get('strong').text())).toEqual([
+      '视频分镜',
+      '视频提示词反推',
+      '图片素材',
+      '视频提示词生成',
+      '视频生成',
+      '视频超分',
+      '视频转存',
+      '语音合成',
+      '元素替换',
+      '音视频合成',
+    ])
+    expect(cards.slice(0, 8).every(card => card.get('.capability-card__tag').text() === '在线体验')).toBe(true)
+    expect(cards[8]!.get('.capability-card__tag').text()).toBe('原型演示')
+    expect(cards[9]!.get('.capability-card__tag').text()).toBe('原型演示')
+    wrapper.unmount()
+  })
+  it('creates and completes a local video transfer task from its dedicated URL form', async () => {
+    const { wrapper } = await open('/video-gen/video-transfer?view=config')
+    const config = wrapper.get('[aria-label="视频转存配置"]')
+    await config.get('input[type="url"]').setValue('https://www.douyin.com/video/123456789')
+    await config.get('form').trigger('submit')
+    await flushPromises()
+    expect(listVideoTasks()[0]).toMatchObject({ operator: 'video-transfer', input: { sourceUrl: 'https://www.douyin.com/video/123456789', prototypeDemo: true } })
+    await wrapper.get('.video-processing button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="视频工具处理结果"]').text()).toContain('视频已转存')
+    wrapper.unmount()
+  })
+  it('keeps the selected resolution in a local super-resolution task', async () => {
+    const { wrapper } = await open('/video-gen/video-super-resolution?view=config')
+    const config = wrapper.get('[aria-label="视频超分配置"]')
+    await config.get('input[type="url"]').setValue('https://example.com/demo.mp4')
+    await config.get('select').setValue('4K')
+    await config.get('form').trigger('submit')
+    await flushPromises()
+    expect(listVideoTasks()[0]).toMatchObject({ operator: 'video-super-resolution', input: { sourceUrl: 'https://example.com/demo.mp4', targetResolution: '4K' } })
+    await wrapper.get('.video-processing button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="视频工具处理结果"]').text()).toContain('视频超分完成')
+    expect(wrapper.get('[aria-label="视频工具处理结果"]').text()).toContain('4K')
+    wrapper.unmount()
+  })
+  it('opens the 爆款复刻 prototype with a per-version evaluation entry', async () => {
+    const { wrapper } = await open('/video-gen/viral-replicate')
+    expect(wrapper.get('[data-testid="video-nav-viral-replicate"]').classes()).toContain('active')
+    expect(wrapper.findAll('[data-testid="vr-shot-item"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-testid="vr-version-item"]')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="adoption-review-bar"]').text()).toContain('结果评价')
+    wrapper.unmount()
+  })
+  it('opens the standalone production material library and its query-selected tab', async () => {
+    const { wrapper, router } = await open('/video-gen/material-library?tab=model')
+    expect(wrapper.get('[data-testid="video-nav-material-library"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="asset-library"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('模特库')
+    expect(wrapper.findAll('[role="tab"]').some(tab => tab.text() === '模特库' && tab.attributes('aria-selected') === 'true')).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/video-gen/material-library?tab=model')
     wrapper.unmount()
   })
   it('shows 资产库 title when entering via ?only=shot', async () => {
     const { wrapper } = await open('/video-gen/asset-library?only=shot')
-    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('资产库')
-    expect(wrapper.get('.asset-header').text()).toBe('资产库')
+    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('镜头库')
+    expect(wrapper.get('.asset-header h1').text()).toBe('镜头库')
+    wrapper.unmount()
+  })
+  it('matches the production default shot library without legacy tabs', async () => {
+    const { wrapper } = await open('/video-gen/asset-library', { legacyAsset: false })
+    expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('镜头库')
+    expect(wrapper.get('[data-testid="video-nav-asset-library"]').classes()).toContain('active')
+    expect(wrapper.find('[role="tab"]').exists()).toBe(false)
+    expect(wrapper.find('.asset-grid').exists()).toBe(true)
     wrapper.unmount()
   })
   it('keeps the asset library focused on a single grid view without secondary header and toolbar controls', async () => {
-    const { wrapper } = await open('/video-gen/asset-library')
+    const { wrapper, router } = await open('/video-gen/asset-library')
+    expect(router.currentRoute.value.query.legacy).toBe('1')
     expect(wrapper.find('[data-testid="asset-library"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="asset-library-title"]').text()).toBe('素材库')
-    expect(wrapper.get('.asset-header').text()).toBe('素材库')
+    expect(wrapper.get('.asset-header h1').text()).toBe('素材库')
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('镜头库')
-    expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(true)
+    expect(wrapper.find('.asset-grid').exists()).toBe(true)
     expect(wrapper.find('[data-testid="asset-list"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(4)
     const firstCard = wrapper.get('[data-testid="asset-card"]')
@@ -192,11 +297,14 @@ describe('video prototype complete flow', () => {
     const tags = wrapper.get('[role="dialog"][aria-label="添加标签"]')
     await tags.findAll('[data-testid="tag-option"]').find(item => item.text() === '可复用素材')!.trigger('click')
     await tags.get('[data-testid="confirm-tags"]').trigger('click')
+    await dialog.get('[data-testid="asset-description-field"] textarea').setValue('防水面料细节展示')
     await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
     expect(dialog.get('.form-error').text()).toContain('关联货号')
     await dialog.get('[data-testid="asset-item-code-field"] input').setValue('PL-JF-2026-1103；PL-JF-2026-1104')
     await dialog.get('[data-testid="submit-asset-upload"]').trigger('click')
-    expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-upload"]').exists()).toBe(false))
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]')[0]?.get('.asset-card__body>strong').text()).toBe('waterproof.AVI'))
     const card = wrapper.findAll('[data-testid="asset-card"]')[0]!
     expect(card.get('.asset-card__body>strong').text()).toBe('waterproof.AVI')
     expect(card.findAll('.asset-card__meta .meta-value').map(item => item.text())).toEqual(['PL-JF-2026-1103；PL-JF-2026-1104', '待识别'])
@@ -204,44 +312,50 @@ describe('video prototype complete flow', () => {
     expect(card.find('.asset-card__meta .status-chip').exists()).toBe(false)
     expect(card.get('.asset-card__preview .status-chip').text()).toBe('审核中')
     expect(wrapper.find('[data-testid="review-asset"]').exists()).toBe(false)
-    await card.trigger('click')
+    // 提交后会重新拉取分页；按文件名定位新卡片，避免误开排序后的预置镜头。
+    const uploadedIndex = wrapper.findAll('[data-testid="asset-card"]')
+      .findIndex(item => item.get('.asset-card__body>strong').text() === 'waterproof.AVI')
+    expect(uploadedIndex).toBeGreaterThanOrEqual(0)
+    await openAssetCard(wrapper, uploadedIndex)
     const drawer = wrapper.get('[role="dialog"][aria-label="镜头详情"]')
     expect(drawer.get('h2').text()).toBe('waterproof.AVI')
     expect(drawer.get('h2').attributes('title')).toBe('waterproof.AVI')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
-      '关联内容',
       '基础信息',
       '镜头库属性',
-      '标签',
-      '授权状态',
     ])
-    expect(drawer.get('[data-testid="empty-relations"]').text()).toBe('暂无关联关系')
-    expect(drawer.text()).toContain('镜号')
-    expect(drawer.text()).toContain('待识别')
-    expect(drawer.text()).toContain('授权时长')
-    expect(drawer.text()).toContain('永久有效')
-    expect(drawer.text()).toContain('可见保护期')
-    expect(drawer.text()).toContain('永久可见')
+    expect(drawer.get('[data-testid="relation-field"]').text()).toContain('关联货号')
+    expect(drawer.get('[data-testid="relation-field"]').text()).toContain('PL-JF-2026-1103；PL-JF-2026-1104')
+    const localInfo = drawer.get('details')
+    expect(localInfo.text()).toContain('基础信息')
+    expect(localInfo.text()).toContain('镜头库属性')
+    expect(localInfo.text()).toContain('授权状态')
+    expect(localInfo.text()).toContain('镜号')
+    expect(localInfo.text()).toContain('待识别')
+    expect(localInfo.text()).toContain('授权时长')
+    expect(localInfo.text()).toContain('永久有效')
+    expect(localInfo.text()).toContain('可见保护期')
+    expect(localInfo.text()).toContain('永久可见')
     wrapper.unmount()
   })
   it('derives the asset name from a multi-dot file name without the trailing extension', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await uploadAssetFile(wrapper, 'a.b.c.mp4')
-    expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
-    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('a.b.c.MP4')
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('a.b.c.MP4'))
     wrapper.unmount()
   })
   it('derives the asset name from Chinese characters and inner spaces and truncates it to 50 code points', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await uploadAssetFile(wrapper, '跑鞋 特写 01.MP4')
-    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('跑鞋 特写 01.MP4')
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('跑鞋 特写 01.MP4'))
     await uploadAssetFile(wrapper, `${'镜'.repeat(60)}.mp4`)
-    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe(`${'镜'.repeat(50)}.MP4`)
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe(`${'镜'.repeat(50)}.MP4`))
     wrapper.unmount()
   })
   it('truncates the derived name by Unicode code point so surrogate pairs stay intact', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await uploadAssetFile(wrapper, `${'a'.repeat(49)}😀.mp4`)
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"] .asset-card__body>strong')[0]?.text()).toBe(`${'a'.repeat(49)}😀.MP4`))
     const name = wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text().replace(/\.MP4$/, '')
     expect(name).toBe(`${'a'.repeat(49)}😀`)
     expect(Array.from(name)).toHaveLength(50)
@@ -250,8 +364,7 @@ describe('video prototype complete flow', () => {
   it('falls back to the placeholder name instead of the extension when a dotted file name has no stem', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await uploadAssetFile(wrapper, '..mp4')
-    expect(wrapper.get('[role="status"]').text()).toContain('已进入审核队列')
-    expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('未命名素材.MP4')
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="asset-card"] .asset-card__body>strong').text()).toBe('未命名素材.MP4'))
     expect(wrapper.html()).not.toContain('.mp4.MP4')
     wrapper.unmount()
   })
@@ -259,20 +372,22 @@ describe('video prototype complete flow', () => {
     const { wrapper } = await open('/video-gen/asset-library')
     const cardsBefore = wrapper.findAll('[data-testid="asset-card"]').length
     const dialog = await uploadAssetFile(wrapper, '.mp4')
-    expect(dialog.get('.form-error').text()).toBe('文件名无法生成素材名称，请重命名后上传')
+    expect(dialog.get('.form-error').text()).toBe('.mp4：文件名无法生成素材名称，请重命名后上传')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="asset-card"]').length).toBe(cardsBefore)
     expect(wrapper.html()).not.toContain('.mp4.MP4')
     wrapper.unmount()
   })
-  it('omits the duration entry and its divider when an asset has no duration', async () => {
+  it('keeps image cards readable when dimensions are unavailable', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('图片库'))!.trigger('click')
+    await waitForAssetCards(wrapper)
     const card = wrapper.get('[data-testid="asset-card"]')
     expect(card.findAll('.asset-card__meta .meta-item')).toHaveLength(1)
     expect(card.get('.asset-card__meta .meta-label').text()).toBe('货号')
     expect(card.get('.asset-card__meta .meta-item').classes()).toContain('meta-item--lead')
-    expect(card.findAll('.asset-card__meta .meta-divider')).toHaveLength(0)
+    expect(card.findAll('.asset-card__meta .meta-divider')).toHaveLength(1)
+    expect(card.get('.meta-resolution').text()).toMatch(/^\d+×\d+|—$/)
     expect(card.text()).not.toContain('时长')
     expect(card.text()).not.toContain('3.6 MB')
     wrapper.unmount()
@@ -368,13 +483,14 @@ describe('video prototype complete flow', () => {
     ])
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('字体库'))!.trigger('click')
     expect(wrapper.find('[data-testid="font-grid"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="asset-grid"]').exists()).toBe(false)
+    expect(wrapper.find('.asset-grid').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="asset-card"]')).toHaveLength(0)
     // 字体由原内容中心维护，本页只读：既没有上传入口，也不得复用镜头卡的 .meta-label 结构
     expect(wrapper.find('[data-testid="open-asset-upload"]').exists()).toBe(false)
     expect(wrapper.findAll('.meta-label')).toHaveLength(0)
     expect(wrapper.findAll('[data-testid="font-card"]')).toHaveLength(6)
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('镜头库'))!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="asset-card"]').length).toBeGreaterThan(0))
     expect(wrapper.get('[data-testid="asset-card"] .asset-card__meta .meta-label').text()).toBe('货号')
     wrapper.unmount()
   })
@@ -426,7 +542,8 @@ describe('video prototype complete flow', () => {
   it('keeps video detail fields aligned with the latest asset prototype and labels every information source', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('视频库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    await waitForAssetCards(wrapper)
+    await openAssetCard(wrapper)
     const drawer = wrapper.get('[role="dialog"][aria-label="视频详情"]')
     expect(drawer.find('[data-testid="detail-preview"]').exists()).toBe(true)
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
@@ -454,34 +571,23 @@ describe('video prototype complete flow', () => {
   })
   it('shows the complete reference detail structure and fields for a mirror asset', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
-    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    await openAssetCard(wrapper)
     const drawer = wrapper.get('[role="dialog"][aria-label="镜头详情"]')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
-      '关联内容',
       '基础信息',
       '镜头库属性',
-      '标签',
-      '授权状态',
     ])
-    expect(drawer.findAll('[data-testid="relation-field"]').map(item => item.get('[data-testid="field-label"]').text())).toEqual([
-      '所属脚本',
-      '引用素材',
-    ])
-    const labels = drawer.findAll('[data-testid="detail-field"]').map(item => item.get('[data-testid="field-label"]').text())
-    expect(labels).toEqual([
-      '内容类型', '归属库', '归属文件夹', '审核状态', '格式 / 大小', '时长', '关联货号', '创建人',
-      '镜号', '实际时长', '景别', '运镜', '画面描述', '实现方式',
-      '口播文案（说话人·分段时间轴）', '字幕文案（画面内嵌）', '音效（AI 识别）', 'BGM（AI 识别）',
-      '生成提示词', '可复用标记', '状态', '授权来源',
-    ])
-    expect(drawer.text()).toContain('00:00–00:03')
-    expect(drawer.text()).toContain('防水 10000mm')
+    expect(drawer.get('[data-testid="asset-lens-attrs"]').text()).toContain('景别')
+    expect(drawer.get('[data-testid="asset-lens-attrs"]').text()).toContain('画面描述')
+    expect(drawer.get('details summary').text()).toBe('更多本地信息')
+    expect(drawer.get('details').text()).toContain('授权状态')
     wrapper.unmount()
   })
   it('uses the shared complete detail structure for scripts and live clips', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('脚本库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    await waitForAssetCards(wrapper)
+    await openAssetCard(wrapper)
     let drawer = wrapper.get('[role="dialog"][aria-label="脚本详情"]')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
       '关联内容', '基础信息', '脚本库属性', '标签', '授权状态',
@@ -495,7 +601,8 @@ describe('video prototype complete flow', () => {
 
     await drawer.get('button[aria-label="关闭详情"]').trigger('click')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('直播切片库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    await waitForAssetCards(wrapper)
+    await openAssetCard(wrapper)
     drawer = wrapper.get('[role="dialog"][aria-label="直播切片详情"]')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
       '关联内容', '基础信息', '直播切片库属性', '标签', '授权状态',
@@ -509,7 +616,8 @@ describe('video prototype complete flow', () => {
   it('shows AIGC provenance and complete image fields for image details', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('图片库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-card"]')[0]!.trigger('click')
+    await waitForAssetCards(wrapper)
+    await openAssetCard(wrapper)
     const drawer = wrapper.get('[role="dialog"][aria-label="图片详情"]')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())).toEqual([
       '生成来源', '关联内容', '基础信息', '图片库属性', '标签', '授权状态',
@@ -525,7 +633,8 @@ describe('video prototype complete flow', () => {
   it('shows the generation source section only for an AIGC video', async () => {
     const { wrapper } = await open('/video-gen/asset-library')
     await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('视频库'))!.trigger('click')
-    await wrapper.findAll('[data-testid="asset-card"]')[3]!.trigger('click')
+    await waitForAssetCards(wrapper)
+    await openAssetCard(wrapper, 3)
     const drawer = wrapper.get('[role="dialog"][aria-label="视频详情"]')
     expect(drawer.findAll('[data-testid="detail-section-title"]').map(item => item.text())[0]).toBe('生成来源')
     const generationField = drawer.find('[data-testid="generation-field"]')
@@ -629,6 +738,7 @@ describe('video prototype complete flow', () => {
     const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=element-complete')
     expect(wrapper.get('.video-breadcrumb').text()).toContain('城市模特替换')
     expect(wrapper.get('.video-breadcrumb .video-status').text()).toBe('已完成')
+    expect(wrapper.get('.video-breadcrumb').text()).not.toContain('能力广场')
     expect(wrapper.find('[data-testid="element-result-header"]').exists()).toBe(false)
     const elementCrumb = wrapper.findAll('.video-breadcrumb button').find(button => button.text() === '元素替换')!
     await elementCrumb.trigger('click'); await flushPromises()
@@ -663,7 +773,8 @@ describe('video prototype complete flow', () => {
     expect(wrapper.text()).not.toContain('查看演示结果')
     expect(wrapper.text()).not.toContain('重新查询')
     expect(fetchMock).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(3000); await flushPromises()
+    // 队列按真实 startedAt + 3000ms 结算，提交瞬间到首个定时 tick 之间仍有微小时差。
+    await vi.advanceTimersByTimeAsync(3100); await flushPromises()
     const task = listVideoTasks()[0]!
     expect(task.status).toBe('completed')
     expect(task.input.resultUsesOriginal).toBe(true)
@@ -671,12 +782,131 @@ describe('video prototype complete flow', () => {
     expect(task.input.prototypeDemo).toBe(true)
     const elementCrumb = wrapper.findAll('.video-breadcrumb button').find(button => button.text() === '元素替换')!
     await elementCrumb.trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ from: 'capability-square', mode: 'single' })
     await wrapper.get('button[aria-label="复制模特替换"]').trigger('click'); await flushPromises()
     expect(router.currentRoute.value.query.view).toBe('config')
     expect(router.currentRoute.value.query.copyFrom).toBe(task.id)
     expect(wrapper.findComponent({ name: 'ElementReplacementConfig' }).props('initialData').groups).toHaveLength(2)
     wrapper.unmount()
     vi.useRealTimers()
+  })
+  it('re-edits a finished element replacement as a new version and keeps the original', async () => {
+    vi.useFakeTimers()
+    const demo = getDemoElementReplacementInput()
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([{ id: 'v1', operator: 'element-replace', name: '模特替换', status: 'completed', createdAt: '2026-10-21T10:00:00.000Z', startedAt: '2026-10-21T10:00:00.000Z', input: { ...demo, prototypeDemo: true, resultUsesOriginal: true } }]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=v1')
+    expect(wrapper.get('[data-testid="replacement-version-count"]').text()).toBe('1/1')
+    expect(wrapper.get('[data-testid="result-version-badge"]').text()).toBe('V1')
+    expect(wrapper.get('.video-breadcrumb strong').text()).toBe('模特替换 V1')
+    await wrapper.get('[data-testid="replacement-result-retry"]').trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'config', retryFrom: 'v1' })
+    expect(router.currentRoute.value.query.copyFrom).toBeUndefined()
+    expect(wrapper.find('[data-testid="retry-version-tag"]').exists()).toBe(false)
+    expect(wrapper.get('.video-breadcrumb strong').text()).toBe('模特替换 V2')
+    expect(wrapper.findComponent({ name: 'ElementReplacementConfig' }).props('initialData').groups).toHaveLength(2)
+    expect((wrapper.get('input[aria-label="任务名称"]').element as HTMLInputElement).value).toBe('模特替换')
+    expect(wrapper.find('[data-testid="retry-banner"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="generate-replacement"]').text()).toBe('生成新版本')
+    wrapper.findComponent({ name: 'ElementReplacementConfig' }).vm.$emit('submit', { ...demo, preservePrompt: '调整后的保持要求' }, '模特替换'); await flushPromises()
+    const stored = listVideoTasks()
+    const created = stored.find(item => item.version === 2)!
+    expect(created).toMatchObject({ name: '模特替换', versionGroup: 'v1' })
+    expect(['queued', 'processing']).toContain(created.status)
+    expect(created.input.preservePrompt).toBe('调整后的保持要求')
+    expect(stored).toHaveLength(2)
+    const original = stored.find(item => item.id === 'v1')!
+    expect(original).toMatchObject({ status: 'completed' })
+    expect(original.versionGroup).toBeUndefined()
+    expect(original.version).toBeUndefined()
+    expect(original.input.preservePrompt).toBe(demo.preservePrompt)
+    await vi.advanceTimersByTimeAsync(3100); await flushPromises()
+    expect(wrapper.get('[data-testid="replacement-version-count"]').text()).toBe('1/2')
+    expect(wrapper.get('[data-testid="result-version-badge"]').text()).toBe('V2')
+    await wrapper.get('[data-version="V1"] .replacement-version__main').trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'result', id: 'v1' })
+    expect(router.currentRoute.value.query.retryFrom).toBeUndefined()
+    expect(wrapper.get('[data-testid="replacement-version-count"]').text()).toBe('2/2')
+    expect(wrapper.get('[data-testid="result-version-badge"]').text()).toBe('V1')
+    await router.push('/video-gen/element-replace'); await flushPromises()
+    expect(wrapper.findAll('[data-testid="task-version-count"]').map(node => node.text())).toEqual(['2 个版本'])
+    expect(wrapper.findAll('[data-testid="element-replace-card-name"] strong').map(node => node.text())).toEqual(['模特替换 V2'])
+    vi.useRealTimers()
+  })
+  it('opens the remaining version after deleting the currently previewed retry version', async () => {
+    const demo = getDemoElementReplacementInput()
+    const v1: VideoTask = { id: 'v1', operator: 'element-replace', name: '模特替换', status: 'completed', createdAt: '2026-10-21T10:00:00Z', input: { ...demo, prototypeDemo: true, resultUsesOriginal: true } }
+    const v2: VideoTask = { ...v1, id: 'v2', versionGroup: 'v1', version: 2 }
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([v1, v2]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=v2')
+    await wrapper.get('[data-version="V2"] [data-testid="replacement-version-more"]').trigger('click')
+    await wrapper.get('[data-version="V2"] [data-testid="replacement-version-menu"] .danger').trigger('click')
+    await wrapper.get('[data-version="V2"] [data-testid="replacement-version-confirm-delete"]').trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'result', id: 'v1' })
+    expect(wrapper.get('[data-testid="result-version-badge"]').text()).toBe('V1')
+    expect(wrapper.get('[data-testid="replacement-version-count"]').text()).toBe('1/1')
+    expect(listVideoTasks().map(item => item.id)).toEqual(['v1'])
+    wrapper.unmount()
+  })
+  it('automatically opens a queued retry version after the earlier queue task completes', async () => {
+    vi.useFakeTimers()
+    const demo = getDemoElementReplacementInput()
+    const now = new Date().toISOString()
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([
+      { id: 'busy', operator: 'element-replace', name: '先行任务', status: 'processing', createdAt: now, startedAt: now, input: { ...demo, prototypeDemo: true }, prototypeQueue: { order: 1, queuedAt: now, durationMs: 10000 } },
+      { id: 'v1', operator: 'element-replace', name: '模特替换', status: 'completed', createdAt: now, startedAt: now, input: { ...demo, prototypeDemo: true, resultUsesOriginal: true } },
+    ]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=v1')
+    await wrapper.get('[data-testid="replacement-result-retry"]').trigger('click'); await flushPromises()
+    wrapper.findComponent({ name: 'ElementReplacementConfig' }).vm.$emit('submit', { ...demo }, '模特替换'); await flushPromises()
+    const created = listVideoTasks().find(item => item.version === 2)!
+    expect(created.status).toBe('queued')
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'processing', id: created.id })
+    advancePrototypeVideoQueue(Date.now() + 13000); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'result', id: created.id })
+    expect(wrapper.get('[data-testid="result-version-badge"]').text()).toBe('V2')
+    wrapper.unmount()
+  })
+  it('does not pull a retry result open after the user returns to the task list', async () => {
+    vi.useFakeTimers()
+    const demo = getDemoElementReplacementInput()
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([{ id: 'v1', operator: 'element-replace', name: '模特替换', status: 'completed', createdAt: '2026-10-21T10:00:00Z', input: { ...demo, prototypeDemo: true, resultUsesOriginal: true } }]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=v1')
+    await wrapper.get('[data-testid="replacement-result-retry"]').trigger('click'); await flushPromises()
+    wrapper.findComponent({ name: 'ElementReplacementConfig' }).vm.$emit('submit', { ...demo }, '模特替换'); await flushPromises()
+    const created = listVideoTasks().find(item => item.version === 2)!
+    await router.push('/video-gen/element-replace'); await flushPromises()
+    advancePrototypeVideoQueue(Date.now() + 3000); await flushPromises()
+    expect(router.currentRoute.value.query.view).toBeUndefined()
+    expect(router.currentRoute.value.query.id).toBeUndefined()
+    expect(listVideoTasks().find(item => item.id === created.id)?.status).toBe('completed')
+    wrapper.unmount()
+  })
+  it('shows the failure state when a retry version fails instead of opening a result', async () => {
+    vi.useFakeTimers()
+    const demo = getDemoElementReplacementInput()
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([{ id: 'v1', operator: 'element-replace', name: '模特替换', status: 'completed', createdAt: '2026-10-21T10:00:00Z', input: { ...demo, prototypeDemo: true, resultUsesOriginal: true } }]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=v1')
+    await wrapper.get('[data-testid="replacement-result-retry"]').trigger('click'); await flushPromises()
+    wrapper.findComponent({ name: 'ElementReplacementConfig' }).vm.$emit('submit', { ...demo }, '模特替换'); await flushPromises()
+    const created = listVideoTasks().find(item => item.version === 2)!
+    const failed = { ...created, status: 'failed', remoteJob: { id: 'request-failed', status: 'failed', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), error: { code: 'Generation.Failed', message: '视频服务返回失败原因' } } }
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([failed, ...listVideoTasks().filter(item => item.id !== created.id)]))
+    window.dispatchEvent(new Event('tianma:video-tasks-changed')); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'status', id: created.id })
+    expect(wrapper.text()).toContain('视频服务返回失败原因')
+    wrapper.unmount()
+  })
+  it('offers edit retry on a failed element replacement without inventing a result', async () => {
+    localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([{ id: 'failed-real', operator: 'element-replace', name: '真实失败任务', status: 'failed', createdAt: '2026-10-26T00:00:00Z', input: { ...getDemoElementReplacementInput(), prototypeDemo: false }, remoteJob: { id: 'request-failed-real', status: 'failed', createdAt: '2026-10-26T00:00:00Z', updatedAt: '2026-10-26T00:00:00Z', error: { code: 'Content.Invalid', message: '参考素材不可读取' } } }]))
+    const { wrapper, router } = await open('/video-gen/element-replace?view=result&id=failed-real')
+    expect(wrapper.findComponent({ name: 'ElementReplacementResult' }).exists()).toBe(false)
+    const retry = wrapper.get('[data-testid="replacement-retry"]')
+    expect(retry.text()).toContain('编辑重试')
+    await retry.trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'config', retryFrom: 'failed-real' })
+    expect(wrapper.findComponent({ name: 'ElementReplacementConfig' }).props('retryErrorCode')).toBe('Content.Invalid')
+    expect((wrapper.get('input[aria-label="任务名称"]').element as HTMLInputElement).value).toBe('真实失败任务')
+    wrapper.unmount()
   })
   it('keeps a historical provider failure without inventing a result', async () => {
     localStorage.setItem('tianma-video-prototype-v1', JSON.stringify([{ id: 'failed-real', operator: 'element-replace', name: '真实失败任务', status: 'failed', createdAt: '2026-10-26T00:00:00Z', input: { ...getDemoElementReplacementInput(), prototypeDemo: false }, remoteJob: { id: 'request-failed-real', status: 'failed', providerTaskId: 'task-failed-real', createdAt: '2026-10-26T00:00:00Z', updatedAt: '2026-10-26T00:00:00Z', error: { code: 'Content.Invalid', message: '参考素材不可读取' } } }]))

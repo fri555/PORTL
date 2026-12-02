@@ -113,6 +113,18 @@ describe('current system portal directory', () => {
     wrapper.unmount()
   })
 
+  it('collapses and reopens the shared workbench sidebar', async () => {
+    const wrapper = mount(SystemPortalsView)
+    await wrapper.get('[aria-label="收起侧边栏"]').trigger('click')
+    expect(wrapper.find('.workbench-sidebar').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="system-portal-card"]')).toHaveLength(11)
+
+    window.dispatchEvent(new Event('tianma:toggle-sidebar'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.workbench-sidebar').text()).toContain('系统入口')
+    wrapper.unmount()
+  })
+
   it('makes every portal card keyboard focusable so its hover action is also discoverable without a mouse', () => {
     const wrapper = mount(SystemPortalsView)
     const cards = wrapper.findAll('[data-testid="system-portal-card"]')

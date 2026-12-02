@@ -34,4 +34,15 @@ describe('knowledge shell sidebar', () => {
     await wrapper.get('button[aria-label="关闭知识侧栏"]').trigger('click')
     expect(wrapper.get('[data-testid="knowledge-sidebar"]').classes()).not.toContain('knowledge-sidebar--open')
   })
+  it('keeps search and sidebar controls in the top toolbar instead of duplicating them inside the sidebar', async () => {
+    const wrapper = await page(1280)
+    expect(wrapper.find('button[aria-label="搜索知识库"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="展开侧栏"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="knowledge-sidebar"]').find('button[aria-label="搜索"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-sidebar"]').find('button[aria-label="折叠侧栏"]').exists()).toBe(false)
+
+    await wrapper.get('button[aria-label="搜索知识库"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="搜索知识树"]').exists()).toBe(true)
+  })
 })

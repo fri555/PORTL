@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Copy, FileSearch, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { toChineseFailureReason } from '@/utils/taskFailure'
+import TaskIdCopy from './TaskIdCopy.vue'
 import {
   buildFashionAssetRequest,
   createDefaultDouyinQueryForm,
@@ -23,6 +25,8 @@ interface LocalQuery {
   query: FashionAssetRequest | Record<string, unknown>
 }
 const STORAGE_KEY = 'tianma-douyin-prototype-v1'
+const DEMO_SEED_KEY = 'tianma-douyin-demo-seed-v2'
+const DEMO_SEED_VERSION = 2
 const routes: Array<{
   id: DouyinRecallRoute
   name: string
@@ -63,40 +67,203 @@ const tabs = [
   { value: 'SUCCEEDED', label: '已完成' },
   { value: 'FAILED', label: '已失败' },
 ]
+function parseLocalQuery(item: unknown): LocalQuery | null {
+  if (!item || typeof item !== 'object') return null
+  const value = item as Record<string, unknown>
+  if (
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    !['saved', 'QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'].includes(String(value.status)) ||
+    !value.form ||
+    typeof value.form !== 'object' ||
+    !value.query ||
+    typeof value.query !== 'object'
+  )
+    return null
+  return {
+    id: value.id as string,
+    name: value.name as string,
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : new Date().toISOString(),
+    status: value.status as LocalQueryStatus,
+    ...(typeof value.failureReason === 'string' ? { failureReason: value.failureReason } : {}),
+    form: normalizeDouyinQueryForm(value.form),
+    query: value.query as Record<string, unknown>,
+  }
+}
 function readTasks(): LocalQuery[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
-    if (!Array.isArray(data)) return []
-    return data.flatMap((item): LocalQuery[] => {
-      if (
-        !item ||
-        typeof item !== 'object' ||
-        typeof item.id !== 'string' ||
-        typeof item.name !== 'string' ||
-        !['saved', 'QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'].includes(String(item.status)) ||
-        !item.form ||
-        typeof item.form !== 'object' ||
-        !item.query ||
-        typeof item.query !== 'object'
-      )
-        return []
-      return [
-        {
-          id: item.id,
-          name: item.name,
-          createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
-          status: item.status as LocalQueryStatus,
-          ...(typeof item.failureReason === 'string' ? { failureReason: item.failureReason } : {}),
-          form: normalizeDouyinQueryForm(item.form),
-          query: item.query as Record<string, unknown>,
-        },
-      ]
-    })
+    return Array.isArray(data) ? data.flatMap((item) => parseLocalQuery(item) ?? []) : []
   } catch {
     return []
   }
 }
+function createDemoQuery(
+  id: string,
+  name: string,
+  status: LocalQueryStatus,
+  createdAt: string,
+  overrides: Partial<DouyinQueryForm>,
+  failureReason?: string,
+): LocalQuery {
+  const form = normalizeDouyinQueryForm({ ...createDefaultDouyinQueryForm(), ...overrides })
+  return {
+    id,
+    name,
+    status,
+    createdAt,
+    ...(failureReason ? { failureReason } : {}),
+    form,
+    query: buildFashionAssetRequest(form, { text: form.text, image: form.image }),
+  }
+}
+const demoQueries: LocalQuery[] = [
+  createDemoQuery(
+    'demo-down-jacket-saved',
+    '羽绒服·轻暖通勤爆款查询',
+    'saved',
+    '2026-11-28T09:30:00.000Z',
+    {
+      text: '90白鸭绒轻薄羽绒服，通勤保暖，轻量不臃肿',
+      productNumber: 'DJ20261128',
+      publishedWithinDays: '30',
+      minVvAll: '10000',
+      useRanking: true,
+    },
+  ),
+  createDemoQuery(
+    'demo-down-jacket-queued',
+    '羽绒服·女士长款竞品召回',
+    'QUEUED',
+    '2026-11-28T10:10:00.000Z',
+    {
+      text: '女士长款羽绒服，防风收腰，冬季日常穿搭',
+      strategyMode: 'custom',
+      recallRoutes: ['competitor_product_selling_point', 'leaf_category_high_engagement'],
+      competitorBrands: '波司登，雪中飞',
+      excludeTargetBrand: true,
+      metricWindowDays: '7',
+      minPeriodVvAll: '5000',
+    },
+  ),
+  createDemoQuery(
+    'demo-hiking-shoes-running',
+    '徒步鞋·户外防滑素材召回',
+    'RUNNING',
+    '2026-11-28T11:20:00.000Z',
+    {
+      text: '中帮徒步鞋，防水防滑，耐磨大底，适合山地徒步',
+      productNumber: 'HK-6088',
+      strategyMode: 'custom',
+      recallRoutes: ['author_normalized_creative_breakout', 'recent_high_exposure'],
+      authorScope: 'institution_certified',
+      metricWindowDays: '14',
+      minPeriodVvAll: '8000',
+      minFinishRate: '25',
+    },
+  ),
+  createDemoQuery(
+    'demo-hoodie-succeeded',
+    '卫衣·落肩宽松高转化查询',
+    'SUCCEEDED',
+    '2026-11-27T15:40:00.000Z',
+    {
+      text: '重磅落肩卫衣，纯棉宽松，街头休闲基础款',
+      competitorBrands: '优衣库，太平鸟',
+      isAiGenerated: 'no',
+      minVvAll: '20000',
+      minAnchorCtr: '3',
+      minPlay5sRate: '35',
+      limit: '12',
+    },
+  ),
+  createDemoQuery(
+    'demo-down-jacket-failed',
+    '羽绒服·户外机能竞品查询',
+    'FAILED',
+    '2026-11-27T13:05:00.000Z',
+    {
+      text: '户外机能羽绒服，防风拒水，适合低温露营',
+      strategyMode: 'custom',
+      recallRoutes: ['competitor_product_selling_point'],
+      publishedWithinDays: '14',
+      liveTrafficOnly: true,
+    },
+    '演示失败：召回服务连接超时，可复用查询条件重试',
+  ),
+  createDemoQuery(
+    'demo-hiking-shoes-saved',
+    '徒步鞋·城市轻户外选题收藏',
+    'saved',
+    '2026-11-26T16:50:00.000Z',
+    {
+      text: '轻量城市徒步鞋，透气缓震，适合周末短途出行',
+      productNumber: 'HK-3102',
+      publishedWithinDays: '60',
+      minVvAll: '5000',
+      minLikeCntAll: '300',
+      limit: '10',
+    },
+  ),
+]
+interface DemoSeedState {
+  version: number
+  items: LocalQuery[]
+  deletedIds: string[]
+}
+function readDemoSeedState(): DemoSeedState {
+  const raw = localStorage.getItem(DEMO_SEED_KEY)
+  // Existing prototype users keep their current list; fresh visitors receive the demo catalog.
+  if (raw === null && localStorage.getItem(STORAGE_KEY) !== null)
+    return { version: DEMO_SEED_VERSION, items: [], deletedIds: [] }
+
+  let state: DemoSeedState = { version: 0, items: [], deletedIds: [] }
+  if (raw !== null) {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') {
+        const value = parsed as Record<string, unknown>
+        state = {
+          version: typeof value.version === 'number' ? value.version : 0,
+          items: Array.isArray(value.items)
+            ? value.items.flatMap((item) => parseLocalQuery(item) ?? [])
+            : [],
+          deletedIds: Array.isArray(value.deletedIds)
+            ? [...new Set(value.deletedIds.filter((id): id is string => typeof id === 'string'))]
+            : [],
+        }
+      }
+    } catch {
+      // A malformed seed is rebuilt without touching user-created queries.
+    }
+  }
+
+  const knownIds = new Set([...state.items.map((item) => item.id), ...state.deletedIds])
+  const additions = demoQueries.filter((item) => !knownIds.has(item.id))
+  const next = {
+    version: DEMO_SEED_VERSION,
+    items: [...state.items, ...additions],
+    deletedIds: state.deletedIds,
+  }
+  if (raw === null || additions.length || state.version !== DEMO_SEED_VERSION) {
+    try {
+      localStorage.setItem(DEMO_SEED_KEY, JSON.stringify(next))
+    } catch {
+      // The in-memory demo remains viewable when storage is unavailable.
+    }
+  }
+  return next
+}
 const tasks = ref(readTasks())
+const demoSeed = ref(readDemoSeedState())
+const allTasks = computed(() => {
+  const userIds = new Set(tasks.value.map((task) => task.id))
+  const deletedIds = new Set(demoSeed.value.deletedIds)
+  return [
+    ...tasks.value,
+    ...demoSeed.value.items.filter((task) => !userIds.has(task.id) && !deletedIds.has(task.id)),
+  ]
+})
 const mode = ref<'list' | 'create' | 'view'>('list')
 const step = ref(1)
 const form = ref<DouyinQueryForm>(createDefaultDouyinQueryForm())
@@ -112,7 +279,7 @@ const deleting = ref('')
 const currentTask = ref<LocalQuery | null>(null)
 const readonly = computed(() => mode.value === 'view')
 const filteredTasks = computed(() =>
-  tasks.value.filter(
+  allTasks.value.filter(
     (task) =>
       (!statusFilter.value || task.status === statusFilter.value) &&
       task.name.toLowerCase().includes(keyword.value.trim().toLowerCase()),
@@ -131,7 +298,9 @@ function clearSearch() {
   applySearch()
 }
 function statusCount(value: string) {
-  return value ? tasks.value.filter((task) => task.status === value).length : tasks.value.length
+  return value
+    ? allTasks.value.filter((task) => task.status === value).length
+    : allTasks.value.length
 }
 watch(
   () => form.value.strategyMode,
@@ -266,9 +435,20 @@ function lookupProduct() {
 }
 function confirmDelete() {
   const updated = tasks.value.filter((task) => task.id !== deleting.value)
+  const isDemo = demoSeed.value.items.some((task) => task.id === deleting.value)
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-    tasks.value = updated
+    if (isDemo) {
+      const next = {
+        ...demoSeed.value,
+        deletedIds: [...new Set([...demoSeed.value.deletedIds, deleting.value])],
+      }
+      localStorage.setItem(DEMO_SEED_KEY, JSON.stringify(next))
+      demoSeed.value = next
+    }
+    if (updated.length !== tasks.value.length) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
+      tasks.value = updated
+    }
     deleting.value = ''
     page.value = Math.min(page.value, pageCount.value)
   } catch {
@@ -386,9 +566,9 @@ const summary = computed(() => {
       </div>
       <div v-if="!visibleTasks.length" class="empty-state">
         <FileSearch :size="48" :stroke-width="1" /><strong>{{
-          tasks.length ? '暂无数据' : '暂无爆款发现任务'
+          allTasks.length ? '暂无数据' : '暂无爆款发现任务'
         }}</strong>
-        <p v-if="!tasks.length">请点击「新建」按钮开始创建第一个任务</p>
+        <p v-if="!allTasks.length">请点击「新建」按钮开始创建第一个任务</p>
       </div>
       <div v-else class="task-list">
         <article
@@ -411,9 +591,9 @@ const summary = computed(() => {
               ><small
                 >{{ task.status === 'saved' ? '已保存查询' : tabs.find((tab) => tab.value === task.status)?.label }} · 原型演示 ·
                 {{ new Date(task.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</small
-              ><small v-if="task.status === 'FAILED'" class="task-failure" data-testid="douyin-failure-reason">{{ task.failureReason || '未返回具体失败原因' }}</small></span
+              ><small v-if="task.status === 'FAILED'" class="task-failure" data-testid="douyin-failure-reason">{{ toChineseFailureReason(task.failureReason) }}</small></span
             ></button
-          ><button
+          ><TaskIdCopy :id="task.id" /><button
             type="button"
             class="icon-button"
             title="复用查询"
@@ -1021,6 +1201,9 @@ const summary = computed(() => {
 }
 .task-main .task-failure {
   color: #dc3d36;
+}
+.douyin-page .task-card > .task-id-copy {
+  max-width: 180px;
 }
 .douyin-page .icon-button {
   width: 28px;

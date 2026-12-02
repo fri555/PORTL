@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import {
   AlertCircle,
   ArrowUp,
-  BookmarkPlus,
-  CalendarPlus,
-  CalendarSearch,
-  ClipboardCheck,
-  Database,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   Download,
-  ExternalLink,
+  Feather,
   FileText,
   Globe2,
-  MessageSquareText,
-  PackageSearch,
   Plus,
   Search,
   X,
@@ -26,18 +23,14 @@ import type { Agent } from '@/types/agent'
 import { AGENT_CATEGORY_META } from '@/types/agent'
 import { expertAgents as marketAgents } from '@/utils/expertPrototypeStore'
 import QuickPromptPanel from './QuickPromptPanel.vue'
+import CaseCard from './CaseCard.vue'
+import CaseTemplateDialogs from './CaseTemplateDialogs.vue'
+import { defaultDailyQuickPrompts, type DailyQuickPrompt, type QuickPromptGroup } from '@/utils/dailyQuickPromptStore'
+import { getDailyCases, incrementCaseClone, prototypeCases, type PrototypeCase } from '@/utils/casePrototypeStore'
 import ApprovalModeControl, { type ApprovalMode } from './ApprovalModeControl.vue'
 import { setPendingHomeAttachments, type HomeAttachmentMeta } from '@/composables/useHomeAttachments'
 import { readAllowedFormats } from '@/utils/uploadFormats'
 import type { PrototypeChatMode } from '@/utils/prototypeChatStore'
-
-
-interface UserQuickPrompt {
-  id: string
-  scope: string
-  title: string
-  content: string
-}
 
 const props = defineProps<{ initialAgentId?: string; initialPrompt?: string; initialMode?: string; initialApprovalMode?: ApprovalMode }>()
 const emit = defineEmits<{
@@ -75,8 +68,14 @@ const approvalMode = ref<ApprovalMode>(
 const selectedExpert = ref<Agent | null>(null)
 const selectedDepartment = ref('全部')
 const expertQuery = ref('')
-const userQuickPrompts = ref<UserQuickPrompt[]>([])
 const input = ref<HTMLTextAreaElement | null>(null)
+function resizeComposerInput() {
+  const field = input.value
+  if (!field) return
+  field.style.height = 'auto'
+  field.style.height = `${Math.min(field.scrollHeight, 160)}px`
+}
+watch(prompt, () => { void nextTick(resizeComposerInput) }, { flush: 'post' })
 
 // ── 首页对话附件：图片发送前预览 ──
 const attachments = ref<HomeAttachmentMeta[]>([])
@@ -159,9 +158,17 @@ function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (lightbox.value) lightbox.value = null
 }
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('resize', updateCaseNav)
+  void nextTick(() => {
+    resizeComposerInput()
+    updateCaseNav()
+  })
+})
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('resize', updateCaseNav)
   if (hintTimer) clearTimeout(hintTimer)
 })
 
@@ -172,6 +179,7 @@ watch(
       (item) => item.id === props.initialAgentId && isExpertAvailable(item),
     )
     if (!agent) return
+    selectedExpert.value = agent
     if (props.initialPrompt) prompt.value = props.initialPrompt
     emit('expert-selected', agent.id)
   },
@@ -182,53 +190,97 @@ watch(approvalMode, (mode) => {
   localStorage.setItem('expert_approval_mode_snapshot', mode)
 })
 
-const dailyPrompts = [
-  {
-    id: 'chat-summary',
-    title: '聊天消息总结',
-    text: '通过钉钉DWS功能，帮我总结昨日和今日钉钉聊天消息内容，输出一份可视化报告',
-    icon: MessageSquareText,
-    badge: '自定义',
-  },
-  {
-    id: 'message',
-    title: '发消息',
-    text: '给「花名」发条钉钉消息：「内容」（拼音模糊搜索）',
-    icon: MessageSquareText,
-  },
-  {
-    id: 'todo',
-    title: '建待办',
-    text: '给我建个钉钉待办：「标题」「内容」「执行人」，「时间」前完成（拼音模糊搜索）',
-    icon: ClipboardCheck,
-  },
-  {
-    id: 'calendar-create',
-    title: '建日程',
-    text: '跟「人员」约钉钉会议日程：「园区」空会议室，「时间时长」开「主题」会（拼音模糊搜索）',
-    icon: CalendarPlus,
-  },
-  { id: 'calendar-search', title: '查日程', text: '查下我今天的钉钉日程', icon: CalendarSearch },
-  {
-    id: 'knowledge',
-    title: '查知识库',
-    text: '知识库中查下关于「关键词」的内容，并输出一份报告',
-    icon: Database,
-  },
-  {
-    id: 'web',
-    title: '网络查询',
-    text: '网上查下关于「关键词」的内容，并生成一份报告',
-    icon: Globe2,
-  },
-  {
-    id: 'product',
-    title: '查商品',
-    text: '查询商品「货号或关键词」的基础信息、库存与销售情况',
-    icon: PackageSearch,
-    badge: 'NEW',
-  },
-]
+const quickPrompts = ref<DailyQuickPrompt[]>(defaultDailyQuickPrompts.map((item) => ({ ...item })))
+const activeGroup = ref<QuickPromptGroup | ''>('')
+const managerOpen = ref(false)
+const promptGroups = computed(() => [...new Set(quickPrompts.value.map((item) => item.group))])
+const selectedGroup = computed<' ' | QuickPromptGroup>(() =>
+  promptGroups.value.find((group) => group === activeGroup.value) ?? promptGroups.value[0] ?? '',
+)
+const activePrompts = computed(() => quickPrompts.value.filter((item) => item.group === selectedGroup.value))
+const expertCaseList = computed(() => {
+  const ids = selectedExpert.value?.capabilities?.caseTemplateIds ?? []
+  return ids
+    .map(id => prototypeCases.find(item => item.id === id))
+    .filter((item): item is PrototypeCase => Boolean(item))
+})
+const visibleCaseList = computed(() => currentMode.value === 'daily' ? getDailyCases() : expertCaseList.value)
+const allCaseList = computed(() => currentMode.value === 'daily' ? prototypeCases : expertCaseList.value)
+const showCaseBlock = computed(() => currentMode.value === 'daily' || (currentMode.value === 'expert' && visibleCaseList.value.length > 0))
+const caseBlockTitle = computed(() => currentMode.value === 'daily' ? '大家都在用' : '案例模板')
+const caseDetail = ref<PrototypeCase | null>(null)
+const allCasesOpen = ref(false)
+const caseRow = ref<HTMLElement | null>(null)
+const canMoveCasePrev = ref(false)
+const canMoveCaseNext = ref(false)
+
+function updateCaseNav() {
+  const row = caseRow.value
+  if (!row) {
+    canMoveCasePrev.value = false
+    canMoveCaseNext.value = false
+    return
+  }
+  canMoveCasePrev.value = row.scrollLeft > 1
+  canMoveCaseNext.value = row.scrollLeft + row.clientWidth < row.scrollWidth - 1
+}
+
+function moveCases(direction: -1 | 1) {
+  const row = caseRow.value
+  if (!row) return
+  row.scrollBy({
+    left: direction * Math.max(row.clientWidth * 0.8, 186),
+    behavior: 'smooth',
+  })
+}
+
+watch(visibleCaseList, async () => {
+  await nextTick()
+  if (caseRow.value) caseRow.value.scrollLeft = 0
+  updateCaseNav()
+}, { flush: 'post' })
+
+function createQuickPrompt(item: DailyQuickPrompt) {
+  quickPrompts.value.push(item)
+}
+function updateQuickPrompt(item: DailyQuickPrompt) {
+  const index = quickPrompts.value.findIndex(promptItem => promptItem.id === item.id)
+  if (index >= 0) quickPrompts.value[index] = item
+}
+function deleteQuickPrompt(id: string) {
+  quickPrompts.value = quickPrompts.value.filter((item) => item.id !== id)
+}
+function insertPromptText(text: string, replace: boolean) {
+  if (replace) {
+    prompt.value = text
+  } else {
+    prompt.value = prompt.value ? `${prompt.value.replace(/\s*$/, '')} ${text}` : text
+  }
+  nextTick(() => input.value?.focus())
+}
+function useBubble(item: DailyQuickPrompt) {
+  insertPromptText(item.body, false)
+  toast(`已填入「${item.name}」`)
+}
+function pickCase(item: PrototypeCase) {
+  allCasesOpen.value = false
+  caseDetail.value = item
+}
+function useCase(item: PrototypeCase) {
+  const previous = prompt.value
+  caseDetail.value = null
+  allCasesOpen.value = false
+  incrementCaseClone(item.id)
+  insertPromptText(item.prompt, true)
+  if (previous.trim()) {
+    toast('已用案例替换了输入框内容', {
+      duration: 5000,
+      action: { label: '撤销', onClick: () => { prompt.value = previous } },
+    })
+  } else {
+    toast('已填入案例提问，可直接发送或修改')
+  }
+}
 
 const mention = useExpertMention(prompt, input, availableExperts, chooseMention)
 function chooseMention(agent: Agent) {
@@ -264,17 +316,6 @@ function useShortcut(text: string) {
   nextTick(() => input.value?.focus())
 }
 
-const quickPromptScope = computed(() => 'daily')
-const quickPromptScopeLabel = computed(() => '日常办公')
-const scopedUserQuickPrompts = computed(() =>
-  userQuickPrompts.value.filter((item) => item.scope === 'daily'),
-)
-
-function pickDailyPrompt(text: string) {
-  prompt.value = text
-  nextTick(() => input.value?.focus())
-}
-
 function send() {
   const value = prompt.value.trim()
   if (!value) return
@@ -299,26 +340,6 @@ function onKeydown(event: KeyboardEvent) {
   event.preventDefault()
   send()
 }
-function insertQuickPrompt(text: string) {
-  const el = input.value
-  const start = el?.selectionStart ?? prompt.value.length
-  const end = el?.selectionEnd ?? prompt.value.length
-  prompt.value = `${prompt.value.slice(0, start)}${text}${prompt.value.slice(end)}`
-  nextTick(() => {
-    el?.focus()
-    el?.setSelectionRange(start + text.length, start + text.length)
-  })
-}
-function createQuickPrompt(item: UserQuickPrompt) {
-  userQuickPrompts.value.unshift(item)
-}
-function updateQuickPrompt(item: UserQuickPrompt) {
-  const idx = userQuickPrompts.value.findIndex((p) => p.id === item.id)
-  if (idx !== -1) userQuickPrompts.value[idx] = { ...item }
-}
-function deleteQuickPrompt(id: string) {
-  userQuickPrompts.value = userQuickPrompts.value.filter((p) => p.id !== id)
-}
 </script>
 
 <template>
@@ -338,12 +359,29 @@ function deleteQuickPrompt(id: string) {
       </div>
 
       <!-- 模式切换胶囊按钮：日常办公 / 业务专家 / 智能问数 -->
-      <div class="source-chat-home__modes" :class="{ 'has-hint': currentMode === 'query' }" data-testid="mode-switcher" role="tablist" aria-label="对话模式">
+      <div class="source-chat-home__modes" :class="{ 'has-hint': currentMode === 'query', 'is-daily': currentMode === 'daily' }" data-testid="mode-switcher" role="tablist" aria-label="对话模式">
         <button type="button" role="tab" data-mode="daily" :aria-selected="currentMode === 'daily'" :class="{ active: currentMode === 'daily' }" @click="setMode('daily')">日常办公</button>
         <button type="button" role="tab" data-mode="expert" :aria-selected="currentMode === 'expert'" :class="{ active: currentMode === 'expert' }" @click="setMode('expert')">业务专家</button>
         <button type="button" role="tab" data-mode="query" :aria-selected="currentMode === 'query'" :class="{ active: currentMode === 'query' }" @click="setMode('query')">智能问数</button>
       </div>
       <p v-if="currentMode === 'query'" class="source-chat-home__mode-hint">智能问数 · 直接提问经营指标，返回可下载的数据报表</p>
+
+      <div v-if="currentMode === 'daily'" class="source-chat-home__quick-start" data-testid="quick-start-bar">
+        <span class="source-chat-home__quick-start-label">分类提示词</span>
+        <div class="source-chat-home__quick-start-groups" role="tablist" aria-label="快捷提示词分类">
+          <button
+            v-for="group in promptGroups"
+            :key="group"
+            type="button"
+            role="tab"
+            data-testid="quick-start-group"
+            :data-group="group"
+            :aria-selected="selectedGroup === group"
+            :class="{ active: selectedGroup === group }"
+            @click="activeGroup = group"
+          >{{ group }}</button>
+        </div>
+      </div>
 
       <div class="source-chat-home__composer" data-testid="hero-composer">
         <ExpertMentionMenu v-if="mentionOpen" id="home-expert-mentions" :experts="mentionResults" :active-index="mentionIndex" :keyword="mentionKeyword" :has-more="mentionHasMore" :total="mentionAllResults.length" @load-more="mention.loadMore" @select="mention.choose" @close="mentionOpen = false" @panel-press="mention.onPanelPress" />
@@ -360,8 +398,10 @@ function deleteQuickPrompt(id: string) {
         <textarea
           ref="input"
           v-model="prompt"
-          rows="2"
+          rows="1"
+          maxlength="10000"
           :placeholder="placeholder"
+          :aria-placeholder="placeholder"
           aria-label="向小马提问"
           role="combobox" aria-autocomplete="list" :aria-expanded="mentionOpen" aria-controls="home-expert-mentions" :aria-activedescendant="mentionOpen && mentionResults.length ? `home-expert-mentions-${mentionIndex}` : undefined"
           @input="mention.inputChanged" @click="mention.update" @keyup="mention.caretChanged" @select="mention.update" @blur="mention.onBlur" @compositionstart="mention.startComposition" @compositionend="mention.endComposition"
@@ -451,66 +491,87 @@ function deleteQuickPrompt(id: string) {
         </div>
       </div>
 
-      <div
-        v-if="currentMode === 'daily' || selectedExpert"
-        class="source-chat-home__quick-entry"
-        data-testid="quick-prompt-entry"
-      >
-        <span>快捷提示语</span>
-        <small>{{ quickPromptScopeLabel }}专属</small>
-        <QuickPromptPanel
-          :scope="quickPromptScope"
-          :scope-label="quickPromptScopeLabel"
-          :prompts="scopedUserQuickPrompts"
-          @created="createQuickPrompt"
-          @updated="updateQuickPrompt"
-          @deleted="deleteQuickPrompt"
-        />
-      </div>
-
-      <div
-        v-if="currentMode === 'daily'"
-        class="source-chat-home__daily-grid"
-        data-testid="daily-prompt-grid"
-      >
-        <h2 class="source-chat-home__section-title">快捷开始</h2>
+      <div v-if="currentMode === 'daily'" class="source-chat-home__bubbles" data-testid="quick-prompt-bubbles">
+        <p v-if="!activePrompts.length" class="source-chat-home__bubbles-empty">这个分类还没有提示词，点右侧羽毛笔新建一条</p>
         <button
-          v-for="item in scopedUserQuickPrompts"
+          v-for="item in activePrompts"
           :key="item.id"
           type="button"
-          data-testid="user-quick-prompt-card"
-          :title="item.content"
-          :aria-label="`${item.title}：${item.content}`"
-          @click="insertQuickPrompt(item.content)"
+          class="source-chat-home__prompt-pill"
+          data-testid="quick-prompt-bubble"
+          :title="item.body"
+          :aria-label="`${item.name}：${item.body}`"
+          @click="useBubble(item)"
         >
-          <span class="source-chat-home__daily-icon source-chat-home__daily-icon--custom"
-            ><BookmarkPlus :size="18"
-          /></span>
-          <span class="source-chat-home__daily-copy"
-            ><strong>{{ item.title }}</strong
-            ><small>{{ item.content }}</small></span
-          >
-          <ExternalLink class="source-chat-home__daily-arrow" :size="13" />
+          <span>{{ item.name }}</span>
+          <em v-if="item.group === '未分类'">未分类</em>
+          <ArrowUpRight class="source-chat-home__prompt-pill-arrow" :size="13" />
         </button>
         <button
-          v-for="item in dailyPrompts"
-          :key="item.title"
           type="button"
-          :data-testid="item.id === 'product' ? 'daily-card-product' : undefined"
-          :title="item.text"
-          :aria-label="`${item.title}：${item.text}`"
-          @click="pickDailyPrompt(item.text)"
-        >
-          <span class="source-chat-home__daily-icon"><component :is="item.icon" :size="18" /></span>
-          <span class="source-chat-home__daily-copy">
-            <strong
-              >{{ item.title }}<em v-if="item.badge">{{ item.badge }}</em></strong
-            >
-            <small>{{ item.text }}</small>
-          </span>
-          <ExternalLink class="source-chat-home__daily-arrow" :size="13" />
-        </button>
+          class="source-chat-home__prompt-pill source-chat-home__prompt-pill--manage"
+          data-testid="quick-prompt-manage"
+          aria-label="管理快捷提示词"
+          title="管理我的提示词"
+          @click="managerOpen = true"
+        ><Feather :size="15" /></button>
       </div>
+
+      <!-- 专家快捷入口：选中专家后置于案例卡片上方，与日常办公同一胶囊样式 -->
+      <div v-if="currentMode === 'expert' && selectedExpert" class="source-chat-home__expert-shortcuts" data-testid="expert-shortcut-grid">
+        <button
+          v-for="shortcut in selectedExpert.quickCommands"
+          :key="shortcut"
+          type="button"
+          class="source-chat-home__prompt-pill"
+          :title="`使用快捷入口：${shortcut}`"
+          :aria-label="`使用快捷入口：${shortcut}`"
+          @click="useShortcut(shortcut)"
+        ><span>{{ shortcut }}</span><ArrowUpRight class="source-chat-home__prompt-pill-arrow" :size="13" /></button>
+        <button
+          type="button"
+          class="source-chat-home__prompt-pill source-chat-home__prompt-pill--manage"
+          data-testid="expert-prompt-manage"
+          aria-label="管理快捷提示词"
+          title="管理我的提示词"
+          @click="managerOpen = true"
+        ><Feather :size="15" /></button>
+      </div>
+
+      <section v-if="showCaseBlock" class="source-chat-home__cases" data-testid="home-case-block">
+        <div class="source-chat-home__cases-head">
+          <strong>{{ caseBlockTitle }}</strong>
+          <span>共 {{ visibleCaseList.length }} 个</span>
+          <button v-if="allCaseList.length > visibleCaseList.length" type="button" data-testid="home-case-all" @click="allCasesOpen = true">全部案例<ChevronRight :size="11" /></button>
+        </div>
+        <div class="source-chat-home__case-viewport">
+          <button
+            type="button"
+            class="source-chat-home__case-arrow source-chat-home__case-arrow--prev"
+            data-testid="home-case-prev"
+            aria-label="向左浏览案例"
+            :disabled="!canMoveCasePrev"
+            @click="moveCases(-1)"
+          ><ChevronLeft :size="18" /></button>
+          <div ref="caseRow" class="source-chat-home__case-row" data-testid="home-case-row" @scroll="updateCaseNav">
+            <CaseCard
+              v-for="item in visibleCaseList"
+              :key="item.id"
+              :item="item"
+              data-testid="home-case-card"
+              @open="caseDetail = item"
+            />
+          </div>
+          <button
+            type="button"
+            class="source-chat-home__case-arrow source-chat-home__case-arrow--next"
+            data-testid="home-case-next"
+            aria-label="向右浏览案例"
+            :disabled="!canMoveCaseNext"
+            @click="moveCases(1)"
+          ><ChevronRight :size="18" /></button>
+        </div>
+      </section>
 
       <!-- 专家选择区域 -->
       <div v-if="currentMode === 'expert' && !selectedExpert" class="source-chat-home__expert-area">
@@ -571,20 +632,7 @@ function deleteQuickPrompt(id: string) {
         </div>
       </div>
 
-      <!-- 专家快捷入口 -->
-      <div v-if="currentMode === 'expert' && selectedExpert" class="source-chat-home__expert-shortcuts" data-testid="expert-shortcut-grid">
-        <button
-          v-for="shortcut in selectedExpert.quickCommands"
-          :key="shortcut"
-          type="button"
-          :title="`使用快捷入口：${shortcut}`"
-          :aria-label="`使用快捷入口：${shortcut}`"
-          @click="useShortcut(shortcut)"
-        >{{ shortcut }}<ExternalLink :size="12" /></button>
-      </div>
-    </div>
-
-    <!-- 图片发送前预览灯箱：仅点击缩略图打开，不提供鼠标悬浮大图 -->
+      <!-- 图片发送前预览灯箱：仅点击缩略图打开，不提供鼠标悬浮大图 -->
     <div
       v-if="lightbox"
       class="source-chat-home__lightbox"
@@ -601,6 +649,25 @@ function deleteQuickPrompt(id: string) {
         <a :href="lightbox.url" :download="lightbox.name" data-testid="home-image-download"><Download :size="14" />下载原图</a>
       </div>
     </div>
+
+    <QuickPromptPanel
+      :open="managerOpen"
+      :prompts="quickPrompts"
+      @close="managerOpen = false"
+      @created="createQuickPrompt"
+      @updated="updateQuickPrompt"
+      @deleted="deleteQuickPrompt"
+    />
+    <CaseTemplateDialogs
+      :detail="caseDetail"
+      :all-open="allCasesOpen"
+      :cases="allCaseList"
+      @close-detail="caseDetail = null"
+      @close-all="allCasesOpen = false"
+      @pick="pickCase"
+      @use="useCase"
+    />
+    </div>
   </section>
 </template>
 
@@ -608,9 +675,10 @@ function deleteQuickPrompt(id: string) {
 .source-chat-home {
   box-sizing: border-box;
   width: 100%;
+  height: 100%;
   min-height: 100%;
   overflow: auto;
-  padding: 123px 24px 48px;
+  padding: max(32px, calc(50vh - 301px)) 24px 40px;
   color: #111;
   font-family:
     system-ui,
@@ -644,55 +712,65 @@ function deleteQuickPrompt(id: string) {
 
 .source-chat-home__mascot {
   position: absolute;
-  top: 92px;
-  right: 30px;
+  top: 0;
+  right: 0;
   width: 80px;
   height: 80px;
   object-fit: contain;
 }
 
+@media (max-width: 900px) {
+  .source-chat-home__mascot {
+    display: none;
+  }
+}
+
 .source-chat-home__modes {
   display: flex;
   width: max-content;
-  min-width: 206px;
+  min-width: 306px;
   height: 38px;
   box-sizing: border-box;
   align-items: center;
-  gap: 2px;
-  margin: 6px auto 64px;
+  gap: 0;
+  margin: 24px auto 0;
   border-radius: 24px;
-  padding: 3px 5px;
+  padding: 3px;
   background: #f7f7f9;
 }
 
-.source-chat-home__modes.has-hint { margin-bottom: 10px; }
+.source-chat-home__modes.has-hint { margin-bottom: 8px; }
+.source-chat-home__modes.is-daily { margin-bottom: 0; }
 .source-chat-home__mode-hint {
-  margin: 0 auto 64px;
-  color: #8a9099;
+  margin: 16px auto 0;
+  color: #999;
   font-size: 12px;
   text-align: center;
 }
 
 .source-chat-home__modes button {
   height: 32px;
+  min-width: 100px;
   flex: 0 0 auto;
-  padding: 0 16px;
+  gap: 4px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 16px;
+  padding: 5px 12px;
   background: transparent;
-  color: #777;
+  color: #444;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 22px;
   cursor: pointer;
   transition:
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    color 160ms ease;
+    background-color 150ms ease,
+    box-shadow 150ms ease,
+    color 150ms ease;
 }
 
 .source-chat-home__modes button.active {
   background: #fff;
-  box-shadow: 0 1px 5px rgba(24, 24, 27, 0.1);
+  box-shadow: rgba(0, 0, 0, 0.16) 0 4px 16px -4px;
   color: #111;
   font-weight: 500;
 }
@@ -701,45 +779,58 @@ function deleteQuickPrompt(id: string) {
   position: sticky;
   top: 0;
   z-index: 20;
+  display: flex;
   box-sizing: border-box;
   min-height: 150px;
   height: auto;
-  border: 1px solid #dedede;
-  border-radius: 16px;
-  padding: 11px 12px;
+  flex-direction: column;
+  margin-top: 64px;
+  border: 0;
+  border-radius: 24px;
+  padding: 12px;
   background: #fff;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.04);
+  box-shadow: rgba(0, 0, 0, 0.06) 0 2px 16px 0, rgb(222, 222, 222) 0 0 0 0.5px inset;
+}
+
+.source-chat-home__quick-start + .source-chat-home__composer {
+  margin-top: 12px;
+  top: 38px;
 }
 
 .source-chat-home__composer:focus-within {
-  border-color: #b7b7b7;
+  box-shadow: rgba(0, 0, 0, 0.08) 0 2px 16px 0, rgb(222, 222, 222) 0 0 0 0.5px inset;
 }
 
 .source-chat-home__composer textarea {
   display: block;
   width: 100%;
-  height: 96px;
+  height: auto;
+  min-height: 100px;
+  max-height: 208px;
   box-sizing: border-box;
   resize: none;
   border: 0;
-  padding: 1px 3px;
+  padding: 0 2px;
   background: transparent;
   color: #222;
   font: inherit;
   font-size: 14px;
-  line-height: 24px;
+  line-height: 26px;
+  overflow-y: auto;
   outline: none;
 }
 
 .source-chat-home__composer textarea::placeholder {
-  color: #b8b8b8;
+  color: #bebebe;
 }
 
 .source-chat-home__toolbar {
   display: flex;
-  height: 34px;
+  height: 32px;
   align-items: center;
   gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
 }
 
 .source-chat-home__toolbar button {
@@ -752,8 +843,9 @@ function deleteQuickPrompt(id: string) {
   display: grid;
   width: 32px;
   height: 32px;
+  flex: 0 0 32px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 50%;
   background: transparent;
   color: #333;
 }
@@ -765,6 +857,7 @@ function deleteQuickPrompt(id: string) {
 .source-chat-home__network {
   display: flex;
   height: 32px;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   border-radius: 8px;
@@ -772,6 +865,7 @@ function deleteQuickPrompt(id: string) {
   background: transparent;
   color: #777;
   font-size: 12px !important;
+  white-space: nowrap;
 }
 
 .source-chat-home__network.is-enabled {
@@ -781,12 +875,12 @@ function deleteQuickPrompt(id: string) {
 
 .source-chat-home__send {
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   margin-left: auto;
   place-items: center;
-  border-radius: 50%;
-  border: 1px solid #cfe2f7;
+  border: 0;
+  border-radius: 24px;
   background: #edf6ff;
   color: #246ec9;
 }
@@ -796,134 +890,243 @@ function deleteQuickPrompt(id: string) {
   cursor: default;
 }
 
-.source-chat-home__quick-entry {
+.source-chat-home__quick-start {
+  position: sticky;
+  top: 0;
+  z-index: 21;
   display: flex;
-  height: 26px;
   align-items: center;
-  gap: 7px;
-  margin: 4px 0 0;
-  color: #4b4b50;
+  gap: 10px;
+  margin: 32px 0 0;
+  padding-bottom: 12px;
+  background: #fff;
+}
+
+.source-chat-home__quick-start-label {
+  flex: 0 0 auto;
+  color: #999;
   font-size: 12px;
 }
 
-.source-chat-home__quick-entry > span {
+.source-chat-home__quick-start-groups {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.source-chat-home__quick-start-groups::-webkit-scrollbar {
+  display: none;
+}
+
+.source-chat-home__quick-start-groups button {
+  height: 26px;
+  flex: 0 0 auto;
+  border: 1px solid #e8eaee;
+  border-radius: 999px;
+  padding: 0 12px;
+  background: #fff;
+  color: #6b7280;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.source-chat-home__quick-start-groups button:hover {
+  border-color: #dde1e7;
+  background: #f7f8fa;
+  color: #3d434d;
+}
+
+.source-chat-home__quick-start-groups button.active {
+  border-color: #14161a;
+  background: #14161a;
+  color: #fff;
   font-weight: 600;
 }
 
-.source-chat-home__quick-entry > small {
-  color: #a1a1aa;
+.source-chat-home__bubbles,
+.source-chat-home__expert-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
 }
 
-.source-chat-home__quick-entry :deep(.quick-wrap) {
+.source-chat-home__prompt-pill {
+  display: inline-flex;
+  height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #e6e6e6;
+  border-radius: 999px;
+  padding: 0 15px;
+  background: #fff;
+  color: #222;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.source-chat-home__prompt-pill:hover {
+  border-color: #c9ccd1;
+  background: #fcfcfc;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.source-chat-home__prompt-pill em {
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: #fff2e9;
+  color: #e85a0c;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.source-chat-home__prompt-pill-arrow {
+  flex: 0 0 auto;
+  color: #b7bbc2;
+}
+
+.source-chat-home__prompt-pill--manage {
+  width: 34px;
+  justify-content: center;
   margin-left: auto;
+  border-color: transparent;
+  padding: 0;
+  background: transparent;
+  color: #c5c9cf;
 }
 
-.source-chat-home__daily-grid,
+.source-chat-home__prompt-pill--manage:hover {
+  border-color: #e6e6e6;
+  background: #fafafa;
+  box-shadow: none;
+  color: #7a808a;
+}
+
+.source-chat-home__bubbles-empty {
+  margin: 0;
+  padding: 10px 0;
+  color: #9aa1ac;
+  font-size: 12.5px;
+}
+
+.source-chat-home__cases {
+  margin-top: 15px;
+}
+
+.source-chat-home__cases-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.source-chat-home__cases-head strong {
+  color: #3d434d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.source-chat-home__cases-head span {
+  color: #9aa1ac;
+  font-size: 11.5px;
+}
+
+.source-chat-home__cases-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: transparent;
+  color: #6b7280;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.source-chat-home__cases-head button:hover {
+  background: #f7f8fa;
+  color: #14161a;
+}
+
+.source-chat-home__case-viewport {
+  position: relative;
+}
+
+.source-chat-home__case-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 2px 0 8px;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+.source-chat-home__case-row::-webkit-scrollbar {
+  display: none;
+}
+
+.source-chat-home__case-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 1px solid #e8eaee;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.96);
+  color: #3d434d;
+  box-shadow: 0 4px 12px rgba(20, 22, 26, 0.1);
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.source-chat-home__case-arrow--prev {
+  left: -10px;
+}
+
+.source-chat-home__case-arrow--next {
+  right: -10px;
+}
+
+.source-chat-home__case-arrow:hover:not(:disabled) {
+  background: #fff2e9;
+  color: #e85a0c;
+}
+
+.source-chat-home__case-arrow:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .source-chat-home__expert-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   column-gap: 12px;
   row-gap: 8px;
-}
-
-.source-chat-home__daily-grid {
-  margin-top: 6px;
-}
-
-.source-chat-home__section-title {
-  grid-column: 1 / -1;
-  margin: 0 0 2px;
-  color: #666;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 22px;
-}
-
-.source-chat-home__daily-grid > button {
-  display: flex;
-  min-width: 0;
-  min-height: 74px;
-  align-items: center;
-  gap: 12px;
-  border: 1px solid #ededed;
-  border-radius: 16px;
-  padding: 0 16px;
-  background: #fff;
-  color: #111;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.source-chat-home__daily-grid > button:hover {
-  border-color: #d5d5d5;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-}
-
-.source-chat-home__daily-icon {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  place-items: center;
-  border-radius: 8px;
-  background: #f7f7f7;
-  color: #333;
-}
-
-.source-chat-home__daily-icon--custom {
-  background: #eef4ff;
-  color: #376fd0;
-}
-
-.source-chat-home__daily-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.source-chat-home__daily-arrow {
-  flex: none;
-  align-self: flex-start;
-  margin-top: 14px;
-  color: #111;
-}
-
-.source-chat-home__daily-copy strong,
-.source-chat-home__daily-copy small {
-  display: block;
-}
-
-.source-chat-home__daily-copy strong {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.source-chat-home__daily-copy em {
-  display: inline-block;
-  margin-left: 6px;
-  border-radius: 4px;
-  padding: 0 4px;
-  background: #fff0e7;
-  color: #ff6b22;
-  font-size: 9px;
-  font-style: normal;
-  font-weight: 600;
-  line-height: 16px;
-  vertical-align: 1px;
-}
-
-.source-chat-home__daily-copy small {
-  overflow: hidden;
-  margin-top: 4px;
-  color: #999;
-  font-size: 12px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .source-chat-home__expert-area {
@@ -1117,8 +1320,8 @@ function deleteQuickPrompt(id: string) {
   font: 12px inherit;
 }
 
-.source-chat-home__input-line { display: flex; align-items: flex-start; gap: 8px; height: 96px; min-width: 0; }
-.source-chat-home__input-line textarea { flex: 1; min-width: 0; width: 0; height: 96px; }
+.source-chat-home__input-line { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.source-chat-home__input-line textarea { flex: 1; min-width: 0; width: 0; min-height: 26px; height: auto; }
 .source-chat-home__expert-summary { flex: 0 1 auto; max-width: 42%; margin-top: 1px; }
 .source-chat-home__expert-arrow { position: absolute; right: 13px; top: 14px; color: #27313d; }
 .source-chat-home__expert-copy { padding-right: 14px; }
@@ -1165,35 +1368,7 @@ function deleteQuickPrompt(id: string) {
 }
 
 .source-chat-home__expert-shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.source-chat-home__expert-shortcuts button {
-  display: inline-flex;
-  height: 30px;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid #ededed;
-  border-radius: 16px;
-  padding: 0 12px;
-  background: #fff;
-  color: #222;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.source-chat-home__expert-shortcuts button:hover {
-  border-color: #d1d1d1;
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.05);
-  color: #111;
+  justify-content: flex-start;
 }
 
 @media (max-width: 760px) {
@@ -1211,32 +1386,13 @@ function deleteQuickPrompt(id: string) {
     margin-top: 4px;
   }
 
-  .source-chat-home__daily-grid,
   .source-chat-home__expert-grid {
     grid-template-columns: 1fr;
-  }
-
-  .source-chat-home__daily-grid {
-    margin-right: 0;
-    margin-left: 0;
-  }
-
-  .source-chat-home__network {
-    width: 32px;
-    justify-content: center;
-    overflow: hidden;
-    padding: 0;
-    color: transparent;
-  }
-
-  .source-chat-home__network svg {
-    flex: 0 0 16px;
-    color: #3b75d6;
   }
 }
 
 @media (min-width: 761px) and (max-width: 1100px) {
-  .source-chat-home__daily-grid {
+  .source-chat-home__expert-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

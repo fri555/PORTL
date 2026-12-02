@@ -49,7 +49,7 @@ export function createElementReplacementRunner(options: RunnerOptions) {
   async function start(input: ElementReplacementInput, rawName: string, previous?: VideoTask): Promise<VideoTask | null> {
     if (submitting.value) return null
     const name = rawName.trim()
-    if (!name || name.length > 20) throw new Error('请输入20个字符以内的任务名称')
+    if (!name || name.length > 50) throw new Error('请输入50个字符以内的任务名称')
     submitting.value = true
     try {
       stage.value = '正在连接视频服务'

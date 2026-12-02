@@ -95,11 +95,11 @@ describe('expert field publication and empty values', () => {
     expect(wrapper.get('.modal-meta').text()).toBe('在线')
   })
 
-  it('shows the historical introduction fallback in both the card and detail without rewriting the record', async () => {
+  it('keeps a blank introduction empty on the card and uses the historical detail fallback without rewriting the record', async () => {
     const store = await import('@/utils/expertPrototypeStore')
     store.expertAgents[0]!.description = '   '
     const wrapper = await centre()
-    expect(wrapper.get('.agent-card .agent-copy p').text()).toBe('默认智能体')
+    expect(wrapper.get('.agent-card .card-desc').text()).toBe('暂无介绍')
     await wrapper.get('.agent-card').trigger('click'); await flushPromises()
     expect(wrapper.get('.detail-description').text()).toBe('默认智能体')
     expect(store.expertAgents[0]!.description).toBe('   ')

@@ -31,6 +31,7 @@ export const MATERIAL_STATUSES: { value: '' | MaterialStatus; label: string }[] 
   { value: 'failed', label: '失败' },
 ]
 const STORAGE_KEY = 'tianma-video-materials-v1'
+const DEMO_SEED_KEY = 'tianma-video-materials-demo-seed-v2'
 const materialTypes = new Set(MATERIAL_TYPES.map((type) => type.value))
 const statuses = new Set(MATERIAL_STATUSES.map((status) => status.value))
 const safeImage = (value: unknown): value is string => typeof value === 'string' && /^data:image\/(?:png|jpe?g|webp|svg\+xml)[;,]/i.test(value)
@@ -45,15 +46,17 @@ export function demoMaterialImage(type: MaterialType, name: string) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480"><rect width="480" height="480" rx="12" fill="#f2f4f7"/><rect x="24" y="24" width="432" height="342" rx="10" fill="#e9edf2"/>${shapes[type]}<text x="240" y="410" text-anchor="middle" fill="#384253" font-family="sans-serif" font-size="20">${escaped}</text><text x="240" y="444" text-anchor="middle" fill="#8a93a2" font-family="sans-serif" font-size="16">原型演示</text></svg>`)}`
 }
 
-export function useMaterialTasks() {
+export function useMaterialTasks(options: { seed?: boolean } = {}) {
   const error = ref('')
   const tasks = ref<MaterialTask[]>([])
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  let storedTasks: unknown = null
 
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-    if (Array.isArray(saved)) {
-      tasks.value = saved.filter((task): task is MaterialTask =>
+    const raw = localStorage.getItem(STORAGE_KEY)
+    storedTasks = raw ? JSON.parse(raw) : null
+    if (Array.isArray(storedTasks)) {
+      tasks.value = storedTasks.filter((task): task is MaterialTask =>
         task && typeof task.id === 'string' && typeof task.materialName === 'string' &&
         materialTypes.has(task.materialType) && statuses.has(task.status) && task.status !== '' &&
         typeof task.createdAt === 'string' && Number.isFinite(new Date(task.createdAt).getTime()) &&
@@ -73,6 +76,38 @@ export function useMaterialTasks() {
       error.value = '浏览器存储空间不足，本次修改仅在当前页面保留。请减少上传图片后重试。'
       return false
     }
+  }
+
+  function buildDemoMaterialTasks(): MaterialTask[] {
+    const rows: Array<[MaterialType, string, MaterialStatus, number, string]> = [
+      ['MODEL', '雪地羽绒服模特', 'completed', 18, 'JH-DOWN-001'],
+      ['PRODUCT', '徒步鞋主体', 'completed', 42, 'JH-HIKE-206'],
+      ['SCENE', '城市街景背景', 'completed', 75, ''],
+      ['MODEL', '卫衣穿搭模特', 'processing', 6, 'JH-SWEAT-018'],
+      ['PRODUCT', '冲锋衣商品图', 'failed', 120, 'JH-JACKET-032'],
+      ['SCENE', '雪山远景', 'failed', 160, ''],
+    ]
+    return rows.map(([materialType, materialName, status, minutesAgo, goodsNo], index) => {
+      const image = demoMaterialImage(materialType, materialName)
+      return {
+        id: `material-demo-v2-${index + 1}`,
+        materialType,
+        materialName,
+        status,
+        createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+        images: status === 'failed' && index === 5 ? [] : [{ name: materialName, url: image }],
+        goodsNo,
+        ...(status === 'completed' ? { resultImage: image } : {}),
+      }
+    })
+  }
+
+  function ensureDemoMaterials() {
+    if (localStorage.getItem(DEMO_SEED_KEY)) return
+    const hasSavedData = Array.isArray(storedTasks) && storedTasks.length > 0
+    if (!hasSavedData) tasks.value = [...buildDemoMaterialTasks(), ...tasks.value]
+    localStorage.setItem(DEMO_SEED_KEY, '1')
+    if (!hasSavedData) persist()
   }
 
   function finishLater(task: MaterialTask) {
@@ -116,6 +151,7 @@ export function useMaterialTasks() {
     persist()
   }
 
+  if (options.seed !== false) ensureDemoMaterials()
   tasks.value.filter((task) => task.status === 'processing').forEach(finishLater)
   onBeforeUnmount(() => timers.forEach((timer) => clearTimeout(timer)))
   return { tasks, error, create, remove }

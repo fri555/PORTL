@@ -42,13 +42,16 @@ async function render(module: 'settings' | 'portals', width: number) {
 
 describe.each(['settings', 'portals'] as const)('%s module sidebar', module => {
   const nav = module === 'settings' ? 'nav[aria-label="设置导航"]' : 'nav[aria-label="工作台"]'
+  const toggleButtonSelector = module === 'settings'
+    ? 'button[aria-label="展开或收起侧边栏"]'
+    : '#app-sidebar-actions button[aria-label="展开侧边栏"], #app-sidebar-actions button[aria-label="收起侧边栏"]'
 
   it('collapses and reopens from the real header action on desktop', async () => {
     const { wrapper } = await render(module, 1280)
     expect(wrapper.find(nav).exists()).toBe(true)
-    await wrapper.get('button[aria-label="展开或收起侧边栏"]').trigger('click')
+    await wrapper.get(toggleButtonSelector).trigger('click')
     expect(wrapper.find(nav).exists()).toBe(false)
-    await wrapper.get('button[aria-label="展开或收起侧边栏"]').trigger('click')
+    await wrapper.get(toggleButtonSelector).trigger('click')
     expect(wrapper.find(nav).exists()).toBe(true)
   })
 
@@ -56,21 +59,21 @@ describe.each(['settings', 'portals'] as const)('%s module sidebar', module => {
     const { wrapper, router } = await render(module, 390)
     expect(wrapper.find(nav).exists()).toBe(false)
     expect(wrapper.find('button[aria-label="关闭侧边栏"]').exists()).toBe(false)
-    const toggle = wrapper.get('button[aria-label="展开或收起侧边栏"]')
-    await toggle.trigger('click')
+    const toggleButton = wrapper.get(toggleButtonSelector)
+    await toggleButton.trigger('click')
     expect(wrapper.find(nav).exists()).toBe(true)
     await wrapper.get('button[aria-label="关闭侧边栏"]').trigger('click')
     expect(wrapper.find(nav).exists()).toBe(false)
-    await toggle.trigger('click')
+    await toggleButton.trigger('click')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await nextTick()
     expect(wrapper.find(nav).exists()).toBe(false)
-    await toggle.trigger('click')
+    await toggleButton.trigger('click')
     if (module === 'settings') await wrapper.get(`${nav} a[href="/settings/usage"]`).trigger('click')
     else await wrapper.findAll(`${nav} button`).find(button => button.text() === '待办管理')!.trigger('click')
     await flushPromises()
     expect(wrapper.find(nav).exists()).toBe(false)
-    await toggle.trigger('click')
+    await toggleButton.trigger('click')
     await router.push('/settings/models')
     await flushPromises()
     expect(wrapper.find(nav).exists()).toBe(false)

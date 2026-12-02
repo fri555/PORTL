@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import VideoTaskList from '../VideoTaskList.vue'
+import { listAdoptionBehaviors } from '@/composables/useAdoptionReview'
 import type { VideoTask } from '@/types/video-generation'
 const meta = { operator: 'storyboard' as const, title: '视频分镜', description: '', namePrefix: '视频分镜', processingLabel: '拆解中' }
 const tasks: VideoTask[] = [
@@ -40,6 +41,66 @@ describe('video capability task list', () => {
     await wrapper.get('[data-testid="new-task"]').trigger('click')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     expect(wrapper.emitted('create')?.[0]?.[0]).toMatch(/^元素替换-/)
+    wrapper.unmount()
+  })
+  it('collapses versions of one task into a count chip and deletes the whole version group', async () => {
+    const versioned: VideoTask[] = [
+      { ...tasks[0]!, operator: 'element-replace', id: 'v2', name: '模特替换', status: 'completed', versionGroup: 'v1', version: 2 },
+      { ...tasks[1]!, operator: 'element-replace', id: 'other', name: '外套展示' },
+      { ...tasks[0]!, operator: 'element-replace', id: 'v1', name: '模特替换', versionGroup: 'v1', version: 1 },
+    ]
+    const meta = { operator: 'element-replace' as const, title: '元素替换', description: '', namePrefix: '元素替换', processingLabel: '处理中' }
+    const wrapper = mount(VideoTaskList, { props: { meta, tasks: versioned }, attachTo: document.body })
+    const cards = () => wrapper.findAll('[data-testid="task-card"]')
+    expect(cards()).toHaveLength(2)
+    expect(cards().map(card => card.find('[data-testid="task-version-count"]').exists() ? card.get('[data-testid="task-version-count"]').text() : '')).toEqual(['2 个版本', ''])
+    expect(wrapper.findAll('.task-card__info strong').map(node => node.text())).toEqual(['模特替换 V2', '外套展示 V1'])
+    await cards()[0]!.get('[data-testid="element-replace-card-more"]').trigger('click')
+    await cards()[0]!.get('[data-testid="element-replace-card-remove"]').trigger('click')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('确定删除该任务吗？删除后无法恢复，其 2 个版本将一并删除。')
+    await wrapper.get('[data-testid="confirm-delete"]').trigger('click')
+    expect(wrapper.emitted('removeGroup')).toEqual([[['v2', 'v1']]])
+    await wrapper.setProps({ tasks: [{ ...versioned[2]!, id: 'v1', version: 1 }, versioned[1]!] })
+    expect(wrapper.find('[data-testid="task-version-count"]').exists()).toBe(false)
+    await cards()[0]!.get('[data-testid="element-replace-card-more"]').trigger('click')
+    await cards()[0]!.get('[data-testid="element-replace-card-remove"]').trigger('click')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('确定删除该任务吗？删除后无法恢复。')
+    wrapper.unmount()
+  })
+  it.each(['queued', 'processing'] as const)('disables whole-group deletion when a version is %s', async (status) => {
+    const versioned: VideoTask[] = [
+      { ...tasks[0]!, operator: 'element-replace', id: 'v2', name: '模特替换', status, versionGroup: 'v1', version: 2 },
+      { ...tasks[0]!, operator: 'element-replace', id: 'v1', name: '模特替换', status: 'completed', versionGroup: 'v1', version: 1 },
+    ]
+    const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'element-replace' }, tasks: versioned } })
+    await wrapper.get('[data-testid="element-replace-card-more"]').trigger('click')
+    expect(wrapper.get('[data-testid="element-replace-card-remove"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+  it('downloads the latest version video from the element replacement card menu', async () => {
+    localStorage.clear()
+    const v1: VideoTask = { ...tasks[0]!, operator: 'element-replace', id: 'v1', name: '模特替换', status: 'completed', versionGroup: 'v1', version: 1,
+      input: { prototypeDemo: true, resultVideo: { id: 'r1', name: 'v1.mp4', kind: 'video', source: 'url', url: 'https://example.com/v1.mp4' } } }
+    const v2: VideoTask = { ...v1, id: 'v2', version: 2,
+      input: { prototypeDemo: true, resultVideo: { id: 'r2', name: 'v2.mp4', kind: 'video', source: 'url', url: 'https://example.com/v2.mp4' } } }
+    const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'element-replace', title: '元素替换' }, tasks: [v2, v1] } })
+    await wrapper.get('[data-testid="element-replace-card-more"]').trigger('click')
+    const download = wrapper.get('[data-testid="element-replace-card-download"]')
+    expect(download.attributes('href')).toBe('https://example.com/v2.mp4')
+    expect(download.attributes('download')).toBe('模特替换-V2.mp4')
+    await download.trigger('click')
+    expect(listAdoptionBehaviors().find(item => item.actionType === 'download')).toMatchObject({ taskId: 'v1', versionId: 'v2', versionLabel: 'V2', entry: '任务列表' })
+    expect(wrapper.find('[data-testid="element-replace-card-download"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('hides the card download while the latest version has no video', async () => {
+    const v1: VideoTask = { ...tasks[0]!, operator: 'element-replace', id: 'v1', name: '模特替换', status: 'completed', versionGroup: 'v1', version: 1,
+      input: { prototypeDemo: true, resultVideo: { id: 'r1', name: 'v1.mp4', kind: 'video', source: 'url', url: 'https://example.com/v1.mp4' } } }
+    const v2: VideoTask = { ...v1, id: 'v2', version: 2, status: 'processing', input: { prototypeDemo: true } }
+    const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'element-replace', title: '元素替换' }, tasks: [v2, v1] } })
+    await wrapper.get('[data-testid="element-replace-card-more"]').trigger('click')
+    expect(wrapper.find('[data-testid="element-replace-card-download"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="element-replace-card-copy"]').exists()).toBe(true)
     wrapper.unmount()
   })
   it('combines name search and task status filtering', async () => {
@@ -94,11 +155,26 @@ describe('video capability task list', () => {
     ])
     expect(reasons.every((item) => item.classes().includes('task-card__failure'))).toBe(true)
   })
-  it('shows the element status set as 全部、排队中、处理中、已完成、失败、超时', () => {
+  it('shows the parent task status set as 全部、排队中、处理中、已结束', () => {
     const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'element-replace', title: '元素替换' }, tasks: [{ ...tasks[0]!, operator: 'element-replace' }] } })
-    expect(wrapper.findAll('[role="tab"]').map(node => node.text().replace(/\d+$/, ''))).toEqual(['全部', '排队中', '处理中', '已完成', '失败', '超时'])
+    expect(wrapper.findAll('[role="tab"]').map(node => node.text().replace(/\d+$/, ''))).toEqual(['全部', '排队中', '处理中', '已结束'])
     expect(wrapper.text()).not.toContain('已取消')
     expect(wrapper.text()).not.toContain('替换中')
+    wrapper.unmount()
+  })
+  it('filters element tasks by parent status and labels the latest child status', async () => {
+    const versioned: VideoTask[] = [
+      { ...tasks[0]!, operator: 'element-replace', id: 'p2', name: '模特替换', status: 'processing', versionGroup: 'g', version: 2 },
+      { ...tasks[0]!, operator: 'element-replace', id: 'p1', name: '模特替换', status: 'completed', versionGroup: 'g', version: 1 },
+    ]
+    const ended: VideoTask = { ...tasks[0]!, operator: 'element-replace', id: 'ended', name: '外套展示', status: 'failed' }
+    const wrapper = mount(VideoTaskList, { props: { meta: { ...meta, operator: 'element-replace', title: '元素替换' }, tasks: [...versioned, ended] } })
+    expect(wrapper.get('[data-testid="element-replace-card-status"]').text()).toBe('处理中')
+    expect(wrapper.get('[data-testid="tab-processing"]').text()).toContain('1')
+    expect(wrapper.get('[data-testid="tab-ended"]').text()).toContain('1')
+    await wrapper.get('[data-status="ended"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="task-card"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('外套展示')
     wrapper.unmount()
   })
   it('shows the speech status set including the platform queue', () => {

@@ -27,7 +27,7 @@ const tasks = computed(() => scoped(props.records ?? dingTalkImportTaskFixtures)
 const executionRecords = computed(() => scoped(props.executionRecords ?? props.records ?? dingTalkImportTaskFixtures).filter(record => record.recordId || record.executedAt))
 const activeRecordsTab = ref<'tasks' | 'records'>('tasks')
 const keyword = ref(''), statusFilter = ref('all'), destinationFilter = ref('all'), dateStart = ref(''), dateEnd = ref('')
-const recordPage = ref(1), detailRecord = ref<DingTalkImportTask | null>(null)
+const recordPage = ref(1), detailRecord = ref<DingTalkImportTask | null>(null), detailTask = ref<DingTalkImportTask | null>(null)
 const connectionOpen = ref(false), connectionChecking = ref(false), notice = ref('')
 const connection = reactive({ clientId: 'dingxxxxxxxxxxxx', clientSecret: '' })
 const taskMenuId = ref('')
@@ -40,9 +40,7 @@ const agentNames = (record: DingTalkImportTask) => (record.referencedAgentIds ??
 const refreshResult = (record: DingTalkImportTask) => record.referenceRefreshResult ?? (record.referencedAgentIds?.length ? '待后台接入' : '无引用')
 const failureReason = (record: DingTalkImportTask) => record.failureReason || record.documentMappings.find(mapping => mapping.status === '失败')?.failureReason || ''
 const resultText = (record: DingTalkImportTask) => failureReason(record) || refreshResult(record)
-const destinationOptions = computed(() => [...new Set([...tasks.value, ...executionRecords.value].map(record => record.destinationPath))])
-// D2/D6/D10：每份副本的当前落点由映射独立记录。落点列：全部一致显示路径，分散显示「已分布至 N 个位置」。
-const currentPaths = (record: DingTalkImportTask) => [...new Set(record.documentMappings.map(mapping => mapping.currentDestinationPath).filter((path): path is string => Boolean(path)))]
+const currentPaths = (record: DingTalkImportTask) => [...new Set(record.documentMappings.map(mapping => mapping.currentDestinationPath ?? record.destinationPath))]
 const destinationLabel = (record: DingTalkImportTask) => {
   const paths = currentPaths(record)
   if (paths.length === 0) return record.destinationPath
@@ -50,22 +48,23 @@ const destinationLabel = (record: DingTalkImportTask) => {
   return `已分布至 ${paths.length} 个位置`
 }
 const mappingCurrentPath = (record: DingTalkImportTask, mapping: DingTalkDocumentMapping) => mapping.currentDestinationPath ?? record.destinationPath
+const destinationOptions = computed(() => [...new Set([...tasks.value, ...executionRecords.value].flatMap(record => currentPaths(record).length ? currentPaths(record) : [record.destinationPath]))])
 const stoppedCount = (record: DingTalkImportTask) => record.documentMappings.filter(mapping => Boolean(mapping.syncStoppedAt)).length
 const filteredTasks = computed(() => {
   const search = keyword.value.trim().toLocaleLowerCase()
   return tasks.value.filter(record => !hiddenTaskIds.value.includes(record.importTaskId)
-    && (destinationFilter.value === 'all' || record.destinationPath === destinationFilter.value)
+    && (destinationFilter.value === 'all' || currentPaths(record).includes(destinationFilter.value))
     && (!dateStart.value || record.latestSyncAt.slice(0, 10) >= dateStart.value)
     && (!dateEnd.value || record.latestSyncAt.slice(0, 10) <= dateEnd.value)
-    && (!search || [record.taskId ?? record.importTaskId, record.userAlias, sourceNames(record), record.destinationPath].some(value => value.toLocaleLowerCase().includes(search))))
+    && (!search || [record.taskId ?? record.importTaskId, record.userAlias, sourceNames(record), ...currentPaths(record)].some(value => value.toLocaleLowerCase().includes(search))))
 })
 const filteredRecords = computed(() => {
   const search = keyword.value.trim().toLocaleLowerCase()
   return executionRecords.value.filter(record => (statusFilter.value === 'all' || record.status === statusFilter.value)
-    && (destinationFilter.value === 'all' || record.destinationPath === destinationFilter.value)
+    && (destinationFilter.value === 'all' || currentPaths(record).includes(destinationFilter.value))
     && (!dateStart.value || record.latestSyncAt.slice(0, 10) >= dateStart.value)
     && (!dateEnd.value || record.latestSyncAt.slice(0, 10) <= dateEnd.value)
-    && (!search || [record.userAlias, sourceNames(record), record.destinationPath, agentNames(record)].some(value => value.toLocaleLowerCase().includes(search))))
+    && (!search || [record.userAlias, sourceNames(record), ...currentPaths(record), agentNames(record)].some(value => value.toLocaleLowerCase().includes(search))))
 })
 const currentRows = computed(() => activeRecordsTab.value === 'tasks' ? filteredTasks.value : filteredRecords.value)
 const visibleTasks = computed(() => filteredTasks.value.slice((recordPage.value - 1) * 8, recordPage.value * 8))
@@ -113,7 +112,7 @@ function testConnection() {
 watch(() => [props.viewerUserId, props.canManage], () => {
   if (connectionTimer) window.clearTimeout(connectionTimer)
   connectionChecking.value = false; connectionOpen.value = false; connection.clientSecret = ''
-  detailRecord.value = null; notice.value = ''; keyword.value = ''; taskMenuId.value = ''
+  detailRecord.value = null; detailTask.value = null; notice.value = ''; keyword.value = ''; taskMenuId.value = ''
 })
 onBeforeUnmount(() => { if (connectionTimer) window.clearTimeout(connectionTimer) })
 </script>
@@ -141,20 +140,22 @@ onBeforeUnmount(() => { if (connectionTimer) window.clearTimeout(connectionTimer
       <article v-for="(task, taskIndex) in visibleTasks" :key="task.importTaskId" class="task-row" data-testid="dingtalk-sync-task" @click="taskMenuId = ''">
         <span class="id-cell">{{ task.taskId || task.importTaskId }}</span><strong>{{ task.userAlias }}</strong><div class="source-cell" :title="sourceNames(task)">{{ sourceNames(task) }}</div><div class="destination-cell" data-testid="task-destination" :title="destinationLabel(task)">{{ destinationLabel(task) }}</div><div class="rule-cell">{{ syncRule(task) }}</div><span class="exec-time" :title="task.latestSyncAt">{{ task.latestSyncAt }}</span>
         <label class="switch" :class="{ on: taskEnabled(task) }" role="switch" :aria-checked="taskEnabled(task)" :aria-label="`${taskEnabled(task) ? '停用' : '启用'}任务${task.taskId || task.importTaskId}`" @click.stop><input type="checkbox" :checked="taskEnabled(task)" @change="toggleTask(task)"/><span class="switch-slider"/></label>
-        <div class="menu-cell" @click.stop><button type="button" class="menu-trigger" :aria-label="`任务${task.taskId || task.importTaskId}操作菜单`" :aria-expanded="taskMenuId === task.importTaskId" @click="taskMenuId = taskMenuId === task.importTaskId ? '' : task.importTaskId"><MoreHorizontal :size="17"/></button><div v-if="taskMenuId === task.importTaskId" :class="['task-menu', { 'open-up': taskIndex >= visibleTasks.length - 2 }]" role="menu"><button type="button" role="menuitem" :aria-label="`执行任务${task.taskId || task.importTaskId}`" @click="executeTask(task)">执行</button><button type="button" role="menuitem" :aria-label="`编辑任务${task.taskId || task.importTaskId}`" @click="editTask(task)">编辑</button><button type="button" role="menuitem" class="danger" @click="deleteTask(task)">删除</button></div></div>
+        <div class="menu-cell" @click.stop><button type="button" class="menu-trigger" :aria-label="`任务${task.taskId || task.importTaskId}操作菜单`" :aria-expanded="taskMenuId === task.importTaskId" @click="taskMenuId = taskMenuId === task.importTaskId ? '' : task.importTaskId"><MoreHorizontal :size="17"/></button><div v-if="taskMenuId === task.importTaskId" :class="['task-menu', { 'open-up': taskIndex >= visibleTasks.length - 2 }]" role="menu"><button type="button" role="menuitem" :aria-label="`查看任务${task.taskId || task.importTaskId}`" @click="detailTask = task; taskMenuId = ''">详情</button><button type="button" role="menuitem" :aria-label="`执行任务${task.taskId || task.importTaskId}`" @click="executeTask(task)">执行</button><button type="button" role="menuitem" :aria-label="`编辑任务${task.taskId || task.importTaskId}`" @click="editTask(task)">编辑</button><button type="button" role="menuitem" class="danger" @click="deleteTask(task)">删除</button></div></div>
       </article>
       <p v-if="!visibleTasks.length" class="empty-records">暂无同步任务</p>
     </div>
 
     <div v-else class="record-table" role="region" aria-label="同步记录">
       <div class="record-head"><span>来源文档</span><span>保存位置</span><span>最近更新时间</span><span>引用智能体</span><span>状态</span><span>操作结果</span><span>操作</span></div>
-      <article v-for="record in visibleRecords" :key="record.recordId || record.importTaskId" class="record-row" data-testid="dingtalk-sync-record"><div class="source-cell" :title="sourceNames(record)"><strong>{{ sourceNames(record) }}</strong><small>{{ record.userAlias }}</small></div><div class="destination-cell" :title="record.destinationPath">{{ record.destinationPath }}</div><span class="exec-time" :title="record.latestSyncAt">{{ record.latestSyncAt }}</span><span class="agent-cell" :title="agentNames(record)">{{ agentNames(record) }}</span><span class="record-status" :class="{ warning: ['同步失败', '部分失败'].includes(record.status), running: ['待执行', '同步中'].includes(record.status) }"><i/>{{ record.status }}</span><span class="result-cell" :title="resultText(record)">{{ resultText(record) }}</span><button type="button" class="record-detail-link" :aria-label="`查看同步记录${record.recordId || record.importTaskId}`" @click="detailRecord = record">详情</button></article>
+      <article v-for="record in visibleRecords" :key="record.recordId || record.importTaskId" class="record-row" data-testid="dingtalk-sync-record"><div class="source-cell" :title="sourceNames(record)"><strong>{{ sourceNames(record) }}</strong><small>{{ record.userAlias }}</small></div><div class="destination-cell" data-testid="record-destination" :title="destinationLabel(record)">{{ destinationLabel(record) }}</div><span class="exec-time" :title="record.latestSyncAt">{{ record.latestSyncAt }}</span><span class="agent-cell" :title="agentNames(record)">{{ agentNames(record) }}</span><span class="record-status" :class="{ warning: ['同步失败', '部分失败'].includes(record.status), running: ['待执行', '同步中'].includes(record.status) }"><i/>{{ record.status }}</span><span class="result-cell" :title="resultText(record)">{{ resultText(record) }}</span><button type="button" class="record-detail-link" :aria-label="`查看同步记录${record.recordId || record.importTaskId}`" @click="detailRecord = record">详情</button></article>
       <p v-if="!visibleRecords.length" class="empty-records">暂无匹配的同步记录</p>
     </div>
     <div class="record-pagination"><span>共 {{ currentRows.length }} 条</span><button type="button" :disabled="recordPage === 1" aria-label="上一页同步记录" @click="recordPage--">上一页</button><span>{{ recordPage }} / {{ recordPages }}</span><button type="button" :disabled="recordPage >= recordPages" aria-label="下一页同步记录" @click="recordPage++">下一页</button></div>
   </section>
 
   <ElDialog :model-value="Boolean(detailRecord)" title="同步详情" width="min(900px,95vw)" align-center @close="detailRecord = null"><section v-if="detailRecord" data-testid="dingtalk-sync-detail" class="sync-detail"><p>{{ detailRecord.recordId || detailRecord.importTaskId }} · {{ destinationLabel(detailRecord) }}</p><p>引用智能体：{{ agentNames(detailRecord) }} · {{ refreshResult(detailRecord) }}</p><p v-if="stoppedCount(detailRecord)" class="stopped-note" data-testid="detail-stopped-count">{{ stoppedCount(detailRecord) }} 篇已停止同步，删除后调度不再重建，可手动重新同步。</p><table><thead><tr><th>来源文档</th><th>源更新时间</th><th>同步状态</th><th>失败原因</th><th>当前保存位置</th><th>已停止同步</th><th>操作</th></tr></thead><tbody><tr v-for="mapping in detailRecord.documentMappings" :key="mapping.localFileId || mapping.sourceDocumentId"><td>{{ mapping.sourceName }}</td><td>{{ mapping.sourceModifiedAt || '—' }}</td><td>{{ documentSyncStatus(mapping) }}</td><td>{{ documentFailureReason(mapping) }}</td><td>{{ mappingCurrentPath(detailRecord, mapping) }}</td><td>{{ mapping.syncStoppedAt ? '已停止' : '否' }}</td><td><button v-if="mapping.syncStoppedAt && mapping.localFileId" type="button" class="resync-link" :aria-label="`重新同步此文档${mapping.sourceName}`" @click="emit('resync-document', { importTaskId: detailRecord.importTaskId, localFileId: mapping.localFileId })">重新同步此文档</button><span v-else>—</span></td></tr></tbody></table></section><template #footer><ElButton @click="detailRecord = null">关闭</ElButton></template></ElDialog>
+
+  <ElDialog :model-value="Boolean(detailTask)" title="任务详情" width="min(900px,95vw)" align-center @close="detailTask = null"><section v-if="detailTask" data-testid="dingtalk-task-detail" class="sync-detail"><p>{{ detailTask.taskId || detailTask.importTaskId }} · {{ destinationLabel(detailTask) }}</p><p v-if="stoppedCount(detailTask)" class="stopped-note" data-testid="task-detail-stopped-count">{{ stoppedCount(detailTask) }} 篇已停止同步，删除后调度不再重建，可手动重新同步。</p><table><thead><tr><th>来源文档</th><th>同步状态</th><th>失败原因</th><th>当前保存位置</th><th>已停止同步</th><th>操作</th></tr></thead><tbody><tr v-for="mapping in detailTask.documentMappings" :key="mapping.localFileId || mapping.sourceDocumentId"><td>{{ mapping.sourceName }}</td><td>{{ documentSyncStatus(mapping) }}</td><td>{{ documentFailureReason(mapping) }}</td><td>{{ mappingCurrentPath(detailTask, mapping) }}</td><td>{{ mapping.syncStoppedAt ? '已停止' : '否' }}</td><td><button v-if="mapping.syncStoppedAt && mapping.localFileId" type="button" class="resync-link" :aria-label="`重新同步此文档${mapping.sourceName}`" @click="emit('resync-document', { importTaskId: detailTask.importTaskId, localFileId: mapping.localFileId })">重新同步此文档</button><span v-else>—</span></td></tr></tbody></table></section><template #footer><ElButton @click="detailTask = null">关闭</ElButton></template></ElDialog>
 
   <ElDialog v-if="canManage" v-model="connectionOpen" title="配置数据源连接" width="520px" align-center :close-on-click-modal="false"><ElForm label-position="top" @submit.prevent="testConnection"><ElFormItem label="Client ID" required><ElInput v-model="connection.clientId" maxlength="256" autocomplete="off" placeholder="请输入 Client ID"/></ElFormItem><ElFormItem label="Client Secret" required><ElInput v-model="connection.clientSecret" type="password" show-password maxlength="512" autocomplete="new-password" placeholder="请输入 Client Secret"/></ElFormItem></ElForm><template #footer><ElButton @click="connectionOpen = false">取消</ElButton><ElButton type="primary" :disabled="!connection.clientId.trim() || !connection.clientSecret.trim()" :loading="connectionChecking" @click="testConnection">测试连接并保存</ElButton></template></ElDialog>
 </section>

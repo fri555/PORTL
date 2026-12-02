@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, toRaw, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, toRaw, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   Check,
@@ -24,9 +24,24 @@ import FontUploadDialog from './FontUploadDialog.vue'
 import { useFontLibrary } from '@/composables/useFontLibrary'
 
 const route = useRoute()
-const assets = ref<ContentAsset[]>(initialContentAssets.map(item => ({ ...item })))
-const activeCategory = ref<AssetCategory>('镜头库')
+/** 本地确定性镜头数据：保留原始 8 条，再补足 4 页，验证真实分页与去重。 */
+const deterministicShots: ContentAsset[] = Array.from({ length: 32 }, (_, index) => {
+  const base = initialContentAssets[index % 8]!
+  const sequence = index + 9
+  return {
+    ...base,
+    id: `SH-LOCAL-${String(sequence).padStart(3, '0')}`,
+    name: `${['防水', '雪地', '细节', '远景', '实测', '鞋身', '鞋底', '山路'][index % 8]}素材 ${String(sequence).padStart(2, '0')}`,
+    preview: base.preview,
+    size: `${8 + (index * 7) % 48} MB`,
+    authorizationStatus: (['无需授权', '永久授权', '授权生效中', '即将到期'] as const)[index % 4]!,
+    tags: [...base.tags, index % 2 ? '秋冬上新' : '户外'],
+  }
+})
+const assets = ref<ContentAsset[]>([...initialContentAssets.map(item => ({ ...item })), ...deterministicShots])
+const activeCategory = ref<AssetCategory>(route.query.category === 'font' ? '字体库' : '镜头库')
 const query = ref('')
+const appliedQuery = ref('')
 const authorizationFilter = ref('')
 const uploadOpen = ref(false)
 const directoryOpen = ref(false)
@@ -36,6 +51,12 @@ const customTag = ref('')
 const selectedDirectoryDraft = ref('')
 const selectedTagsDraft = ref<string[]>([])
 const detailAsset = ref<ContentAsset | null>(null)
+const detailLoading = ref(false)
+const detailError = ref(false)
+const downloadPending = ref(false)
+const previewOpen = ref(false)
+const previewError = ref(false)
+const previewRetry = ref(0)
 const uploadError = ref('')
 const statusMessage = ref('')
 // 字体分类级联选择：[大类, 子分类]；['','']=全部（只选大类=筛该大类全部，选到子类=筛具体子类）。
@@ -70,16 +91,19 @@ watch(activeCategory, async (cat) => {
 
 const categoryLabel = computed(() => activeCategory.value.replace('库', ''))
 const isOnlyShot = computed(() => route.query.only === 'shot')
+// 默认严格复刻线上「镜头库」；?legacy=1 保留本地六类资产与字体库扩展入口。
+const legacyMode = computed(() => route.query.legacy === '1' || route.query.category === 'font')
+const libraryTitle = computed(() => legacyMode.value ? (isOnlyShot.value ? '资产库' : '素材库') : '镜头库')
 const visibleCategories = computed<AssetCategory[]>(() => {
-  if (isOnlyShot.value) return ['镜头库'] as AssetCategory[]
+  if (!legacyMode.value || isOnlyShot.value) return ['镜头库'] as AssetCategory[]
   return assetCategories
 })
 const categoryCount = (category: AssetCategory) => category === '字体库' ? fontAssets.value.length : assets.value.filter(item => item.category === category).length
 /** 字体库 tab 的隐藏不变量：字体由原内容中心维护，本页只读展示，因此走独立的筛选/卡片/详情/下载路径，不进入视频类上传与 meta-label 契约。 */
 const isFontSection = computed(() => activeCategory.value === '字体库')
-const visibleAssets = computed(() => {
+const filteredAssets = computed(() => {
   if (isFontSection.value) return [] as ContentAsset[]
-  const keyword = query.value.trim().toLowerCase()
+  const keyword = appliedQuery.value.trim().toLowerCase()
   return assets.value.filter(item => {
     if (item.category !== activeCategory.value) return false
     if (authorizationFilter.value && item.authorizationStatus !== authorizationFilter.value) return false
@@ -87,6 +111,53 @@ const visibleAssets = computed(() => {
     return [item.name, item.extension, item.brand, item.classification, item.creator, item.tags.join(' '), ...item.detailSections.flatMap(section => section.fields.map(detail => detail.value))].join(' ').toLowerCase().includes(keyword)
   })
 })
+const libraryAssets = computed(() => assets.value.filter(item => item.category === activeCategory.value))
+const isLibraryEmpty = computed(() => !isFontSection.value && (libraryAssets.value.length === 0 || demoState.value === 'empty'))
+const PAGE_SIZE = 20
+const visibleAssets = ref<ContentAsset[]>([])
+const pageNum = ref(0)
+const totalCount = ref(0)
+const listLoading = ref(true)
+const listLoadingMore = ref(false)
+const initialError = ref(false)
+const pageError = ref(false)
+let listRequest = 0
+let listTimer: ReturnType<typeof setTimeout> | undefined
+const demoState = computed(() => String(route.query.demoState ?? ''))
+const hasMore = computed(() => visibleAssets.value.length < totalCount.value)
+
+async function loadPage(reset = false) {
+  if (!reset && (listLoading.value || listLoadingMore.value || !hasMore.value || isFontSection.value)) return
+  const request = ++listRequest
+  if (reset) {
+    listLoading.value = true
+    pageNum.value = 0
+    visibleAssets.value = []
+  } else {
+    listLoadingMore.value = true
+  }
+  initialError.value = false
+  pageError.value = false
+  await new Promise<void>(resolve => { listTimer = setTimeout(resolve, 80) })
+  if (request !== listRequest) return
+  const nextPage = reset ? 1 : pageNum.value + 1
+  if (demoState.value === 'error' || (demoState.value === 'pagination-error' && nextPage > 1)) {
+    if (reset) initialError.value = true
+    else pageError.value = true
+  } else {
+    const source = filteredAssets.value
+    const list = source.slice((nextPage - 1) * PAGE_SIZE, nextPage * PAGE_SIZE)
+    // materialId 对应本地 ContentAsset.id；跨页重复数据不进入网格。
+    const seen = new Set(visibleAssets.value.map(item => item.id))
+    visibleAssets.value = reset ? list : [...visibleAssets.value, ...list.filter(item => !seen.has(item.id))]
+    pageNum.value = nextPage
+    totalCount.value = source.length
+  }
+  listLoading.value = false
+  listLoadingMore.value = false
+}
+watch([activeCategory, authorizationFilter, appliedQuery, demoState], () => { void loadPage(true) }, { immediate: true })
+onBeforeUnmount(() => { listRequest += 1; clearTimeout(listTimer) })
 const visibleFonts = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   const [topFilter, subFilter] = fontCategoryPath.value
@@ -97,7 +168,42 @@ const visibleFonts = computed(() => {
     return `${font.name} ${font.fontFile}`.toLowerCase().includes(keyword)
   })
 })
-const resultCount = computed(() => (isFontSection.value ? visibleFonts.value.length : visibleAssets.value.length))
+const resultCount = computed(() => (isFontSection.value ? visibleFonts.value.length : totalCount.value))
+function applySearch() {
+  if (!isFontSection.value) appliedQuery.value = query.value.trim()
+}
+function onSearchInput() {
+  if (!query.value) appliedQuery.value = ''
+}
+function clearSearch() {
+  query.value = ''
+  appliedQuery.value = ''
+}
+function changeCategory(category: AssetCategory) {
+  activeCategory.value = category
+  authorizationFilter.value = ''
+  fontCategoryPath.value = ['', '']
+  statusMessage.value = ''
+  query.value = ''
+  appliedQuery.value = ''
+}
+const assetScrollEl = ref<HTMLElement | null>(null)
+function onAssetScroll() {
+  const element = assetScrollEl.value
+  if (element && element.scrollHeight - element.scrollTop - element.clientHeight < 160) void loadPage()
+}
+function onDropFiles(event: DragEvent) {
+  uploadDragging.value = false
+  void addFiles(Array.from(event.dataTransfer?.files ?? []))
+}
+function uploadStageText(item: UploadItem) {
+  if (item.stage === 'validating') return '正在校验'
+  if (item.stage === 'uploading') return '正在上传文件'
+  if (item.stage === 'submitting') return '文件已上传，正在提交审核'
+  if (item.stage === 'submitted') return '已提交审核'
+  if (item.stage === 'failed') return item.error || '文件上传失败'
+  return `${Math.max(0.1, item.file.size / 1024 / 1024).toFixed(1)}MB · 待提交`
+}
 
 /** 分类 → CSS 字体族回退映射：真实字体加载失败时的近似降级预览。 */
 const FONT_CATEGORY_FAMILIES: Record<string, string> = {
@@ -130,6 +236,7 @@ function fontPreviewFamily(font: FontAsset) {
 const fontFaceLoading = ref(false)
 const fontFaceFamily = ref<string | null>(null)
 const fontFaceError = ref(false)
+const fontPreviewText = ref('')
 
 function isFontExpired(font: FontAsset | null) {
   return font?.authorizationStatus === '授权已过期'
@@ -142,8 +249,7 @@ async function openFontDetail(font: FontAsset) {
   fontFaceError.value = false
   fontFaceLoading.value = true
   try {
-    const family = await loadFont(font)
-    fontFaceFamily.value = family
+    fontFaceFamily.value = await loadFont(font)
   } catch {
     fontFaceError.value = true
   } finally {
@@ -151,8 +257,7 @@ async function openFontDetail(font: FontAsset) {
   }
 }
 
-/** 抽屉内实时预览：优先用真实 FontFace family，失败时降级回 CSS 近似。 */
-const fontPreviewText = ref('')
+/** 详情抽屉字体名预览：优先用真实 FontFace family，失败时降级回 CSS 近似。 */
 const currentFontFamily = computed(() => {
   if (!detailFont.value) return 'sans-serif'
   if (fontFaceFamily.value) return `"${fontFaceFamily.value}"`
@@ -265,6 +370,8 @@ function onFontUploadSubmit(payload: FontUploadPayload) {
       ? { start: payload.authorizationStart, end: payload.authorizationEnd }
       : undefined,
     authorizationDoc: '未关联',
+    visibilityDuration: payload.visibilityDuration,
+    tags: payload.tags,
     description: payload.description,
   }
   // 固定排序：用户上传字体始终排在预置 manifest 字体之后，新上传追加到 user 段末尾，提交即时与刷新后顺序一致。
@@ -274,6 +381,26 @@ function onFontUploadSubmit(payload: FontUploadPayload) {
 }
 
 const supportedExtensions = ['MP4', 'AVI', 'MOV', 'WMV', 'FLV']
+const fileAccept = '.mp4,.avi,.mov,.wmv,.flv,video/mp4,video/x-msvideo,video/quicktime,video/x-ms-wmv,video/x-flv'
+type UploadStage = 'validating' | 'ready' | 'uploading' | 'submitting' | 'submitted' | 'failed'
+interface UploadItem {
+  key: string
+  file: File
+  stage: UploadStage
+  error: string
+  result?: ContentAsset
+}
+const uploadItems = ref<UploadItem[]>([])
+const assetFileInput = ref<HTMLInputElement | null>(null)
+const assetFolderInput = ref<HTMLInputElement | null>(null)
+const uploadDragging = ref(false)
+const uploadSubmitting = ref(false)
+const formTouched = ref(false)
+const validating = computed(() => uploadItems.value.some(item => item.stage === 'validating'))
+const uploadBusy = computed(() => uploadSubmitting.value || uploadItems.value.some(item => ['uploading', 'submitting'].includes(item.stage)))
+const failedUploadCount = computed(() => uploadItems.value.filter(item => item.stage === 'failed').length)
+const canSubmitUpload = computed(() => uploadItems.value.length > 0 && !validating.value && !uploadBusy.value)
+const uploadSubmitLabel = computed(() => uploadSubmitting.value ? '正在提交' : failedUploadCount.value ? '重试失败文件' : '提交审核')
 
 /**
  * 名称长度上限 50：沿用原「素材名称」输入框的 maxlength=50。
@@ -429,6 +556,9 @@ function uploadedDetailSections(extension: string, size: string, now: string): A
 
 function resetForm() {
   Object.assign(form, { file: null, directory: '', tags: [], itemCode: '', authorizationDuration: '永久有效', description: '', commercial: '是', visibility: '永久可见' })
+  uploadItems.value = []
+  uploadSubmitting.value = false
+  formTouched.value = false
   uploadError.value = ''
   customTag.value = ''
   customTagOpen.value = false
@@ -440,19 +570,47 @@ function openUpload() {
   statusMessage.value = ''
 }
 
+async function addFiles(files: File[]) {
+  if (uploadBusy.value) return
+  const additions: UploadItem[] = []
+  for (const file of files) {
+    const key = `${file.webkitRelativePath || file.name}:${file.size}:${file.lastModified}`
+    if (uploadItems.value.some(item => item.key === key)) continue
+    const item: UploadItem = { key, file, stage: 'validating', error: '' }
+    uploadItems.value.push(item)
+    additions.push(item)
+  }
+  form.file = uploadItems.value[0]?.file ?? null
+  await Promise.all(additions.map(async (item) => {
+    const extension = item.file.name.split('.').pop()?.toUpperCase() ?? ''
+    const message = !assetNameFromFile(item.file)
+      ? '文件名无法生成素材名称，请重命名后上传'
+      : !supportedExtensions.includes(extension)
+        ? '文件格式不支持'
+        : !item.file.size
+          ? '文件为空，请重新选择'
+          : item.file.size > 50 * 1024 * 1024
+            ? '单个视频不能超过 50MB'
+            : ''
+    if (message) {
+      uploadItems.value = uploadItems.value.filter(entry => entry.key !== item.key)
+      uploadError.value = `${item.file.name}：${message}`
+    } else {
+      item.stage = 'ready'
+    }
+  }))
+}
+
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0] ?? null
-  if (!file) return
-  const extension = file.name.split('.').pop()?.toUpperCase() ?? ''
-  if (!supportedExtensions.includes(extension)) {
-    form.file = null
-    uploadError.value = '文件格式不支持'
-    input.value = ''
-    return
-  }
-  form.file = file
-  uploadError.value = ''
+  void addFiles(Array.from(input.files ?? []))
+  input.value = ''
+}
+
+function removeUploadItem(key: string) {
+  if (uploadBusy.value) return
+  uploadItems.value = uploadItems.value.filter(item => item.key !== key)
+  form.file = uploadItems.value[0]?.file ?? null
 }
 
 function openDirectoryPicker() {
@@ -495,47 +653,151 @@ function confirmTags() {
   tagOpen.value = false
 }
 
-function submitUpload() {
-  if (!form.file || !form.directory || form.tags.length === 0 || !form.itemCode.trim()) {
-    uploadError.value = '请补充文件、上传目录、标签和关联货号'
+async function submitUpload() {
+  formTouched.value = true
+  if (!canSubmitUpload.value) return
+  // 目录、标签、描述是生产必填；关联货号保留为本地扩展必填，不能因视觉对齐而丢失。
+  if (!form.directory || form.tags.length === 0 || !form.description.trim() || !form.itemCode.trim()) {
+    uploadError.value = !form.directory ? '请选择上传目录' : !form.tags.length ? '请至少选择一个标签' : !form.description.trim() ? '请输入素材描述' : '请填写关联货号'
     return
   }
-  const name = assetNameFromFile(form.file)
-  if (!name) {
-    uploadError.value = '文件名无法生成素材名称，请重命名后上传'
-    return
+  uploadError.value = ''
+  uploadSubmitting.value = true
+  const pending = uploadItems.value.filter(item => item.stage === 'ready' || item.stage === 'failed')
+  const succeeded: ContentAsset[] = []
+  for (const item of pending) {
+    item.error = ''
+    item.stage = 'uploading'
+    await new Promise<void>(resolve => setTimeout(resolve, 40))
+    item.stage = 'submitting'
+    await new Promise<void>(resolve => setTimeout(resolve, 40))
+    const name = assetNameFromFile(item.file)
+    if (!name) {
+      item.stage = 'failed'
+      item.error = '文件名无法生成素材名称，请重命名后上传'
+      continue
+    }
+    const extension = item.file.name.split('.').pop()?.toUpperCase() ?? 'MP4'
+    const now = '2026-11-15 18:30:00'
+    const size = item.file.size ? `${Math.max(0.01, item.file.size / 1024 / 1024).toFixed(2)} MB` : '待识别'
+    const newAsset: ContentAsset = {
+      id: `UPLOAD-${Date.now()}-${item.key.length}`,
+      name,
+      category: activeCategory.value,
+      type: categoryLabel.value,
+      extension,
+      rating: 0,
+      size,
+      brand: '待识别',
+      classification: form.tags.find(tag => ['冲锋衣', '徒步鞋', '卫衣', '板鞋'].includes(tag)) ?? '未分类',
+      auditStatus: '审核中',
+      aiStatus: '等待识别',
+      authorizationStatus: uploadAuthorizationStatus(),
+      creator: '当前用户',
+      createdAt: now,
+      updatedAt: now,
+      directory: form.directory,
+      tags: [...form.tags],
+      preview: '/PORTL/assets/video-generation/element-replace/source-poster.png',
+      detailSections: uploadedDetailSections(extension, size, now),
+    }
+    item.result = newAsset
+    item.stage = 'submitted'
+    succeeded.push(newAsset)
   }
-  const extension = form.file.name.split('.').pop()?.toUpperCase() ?? 'MP4'
-  const now = '2026-11-15 18:30:00'
-  const size = form.file.size ? `${Math.max(0.01, form.file.size / 1024 / 1024).toFixed(2)} MB` : '待识别'
-  const newAsset: ContentAsset = {
-    id: `UPLOAD-${Date.now()}`,
-    name,
-    category: activeCategory.value,
-    type: categoryLabel.value,
-    extension,
-    rating: 0,
-    size,
-    brand: '待识别',
-    classification: form.tags.find(tag => ['冲锋衣', '徒步鞋', '卫衣', '板鞋'].includes(tag)) ?? '未分类',
-    auditStatus: '审核中',
-    aiStatus: '等待识别',
-    authorizationStatus: uploadAuthorizationStatus(),
-    creator: '当前用户',
-    createdAt: now,
-    updatedAt: now,
-    directory: form.directory,
-    tags: [...form.tags],
-    preview: '/PORTL/assets/video-generation/element-replace/source-poster.png',
-    detailSections: uploadedDetailSections(extension, size, now),
+  assets.value = [...succeeded.reverse(), ...assets.value]
+  uploadSubmitting.value = false
+  if (succeeded.length === pending.length && uploadItems.value.every(item => item.stage === 'submitted')) {
+    uploadOpen.value = false
+    void loadPage(true)
+    statusMessage.value = `${succeeded.map(item => item.name).join('、')} 已进入审核队列`
+  } else {
+    uploadError.value = '部分文件提交失败，请重试失败文件'
   }
-  assets.value = [newAsset, ...assets.value]
-  uploadOpen.value = false
-  statusMessage.value = `${newAsset.name} 已进入审核队列`
 }
 
 function detailTitle(asset: ContentAsset) {
   return `${asset.category.replace('库', '')}详情`
+}
+
+const productionDetail = computed(() => {
+  const asset = detailAsset.value
+  if (!asset || asset.category !== '镜头库') return null
+  const section = (title: string) => asset.detailSections.find(item => item.title === title)
+  const legacyBasic = section('基础信息')?.fields ?? []
+  const legacyAttrs = section('镜头库属性')?.fields ?? []
+  const basicValue = (label: string, fallback = '—') => detailValue(asset, label).trim() || fallback
+  const attrValue = (label: string, fallback = '—') => legacyAttrs.find(field => field.label === label)?.value.trim() || fallback
+  const formatSize = basicValue('格式 / 大小')
+  const creatorAndTime = asset.creator === '当前用户' ? asset.creator : asset.creator
+  return {
+    related: [
+      { label: '关联货号', value: basicValue('关联货号'), source: '上传填写' as const },
+      ...(section('关联内容')?.fields.filter(field => field.label !== '关联货号') ?? []),
+    ],
+    basic: [
+      { label: '存储位置', value: asset.directory || basicValue('归属文件夹'), source: '上传填写' as const },
+      { label: '格式/大小', value: formatSize, source: '系统识别' as const },
+      { label: '尺寸', value: basicValue('尺寸', '1920×1080'), source: '系统识别' as const },
+      { label: '时长', value: assetDuration(asset) || '—', source: '系统识别' as const },
+      { label: '分辨率', value: basicValue('分辨率', '1920×1080'), source: '系统识别' as const },
+      { label: '帧率（帧/秒）', value: basicValue('帧率（帧/秒）', basicValue('帧率', '25')), source: '系统识别' as const },
+      { label: '创建人', value: creatorAndTime, source: '系统识别' as const },
+      { label: '创建时间', value: asset.createdAt || basicValue('创建时间'), source: '系统识别' as const },
+    ],
+    attrs: [
+      { label: '类型', value: asset.type || '镜头', source: '系统识别' as const },
+      { label: '景别', value: attrValue('景别'), source: 'AI识别' as const },
+      { label: '场景', value: attrValue('场景', asset.classification), source: 'AI识别' as const },
+      { label: '模特', value: attrValue('模特', '无人物出镜'), source: 'AI识别' as const },
+      { label: '素材描述', value: attrValue('素材描述'), source: '上传填写' as const },
+      { label: '画面描述', value: attrValue('画面描述'), source: 'AI识别' as const },
+      { label: '标签', value: asset.tags.join('、'), source: '上传填写' as const },
+    ],
+    extraGroups: [
+      { title: '基础信息', fields: legacyBasic.filter(field => !['存储位置', '归属文件夹', '格式 / 大小', '尺寸', '时长', '分辨率', '帧率', '帧率（帧/秒）', '创建人', '关联货号'].includes(field.label)) },
+      { title: '镜头库属性', fields: legacyAttrs.filter(field => !['景别', '场景', '模特', '素材描述', '画面描述', '实际时长'].includes(field.label)) },
+      { title: '标签', fields: section('标签')?.fields ?? [] },
+      { title: '授权状态', fields: section('授权状态')?.fields ?? [] },
+    ].filter(group => group.fields.length > 0),
+    legacyLabels: new Set([...legacyBasic, ...legacyAttrs].map(field => field.label)),
+  }
+})
+
+let detailRequest = 0
+async function openDetail(asset: ContentAsset) {
+  const request = ++detailRequest
+  detailAsset.value = asset
+  detailLoading.value = true
+  detailError.value = false
+  previewOpen.value = false
+  previewError.value = false
+  await new Promise<void>(resolve => setTimeout(resolve, 100))
+  if (request !== detailRequest) return
+  detailError.value = demoState.value === 'detail-error'
+  detailLoading.value = false
+}
+function closeDetail() {
+  detailRequest += 1
+  detailAsset.value = null
+  previewOpen.value = false
+}
+function assetResolution(asset: ContentAsset) {
+  return detailValue(asset, '分辨率') || detailValue(asset, '分辨率 / 比例').split('·')[0]?.trim() || (asset.category === '镜头库' ? '1920×1080' : '—')
+}
+const assetVideoUrl = '/PORTL/assets/video-generation/element-replace/demo-source.mp4'
+async function downloadAsset() {
+  if (!detailAsset.value || downloadPending.value) return
+  downloadPending.value = true
+  try {
+    await new Promise<void>(resolve => setTimeout(resolve, 250))
+    const anchor = document.createElement('a')
+    anchor.href = assetVideoUrl
+    anchor.download = `${detailAsset.value.name}.${detailAsset.value.extension.toLowerCase()}`
+    anchor.click()
+  } finally {
+    downloadPending.value = false
+  }
 }
 
 function isLongDetail(value: string) {
@@ -544,30 +806,37 @@ function isLongDetail(value: string) {
 </script>
 
 <template>
-  <section class="asset-library" data-testid="asset-library">
+  <main class="asset-library" data-testid="asset-library">
     <header class="asset-header">
-      <h1 data-testid="asset-library-title">{{ isOnlyShot ? '资产库' : '素材库' }}</h1>
+      <h1 data-testid="asset-library-title">{{ libraryTitle }}</h1>
+      <button v-if="!isLibraryEmpty" class="primary-button" :data-testid="isFontSection ? 'font-upload-open' : 'open-asset-upload'" @click="isFontSection ? fontUploadOpen = true : openUpload()"><Upload :size="16" />上传{{ isFontSection ? '字体' : categoryLabel }}</button>
     </header>
 
-    <div class="asset-tabs" role="tablist" aria-label="资产子库">
-      <button
-        v-for="category in visibleCategories"
-        :key="category"
-        role="tab"
-        :aria-selected="activeCategory === category"
-        :class="{ active: activeCategory === category }"
-        @click="activeCategory = category; authorizationFilter = ''; fontCategoryPath = ['', '']; statusMessage = ''; if (category === '字体库') { query = '' }"
-      >
-        {{ category }}<span>{{ categoryCount(category) }}</span>
-      </button>
-    </div>
-
-    <div class="asset-toolbar">
+    <form v-if="!isLibraryEmpty" class="asset-library__search" @submit.prevent="applySearch">
       <label class="search-box">
         <Search :size="16" />
         <input v-if="isFontSection" v-model="query" aria-label="搜索字体名称" placeholder="搜索字体名称" />
-        <input v-else v-model="query" aria-label="搜索资产" placeholder="搜索名称、台词/口播、画面、画面文字、提示词" />
+        <input v-else v-model="query" aria-label="搜索镜头" placeholder="搜索具体镜头……" @input="onSearchInput" />
+        <button v-if="!isFontSection && query" type="button" aria-label="清空搜索" @click="clearSearch"><X :size="14" /></button>
       </label>
+      <button class="primary-button" type="submit">{{ isFontSection ? '查询' : '查询' }}</button>
+      <button v-if="isFontSection" class="primary-button" type="button" data-testid="font-upload-btn" @click="fontUploadOpen = true"><Upload :size="16" />上传字体</button>
+    </form>
+
+    <div v-if="legacyMode" class="asset-extension-row">
+      <div class="asset-tabs" role="tablist" aria-label="资产子库">
+        <button
+          v-for="category in visibleCategories"
+          :key="category"
+          type="button"
+          role="tab"
+          :aria-selected="activeCategory === category"
+          :class="{ active: activeCategory === category }"
+          @click="changeCategory(category)"
+        >
+          {{ category }}<span>{{ categoryCount(category) }}</span>
+        </button>
+      </div>
       <FontCategoryCascader
         v-if="isFontSection"
         v-model="fontCategoryPath"
@@ -579,8 +848,7 @@ function isLongDetail(value: string) {
         aria-label="字体分类"
         test-id="font-category-cascader"
       />
-      <!-- 授权状态只面向非字体库：不能写 v-else，否则选英文字体隐去子分类下拉时会落到 else 分支、把授权筛选塞进字体库工具栏 -->
-      <select v-if="!isFontSection" v-model="authorizationFilter" aria-label="授权状态">
+      <select v-if="!isFontSection && !isLibraryEmpty" v-model="authorizationFilter" aria-label="授权状态">
         <option value="">授权：全部</option>
         <option>授权生效中</option>
         <option>永久授权</option>
@@ -588,78 +856,123 @@ function isLongDetail(value: string) {
         <option>授权已过期</option>
         <option>无需授权</option>
       </select>
-      <button v-if="isFontSection" class="primary-button" @click="() => {}">查询</button>
-      <button v-if="isFontSection" class="primary-button" data-testid="font-upload-btn" @click="fontUploadOpen = true"><Upload :size="16" />上传字体</button>
-      <button v-else class="primary-button" data-testid="open-asset-upload" @click="openUpload"><Upload :size="16" />上传{{ categoryLabel }}</button>
     </div>
 
     <div v-if="statusMessage" class="queue-message" role="status"><Check :size="16" />{{ statusMessage }}</div>
+    <div v-if="legacyMode" class="result-bar">共 {{ resultCount }} 项 · {{ activeCategory }}</div>
 
-    <div class="result-bar">共 {{ resultCount }} 项 · {{ activeCategory }}</div>
-
-    <div v-if="isFontSection && fontLoading" class="asset-empty"><Loader2 :size="18" class="spin" />加载中…</div>
-    <div v-else-if="isFontSection" class="font-grid" data-testid="font-grid">
-      <article v-for="font in visibleFonts" :key="font.id" class="font-card" data-testid="font-card" @click="openFontDetail(font)">
-        <div class="font-preview">
-          <span class="font-sample" :style="{ fontFamily: fontPreviewFamily(font) }">{{ font.name }}</span>
-        </div>
-        <div class="font-card-body">
-          <div class="font-card-title">
-            <strong :title="font.name">{{ font.name }}</strong>
-            <span class="chip" :class="`authorization-${font.authorizationStatus}`">{{ font.authorizationStatus }}</span>
+    <div v-if="isFontSection" class="asset-scroll">
+      <div v-if="fontLoading" class="asset-empty"><Loader2 :size="18" class="spin" />加载中…</div>
+      <div v-else class="font-grid" data-testid="font-grid">
+        <article v-for="font in visibleFonts" :key="font.id" class="font-card" data-testid="font-card" @click="openFontDetail(font)">
+          <div class="font-preview"><span class="font-sample" :style="{ fontFamily: fontPreviewFamily(font) }">{{ font.name }}</span></div>
+          <div class="font-card-body">
+            <div class="font-card-title"><strong :title="font.name">{{ font.name }}</strong><span class="chip" :class="`authorization-${font.authorizationStatus}`">{{ font.authorizationStatus }}</span></div>
+            <div class="font-card-meta"><span class="font-category">{{ font.category }}</span><span class="font-size">{{ font.size }}</span></div>
           </div>
-          <div class="font-card-meta">
-            <span class="font-category">{{ font.category }}</span>
-            <span class="font-size">{{ font.size }}</span>
-          </div>
-        </div>
-      </article>
-    </div>
-    <div v-else class="asset-grid" data-testid="asset-grid">
-      <button v-for="asset in visibleAssets" :key="asset.id" class="asset-card" data-testid="asset-card" @click="detailAsset = asset">
-        <div class="asset-card__preview">
-          <img :src="asset.preview" :alt="asset.name" />
-          <span class="authorization-badge" :class="`authorization-${asset.authorizationStatus}`">{{ asset.authorizationStatus }}</span>
-          <i v-if="asset.auditStatus !== '已通过'" class="status-chip" :class="`audit-${asset.auditStatus}`">{{ asset.auditStatus }}</i>
-          <span v-if="asset.type === '镜头' || asset.type === '视频'" class="play-button"><Play :size="15" fill="currentColor" /></span>
-        </div>
-        <div class="asset-card__body">
-          <strong>{{ asset.name }}.{{ asset.extension }}</strong>
-          <div class="asset-card__meta">
-            <template v-for="(entry, entryIndex) in assetCardMetaEntries(asset)" :key="entry.label">
-              <span v-if="entryIndex > 0" class="meta-divider" aria-hidden="true"></span>
-              <span class="meta-item" :class="entryIndex === 0 ? 'meta-item--lead' : 'meta-item--fixed'"><span class="meta-label">{{ entry.label }}</span><span class="meta-value">{{ entry.value }}</span></span>
-            </template>
-          </div>
-        </div>
-      </button>
+        </article>
+      </div>
+      <div v-if="!fontLoading && visibleFonts.length === 0" class="asset-empty">未找到符合条件的字体</div>
     </div>
 
-    <div v-if="isFontSection && !fontLoading && visibleFonts.length === 0" class="asset-empty">未找到符合条件的字体</div>
-    <div v-else-if="!isFontSection && visibleAssets.length === 0" class="asset-empty">未找到符合条件的资产</div>
+    <div v-else-if="isLibraryEmpty" class="asset-library__empty">
+      <Folder :size="48" :stroke-width="1.2" />
+      <h2>暂无镜头库</h2>
+      <p>请点击「上传镜头」按钮开始上传第一个镜头</p>
+      <button class="primary-button" @click="openUpload"><Upload :size="16" />上传镜头</button>
+    </div>
+
+    <div v-else ref="assetScrollEl" class="asset-scroll" data-testid="asset-scroll" @scroll.passive="onAssetScroll">
+      <div v-if="listLoading" class="asset-grid" aria-busy="true" aria-label="正在加载镜头">
+        <div v-for="n in 10" :key="n" class="asset-skeleton"><span></span><span></span><span></span></div>
+      </div>
+      <div v-else-if="initialError" class="asset-state">
+        <h2>镜头加载失败</h2><p>请稍后重试</p><button class="primary-button" @click="loadPage(true)">重新加载</button>
+      </div>
+      <template v-else>
+        <div v-if="visibleAssets.length" class="asset-grid" data-testid="asset-grid">
+          <article
+            v-for="asset in visibleAssets"
+            :key="asset.id"
+            class="asset-card"
+            data-testid="asset-card"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看 ${asset.name}.${asset.extension}`"
+            @click="openDetail(asset)"
+            @keydown.enter.prevent="openDetail(asset)"
+            @keydown.space.prevent="openDetail(asset)"
+          >
+            <div class="asset-card__preview">
+              <img :src="asset.preview" :alt="asset.name" loading="lazy" />
+              <span class="authorization-badge" :class="`authorization-${asset.authorizationStatus}`">{{ asset.authorizationStatus }}</span>
+              <i v-if="asset.auditStatus !== '已通过'" class="status-chip" :class="`audit-${asset.auditStatus}`">{{ asset.auditStatus }}</i>
+              <span v-if="asset.type === '镜头' || asset.type === '视频'" class="play-button"><Play :size="15" fill="currentColor" /></span>
+            </div>
+            <div class="asset-card__body">
+              <strong :title="`${asset.name}.${asset.extension}`">{{ asset.name }}.{{ asset.extension }}</strong>
+              <div class="asset-card__meta">
+                <span class="meta-resolution">{{ assetResolution(asset) }}</span>
+                <template v-for="(entry, entryIndex) in assetCardMetaEntries(asset)" :key="entry.label">
+                  <span v-if="entryIndex === 0" class="meta-divider" aria-hidden="true"></span>
+                  <span class="meta-item" :class="entryIndex === 0 ? 'meta-item--lead' : 'meta-item--fixed'"><span class="meta-label">{{ entry.label }}</span><span class="meta-value">{{ entry.value }}</span></span>
+                </template>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div v-else class="asset-state"><h2>暂无搜索结果</h2><p>请尝试其他关键词</p></div>
+        <div v-if="visibleAssets.length" class="asset-library__more">
+          <span v-if="listLoadingMore"><Loader2 :size="16" class="spin" />正在加载</span>
+          <div v-else-if="pageError" class="pagination-error" role="alert"><span>加载失败，已保留当前镜头</span><button class="plain-button" @click="loadPage()">重新加载</button></div>
+          <button v-else-if="hasMore" class="plain-button" @click="loadPage()">加载更多</button>
+          <span v-else>已展示全部镜头</span>
+        </div>
+      </template>
+    </div>
 
     <div v-if="uploadOpen" class="modal-layer" @click.self="uploadOpen = false">
-      <section class="modal upload-modal" role="dialog" :aria-label="`上传${categoryLabel}`" aria-modal="true">
+      <section class="modal upload-modal" role="dialog" :aria-label="`上传${categoryLabel}`" aria-modal="true" data-testid="asset-upload">
         <header><div><h2>上传{{ categoryLabel }}</h2><span class="review-flow">提交后进入审核队列</span></div><button aria-label="关闭上传弹窗" @click="uploadOpen = false"><X :size="20" /></button></header>
         <div class="upload-body">
-          <label class="upload-drop">
-            <input data-testid="asset-upload-file" type="file" accept=".mp4,.avi,.mov,.wmv,.flv,video/mp4,video/x-msvideo,video/quicktime,video/x-ms-wmv,video/x-flv" @change="onFileChange" />
-            <Upload :size="22" />
-            <strong>{{ form.file?.name || '选择视频文件' }}</strong>
-            <span>MP4、AVI、MOV、WMV、FLV</span>
-          </label>
+          <div class="upload-drop" @dragover.prevent="uploadDragging = true" @dragleave.prevent="uploadDragging = false" @drop.prevent="onDropFiles">
+            <Upload :size="22" /><strong>上传视频或文件夹</strong><span>支持 MP4、AVI、MOV、WMV、FLV，单文件不超过 50MB</span>
+            <div class="upload-drop__actions">
+              <button class="plain-button" @click="assetFileInput?.click()">选择视频</button>
+              <button class="plain-button" data-testid="asset-folder-chooser" @click="assetFolderInput?.click()">选择文件夹</button>
+            </div>
+            <input ref="assetFileInput" data-testid="asset-upload-file" type="file" multiple :accept="fileAccept" @change="onFileChange" />
+            <input ref="assetFolderInput" data-testid="asset-upload-folder" type="file" multiple webkitdirectory :accept="fileAccept" @change="onFileChange" />
+          </div>
+          <div class="upload-files">
+            <div class="upload-files__header"><span>添加附件（{{ uploadItems.length }}）</span><button v-if="uploadItems.length" class="text-button" @click="uploadItems = []; form.file = null">清空</button></div>
+            <div class="upload-files__list">
+              <div v-for="item in uploadItems" :key="item.key" class="upload-file" data-testid="asset-upload-file-row">
+                <FileText :size="28" />
+                <div class="upload-file__copy">
+                  <strong :title="item.file.webkitRelativePath || item.file.name">{{ item.file.webkitRelativePath || item.file.name }}</strong>
+                  <span :class="{ 'upload-file__error': item.stage === 'failed' }" :role="item.stage === 'failed' ? 'alert' : 'status'">
+                    <Loader2 v-if="['validating', 'uploading', 'submitting'].includes(item.stage)" :size="13" class="spin" />
+                    {{ uploadStageText(item) }}
+                  </span>
+                </div>
+                <button class="icon-button" :aria-label="`移除 ${item.file.name}`" :disabled="uploadBusy" @click="removeUploadItem(item.key)"><Trash2 :size="16" /></button>
+              </div>
+              <div v-if="!uploadItems.length" class="upload-files__empty">暂无本地文件，请在上方点击或拖拽文件</div>
+            </div>
+          </div>
           <div class="form-grid">
-            <div class="form-field form-field--full"><span>上传目录 <b>*</b></span><button class="select-field" data-testid="open-directory-picker" @click="openDirectoryPicker"><span>{{ form.directory || '请选择目录' }}</span><ChevronRight :size="16" /></button></div>
-            <div class="form-field form-field--full"><span>标签 <b>*</b></span><button class="select-field" data-testid="open-tag-picker" @click="openTagPicker"><span data-testid="selected-tags">{{ form.tags.length ? form.tags.join('、') : '请选择标签' }}</span><Plus :size="16" /></button></div>
+            <div class="form-field form-field--full" data-testid="asset-folder-trigger"><span>上传目录 <b>*</b></span><button class="select-field" data-testid="open-directory-picker" :aria-invalid="formTouched && !form.directory" @click="openDirectoryPicker"><span>{{ form.directory || '请选择目录' }}</span><ChevronRight :size="16" /></button></div>
+            <div class="form-field form-field--full" data-testid="asset-label-picker"><span>标签 <b>*</b></span><button class="select-field" data-testid="open-tag-picker" :aria-invalid="formTouched && !form.tags.length" @click="openTagPicker"><span data-testid="selected-tags">{{ form.tags.length ? form.tags.join('、') : '请选择标签' }}</span><Plus :size="16" /></button></div>
             <label class="form-field" data-testid="asset-item-code-field"><span>关联货号 <b>*</b></span><input v-model="form.itemCode" placeholder="输入货号，多个货号；间隔" /></label>
             <label class="form-field"><span>是否可商用</span><select v-model="form.commercial"><option>是</option><option>否</option><option>授权期内可用</option></select></label>
             <label class="form-field" data-testid="asset-authorization-duration-field"><span>授权时长</span><select v-model="form.authorizationDuration" aria-label="授权时长"><option>永久有效</option><option>限时有效</option></select></label>
             <label class="form-field" data-testid="asset-visibility-field"><span>可见保护期</span><select v-model="form.visibility" aria-label="可见保护期"><option>永久可见</option><option>3 天</option><option>7 天</option><option>15 天</option><option>永久保护（仅本部门）</option></select></label>
-            <label class="form-field form-field--full" data-testid="asset-description-field"><span>素材描述</span><textarea v-model="form.description" rows="3" maxlength="300" placeholder="画面内容、适用场景或制作要点" /></label>
+            <label class="form-field form-field--full" data-testid="asset-description-field"><span>素材描述 <b>*</b><small>{{ form.description.length }}/200</small></span><textarea v-model="form.description" rows="3" maxlength="200" required placeholder="请输入素材描述：画面内容/适用场景/制作要点" /></label>
           </div>
-          <p v-if="uploadError" class="form-error">{{ uploadError }}</p>
+          <p v-if="uploadError" class="form-error" role="alert">{{ uploadError }}</p>
         </div>
-        <footer><button class="plain-button" @click="uploadOpen = false">取消</button><button class="primary-button" data-testid="submit-asset-upload" @click="submitUpload">提交审核</button></footer>
+        <footer><span v-if="uploadItems.length" class="upload-progress">已提交 {{ uploadItems.filter(item => item.stage === 'submitted').length }}/{{ uploadItems.length }} 个文件</span><button class="plain-button" :disabled="uploadSubmitting" @click="uploadOpen = false">取消</button><button class="primary-button" data-testid="submit-asset-upload" :disabled="!canSubmitUpload" @click="submitUpload"><Loader2 v-if="uploadSubmitting" :size="15" class="spin" />{{ uploadSubmitLabel }}</button></footer>
       </section>
     </div>
 
@@ -709,14 +1022,7 @@ function isLongDetail(value: string) {
           <div class="font-detail-preview"><span :style="{ fontFamily: currentFontFamily }">{{ detailFont.name }}</span><small>{{ detailFont.category }} · {{ detailFont.size }}</small></div>
           <div class="font-live-preview">
             <h4>实时预览</h4>
-            <input
-              v-model="fontPreviewText"
-              type="text"
-              class="preview-input"
-              maxlength="50"
-              placeholder="输入文字预览字体效果"
-              data-testid="font-preview-input"
-            />
+            <input v-model="fontPreviewText" type="text" class="preview-input" maxlength="50" placeholder="输入文字预览字体效果" data-testid="font-preview-input" />
             <div v-if="fontFaceLoading" class="preview-render preview-loading"><Loader2 :size="16" class="spin" />加载字体文件中…</div>
             <div v-else class="preview-render" :style="{ fontFamily: currentFontFamily }">{{ fontPreviewText || '预设预览文字' }}</div>
             <span v-if="fontFaceError" class="preview-fallback-hint">真实字体加载失败，已降级为系统近似预览</span>
@@ -746,31 +1052,82 @@ function isLongDetail(value: string) {
       </aside>
     </div>
 
-    <div v-else-if="detailAsset" class="drawer-layer" @click.self="detailAsset = null">
-      <aside class="detail-drawer" role="dialog" :aria-label="detailTitle(detailAsset)" aria-modal="true">
-        <header><div><h2 :title="`${detailAsset.name}.${detailAsset.extension}`">{{ detailAsset.name }}.{{ detailAsset.extension }}</h2><span>{{ detailAsset.id }}</span></div><button aria-label="关闭详情" @click="detailAsset = null"><X :size="20" /></button></header>
+    <div v-else-if="detailAsset" class="drawer-layer" @click.self="closeDetail">
+      <aside class="detail-drawer" role="dialog" :aria-label="detailTitle(detailAsset)" aria-modal="true" data-testid="asset-detail">
+        <header><div><h2 :title="`${detailAsset.name}.${detailAsset.extension}`">{{ detailAsset.name }}.{{ detailAsset.extension }}</h2><span>{{ detailAsset.id }}</span></div><button aria-label="关闭详情" @click="closeDetail"><X :size="20" /></button></header>
         <div class="detail-scroll">
           <div class="detail-preview" data-testid="detail-preview">
             <img :src="detailAsset.preview" :alt="detailAsset.name" />
-            <span v-if="detailAsset.type === '镜头' || detailAsset.type === '视频'" class="detail-play"><Play :size="22" fill="currentColor" /></span>
+            <button v-if="detailAsset.type === '镜头' || detailAsset.type === '视频'" class="detail-play" aria-label="预览视频" @click="previewOpen = true; previewError = false"><Play :size="22" fill="currentColor" /></button>
           </div>
-          <section v-for="section in detailAsset.detailSections" :key="section.title" class="detail-section">
-            <h3 data-testid="detail-section-title">{{ section.title }}</h3>
-            <div v-if="section.title === '标签'" class="detail-tags">
-              <small data-testid="field-source">（上传填写）</small>
-              <span v-for="tag in detailAsset.tags" :key="tag">{{ tag }}</span>
-            </div>
-            <p v-else-if="section.title === '关联内容' && section.fields.length === 0" class="detail-empty" data-testid="empty-relations">暂无关联关系</p>
-            <dl v-else :class="{ 'relation-list': section.title === '关联内容' }">
-              <div v-for="detail in section.fields" :key="detail.label" :data-testid="section.title === '关联内容' ? 'relation-field' : section.title === '生成来源' ? 'generation-field' : 'detail-field'">
-                <dt><span data-testid="field-label">{{ detail.label }}</span><small data-testid="field-source">（{{ detail.source }}）</small></dt>
-                <dd :class="{ 'detail-long-value': isLongDetail(detail.value) }">{{ detail.value }}</dd>
-              </div>
-            </dl>
-          </section>
+          <div v-if="detailLoading" class="detail-loading" aria-busy="true"><Loader2 :size="20" class="spin" />正在加载镜头详情…</div>
+          <div v-else-if="detailError" class="asset-state"><h2>详情加载失败</h2><p>请稍后重试</p><button class="primary-button" @click="openDetail(detailAsset)">重新加载</button></div>
+          <template v-else-if="productionDetail">
+            <section class="detail-related">
+              <span class="detail-related__label">关联内容</span>
+              <dl v-if="productionDetail.related.length">
+                <div v-for="field in productionDetail.related" :key="field.label" data-testid="relation-field">
+                  <dt><span data-testid="field-label">{{ field.label }}</span><small data-testid="field-source">（{{ field.source }}）</small></dt>
+                  <dd>{{ field.value }}</dd>
+                </div>
+              </dl>
+              <p v-else class="detail-empty" data-testid="empty-relations">暂无关联关系</p>
+            </section>
+            <section class="detail-section">
+              <h3 data-testid="detail-section-title">基础信息</h3>
+              <dl class="detail-fields">
+                <div v-for="field in productionDetail.basic" :key="field.label" :class="{ 'detail-field--wide': field.label === '存储位置' }" data-testid="detail-field">
+                  <dt>{{ field.label }}</dt><dd>{{ field.value }}</dd>
+                </div>
+              </dl>
+            </section>
+            <section class="detail-section" data-testid="asset-lens-attrs">
+              <h3 data-testid="detail-section-title">镜头库属性</h3>
+              <dl class="detail-fields">
+                <div v-for="field in productionDetail.attrs" :key="field.label" :class="{ 'detail-field--wide': ['素材描述', '画面描述', '标签'].includes(field.label) }" data-testid="detail-field">
+                  <dt>{{ field.label }}</dt><dd :class="{ 'detail-long-value': isLongDetail(field.value) }">{{ field.value }}</dd>
+                </div>
+              </dl>
+            </section>
+            <details v-if="productionDetail.extraGroups.length" class="detail-extra">
+              <summary>更多本地信息</summary>
+              <section v-for="group in productionDetail.extraGroups" :key="group.title" class="detail-extra-group">
+                <h4>{{ group.title }}</h4>
+                <dl class="detail-fields">
+                  <div v-for="field in group.fields" :key="field.label" data-testid="detail-field">
+                    <dt><span data-testid="field-label">{{ field.label }}</span><small data-testid="field-source">（{{ field.source }}）</small></dt>
+                    <dd>{{ field.value }}</dd>
+                  </div>
+                </dl>
+              </section>
+            </details>
+          </template>
+          <template v-else>
+            <section v-for="section in detailAsset.detailSections" :key="section.title" class="detail-section">
+              <h3 data-testid="detail-section-title">{{ section.title }}</h3>
+              <div v-if="section.title === '标签'" class="detail-tags"><small data-testid="field-source">（上传填写）</small><span v-for="tag in detailAsset.tags" :key="tag">{{ tag }}</span></div>
+              <p v-else-if="section.title === '关联内容' && section.fields.length === 0" class="detail-empty" data-testid="empty-relations">暂无关联关系</p>
+              <dl v-else :class="{ 'relation-list': section.title === '关联内容' }">
+                <div v-for="detail in section.fields" :key="detail.label" :data-testid="section.title === '关联内容' ? 'relation-field' : section.title === '生成来源' ? 'generation-field' : 'detail-field'">
+                  <dt><span data-testid="field-label">{{ detail.label }}</span><small data-testid="field-source">（{{ detail.source }}）</small></dt>
+                  <dd :class="{ 'detail-long-value': isLongDetail(detail.value) }">{{ detail.value }}</dd>
+                </div>
+              </dl>
+            </section>
+          </template>
         </div>
-        <footer class="detail-actions"><button class="primary-button">下载</button></footer>
+        <footer class="detail-actions"><button class="primary-button" data-testid="download-asset" :disabled="downloadPending" @click="downloadAsset"><Loader2 v-if="downloadPending" :size="15" class="spin" />{{ downloadPending ? '正在下载' : '下载' }}</button></footer>
       </aside>
+    </div>
+
+    <div v-if="previewOpen && detailAsset" class="modal-layer preview-layer" @click.self="previewOpen = false">
+      <section class="asset-preview" role="dialog" aria-modal="true" aria-label="视频预览" data-testid="asset-preview">
+        <header><h2>{{ detailAsset.name }}</h2><button aria-label="关闭视频预览" @click="previewOpen = false"><X :size="20" /></button></header>
+        <div class="asset-preview__body">
+          <div v-if="previewError" class="asset-state"><h2>暂无法播放此视频</h2><p>可以重新加载或下载后查看</p><button class="plain-button" @click="previewError = false; previewRetry += 1">重新加载</button></div>
+          <video v-else :key="previewRetry" :src="assetVideoUrl" :poster="detailAsset.preview" controls autoplay playsinline @error="previewError = true"></video>
+        </div>
+      </section>
     </div>
 
     <FontUploadDialog :open="fontUploadOpen" @close="fontUploadOpen = false" @submit="onFontUploadSubmit" />
@@ -783,7 +1140,7 @@ function isLongDetail(value: string) {
         <footer><button class="plain-button" @click="fontDeleteTarget = null">取消</button><button class="danger-button" data-testid="font-delete-confirm" @click="confirmDeleteFont">确认删除</button></footer>
       </section>
     </div>
-  </section>
+  </main>
 </template>
 
 <style scoped>
@@ -924,22 +1281,12 @@ function isLongDetail(value: string) {
 .font-detail-preview{display:flex;height:150px;flex-direction:column;align-items:center;justify-content:center;gap:8px;margin-bottom:18px;border:1px solid #f1f1f1;border-radius:12px;background:#f5f5f5}
 .font-detail-preview>span{max-width:90%;overflow:hidden;color:#111;font-size:34px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
 .font-detail-preview>small{color:#999;font-size:12px}
-/* 抽屉实时预览：线上 Token—输入框 32px/8px/#dfe2e6，标题 14px/600，预览区 16px/12px/#f5f5f5。 */
-.font-live-preview{margin-bottom:18px}
-.font-live-preview h4{margin:0 0 8px;color:#111;font-size:14px;font-weight:600;line-height:1.4}
-.font-live-preview .preview-input{width:100%;box-sizing:border-box;height:32px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;padding:0 12px;font:inherit;font-size:14px;color:#111;outline:0;transition:border-color .12s,box-shadow .12s}
-.font-live-preview .preview-input::placeholder{color:#999}
-.font-live-preview .preview-input:focus{border-color:#111;box-shadow:0 0 0 2px rgba(17,17,17,.08)}
-.font-live-preview .preview-render{margin-top:10px;border:1px solid #f1f1f1;border-radius:12px;background:#f5f5f5;padding:16px;color:#111;font-size:28px;line-height:1.5;overflow-wrap:anywhere;min-height:64px;word-break:break-all}
-.font-live-preview .char-count{display:block;margin-top:6px;color:#999;font-size:12px;text-align:right}
 @media (max-width:1180px){.font-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.asset-toolbar .search-box:has(input[aria-label="搜索字体名称"]){width:100%}.font-grid{grid-template-columns:1fr;padding-right:16px;padding-left:16px}}
 
-/* FontFace 加载态与降级提示 */
+/* 列表加载态图标旋转 */
 .spin{animation:spin-rotate .8s linear infinite}
 @keyframes spin-rotate{to{transform:rotate(360deg)}}
-.preview-loading{display:flex;align-items:center;gap:8px;color:#999;font-size:14px}
-.preview-fallback-hint{display:block;margin-top:6px;color:#a76700;font-size:12px}
 
 /* 抽屉补充字段区块（是否可商用 / 授权时长）：与线上 Token 一致，字段名 12px/#999、值 14px/#111。 */
 .font-extra-meta{display:grid;grid-template-columns:116px minmax(0,1fr);gap:9px 12px;margin:18px 0 0}
@@ -958,4 +1305,174 @@ function isLongDetail(value: string) {
 .font-delete-desc{margin:18px 24px 8px;color:#333;font-size:13px;line-height:21px}
 .danger-button{display:inline-flex;height:32px;align-items:center;justify-content:center;border:1px solid #ff3c3c;border-radius:8px;background:#ff3c3c;padding:0 16px;color:#fff;font-size:14px;font-weight:500;cursor:pointer;transition:border-color .16s,background .16s}
 .danger-button:hover{border-color:#e62f2f;background:#e62f2f}
+
+/* Production /video-gen/asset-library alignment. Local extensions live in the separated filter row. */
+.asset-library{height:100%;min-height:0;overflow:hidden;color:#111;background:#fff}
+.asset-header{display:flex;min-height:64px;flex:0 0 auto;align-items:center;justify-content:space-between;padding:16px 32px;border:0}
+.asset-header h1{margin:0;color:#111;font-size:20px;line-height:28px;font-weight:600}
+.asset-library__search{display:flex;flex:0 0 auto;align-items:center;gap:12px;padding:0 32px 16px}
+.asset-library__search .search-box{box-sizing:border-box;width:240px;min-width:240px;height:32px;border-color:#d3d3d3;border-radius:8px;padding:0 10px}
+.asset-library__search .search-box input{min-width:0;height:30px;color:#111;font-size:14px;line-height:20px}
+.asset-library__search .search-box input::placeholder{color:#999}
+.asset-library__search .search-box>button{display:grid;flex:0 0 20px;width:20px;height:20px;place-items:center;border:0;background:transparent;color:#999;cursor:pointer}
+.asset-library__search>.primary-button{min-width:64px}
+.asset-extension-row{display:flex;min-height:48px;flex:0 0 auto;align-items:center;gap:12px;margin:0 32px 12px;border-top:1px solid #eaeaea;padding-top:8px}
+.asset-tabs{min-height:32px;flex:1;gap:4px;margin:0;overflow-x:auto}
+.asset-tabs button{height:32px;flex:0 0 auto;border-radius:8px;padding:0 12px;color:#666;font-size:14px;line-height:20px}
+.asset-tabs button.active{background:#f7f7f9;color:#111;font-weight:500}
+.asset-toolbar{display:none}
+.asset-extension-row select{height:32px;border-color:#d3d3d3;border-radius:8px;color:#666;font-size:12px}
+.result-bar{min-height:32px;flex:0 0 auto;padding:0 32px 8px;color:#999;font-size:12px;line-height:20px}
+.queue-message{flex:0 0 auto;margin:0 32px 8px;border-color:#eaeaea;background:#f7f7f9;color:#111}
+.asset-scroll{min-height:0;flex:1;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.asset-grid{display:grid;min-height:0;flex:none;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:max-content;align-content:start;column-gap:16px;row-gap:20px;overflow:visible;padding:0 32px 24px}
+.asset-card{display:block;min-width:0;overflow:visible;border:0;border-radius:0;background:#fff;padding:0;box-shadow:none;cursor:pointer;transition:none}
+.asset-card:hover{border:0;box-shadow:none;transform:none}
+.asset-card:focus-visible{outline:2px solid #111;outline-offset:4px;border-radius:12px}
+.asset-card__preview{position:relative;overflow:hidden;width:100%;aspect-ratio:16/9;border-radius:12px;background:#f7f7f9}
+.asset-card__preview img{display:block;width:100%;height:100%;aspect-ratio:auto;object-fit:cover}
+.asset-card__body{padding:0}
+.asset-card__body>strong{display:block;overflow:hidden;margin-top:12px;color:#111;font-size:14px;line-height:22px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.asset-card__meta{display:flex;align-items:center;gap:5px;overflow:hidden;margin-top:4px;color:#999;font-size:12px;line-height:20px}
+.meta-resolution{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asset-library__more{display:flex;min-height:56px;align-items:center;justify-content:center;padding:8px 32px 24px;color:#999;font-size:12px}
+.asset-library__more>span{display:inline-flex;align-items:center;gap:6px}
+.pagination-error{display:flex;align-items:center;gap:12px;color:#666}
+.asset-library__empty,.asset-state{display:flex;min-height:280px;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:48px 32px;color:#999;text-align:center}
+.asset-library__empty h2,.asset-state h2{margin:0;color:#111;font-size:16px;line-height:24px;font-weight:500}
+.asset-library__empty p,.asset-state p{margin:0;color:#999;font-size:14px;line-height:22px}
+.asset-skeleton{display:flex;flex-direction:column;gap:8px}
+.asset-skeleton span{display:block;border-radius:8px;background:#f7f7f9;animation:skeleton-pulse 1.2s ease-in-out infinite alternate}
+.asset-skeleton span:first-child{aspect-ratio:16/9;border-radius:12px}
+.asset-skeleton span:nth-child(2){width:70%;height:16px}
+.asset-skeleton span:nth-child(3){width:45%;height:14px}
+@keyframes skeleton-pulse{to{opacity:.45}}
+@media(max-width:1600px){.asset-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1280px){.asset-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.asset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+  .asset-header{padding:12px 16px}
+  .asset-library__search{padding:0 16px 12px}
+  .asset-extension-row{margin:0 16px 8px;flex-wrap:wrap}
+  .asset-tabs{flex-basis:100%}
+  .result-bar{padding-right:16px;padding-left:16px}
+  .asset-grid{column-gap:12px;row-gap:16px;padding-right:16px;padding-left:16px}
+  .asset-card__meta{font-size:11px}
+  .asset-card__meta .meta-item--fixed{display:none}
+}
+.modal-layer,.drawer-layer{background:rgba(0,0,0,.45)}
+.modal{color:#111;border-radius:24px;box-shadow:0 16px 48px rgba(0,0,0,.16)}
+.modal>header,.detail-drawer>header{box-sizing:border-box;min-height:61px;height:61px;flex:0 0 61px;border-bottom-color:#eaeaea;padding:0 24px}
+.modal h2,.detail-drawer h2{color:#111;font-size:18px;line-height:26px;font-weight:500}
+.modal header button,.detail-drawer header button{width:32px;height:32px;color:#666}
+.upload-modal{width:740px;height:806px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px)}
+.upload-modal>header>div{display:flex;align-items:center;gap:12px}
+.review-flow{border:0;background:transparent;padding:0;color:#999;font-size:12px}
+.upload-body{min-height:0;flex:1;padding:20px 24px}
+.upload-drop{position:relative;display:flex;box-sizing:border-box;height:160px;align-items:center;justify-content:center;flex-direction:column;gap:6px;border:1px dashed #d3d3d3;border-radius:12px;background:#f7f7f9;cursor:pointer}
+.upload-drop.is-dragging{border-color:#111;background:#f0f0f2}
+.upload-drop>svg{color:#666}
+.upload-drop strong{font-size:14px;line-height:22px;font-weight:500}
+.upload-drop>span{color:#999;font-size:12px;line-height:18px}
+.upload-drop__actions{display:flex;gap:8px;margin-top:4px}
+.upload-drop input{position:absolute;width:1px;height:1px;opacity:0}
+.upload-files{margin-top:16px;border:1px solid #eaeaea;border-radius:12px;overflow:hidden}
+.upload-files__header{display:flex;height:40px;align-items:center;justify-content:space-between;border-bottom:1px solid #eaeaea;padding:0 12px;color:#666;font-size:12px}
+.upload-files__list{height:280px;overflow-y:auto;padding:0 12px}
+.upload-file{display:flex;align-items:center;gap:12px;border-bottom:1px solid #f0f0f0;padding:12px 0;color:#666}
+.upload-file:last-child{border-bottom:0}
+.upload-file__copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:4px}
+.upload-file__copy strong{overflow:hidden;color:#111;font-size:13px;line-height:20px;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+.upload-file__copy span{display:flex;align-items:center;gap:4px;color:#999;font-size:12px;line-height:18px}
+.upload-file__copy .upload-file__error{color:#d7000f}
+.upload-files__empty{display:grid;height:100%;place-items:center;color:#999;font-size:12px}
+.icon-button,.text-button{border:0;background:transparent;color:#999;cursor:pointer}
+.icon-button{display:grid;width:28px;height:28px;place-items:center}
+.text-button{font-size:12px}
+.form-grid{grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+.form-field{gap:8px}
+.form-field>span{display:flex;align-items:center;gap:4px;color:#666;font-size:13px;line-height:20px}
+.form-field>span small{margin-left:auto;color:#999;font-size:12px}
+.form-field b{color:#d7000f;font-weight:400}
+.form-field input,.form-field textarea,.select-field{height:36px;border-color:#d3d3d3;border-radius:8px;color:#111;font-size:14px}
+.form-field textarea{height:auto;min-height:76px}
+.select-field span{color:#111}
+.select-field[aria-invalid="true"],.form-field textarea[required]:invalid{border-color:#d7000f}
+.form-error{margin-top:12px;color:#d7000f;font-size:12px}
+.upload-modal>footer{display:flex;min-height:72px;align-items:center;gap:12px;border-top-color:#eaeaea;padding:16px 24px}
+.upload-progress{margin-right:auto;color:#999;font-size:12px}
+.primary-button,.plain-button{height:36px;border-radius:8px;font-size:14px;line-height:20px}
+.primary-button:disabled{border-color:#eaeaea;background:#eaeaea;color:#999}
+.asset-library__search .primary-button,.asset-header .primary-button{height:32px}
+.detail-drawer{width:640px;max-width:100vw;height:100dvh;min-height:0}
+.detail-drawer>header{padding:0 24px}
+.detail-drawer>header>div{min-width:0}
+.detail-drawer>header h2{margin:0;font-size:18px;line-height:26px;font-weight:500}
+.detail-drawer>header>div>span{display:none}
+.detail-scroll{flex:1;padding:20px 24px 32px}
+.detail-preview{width:100%;height:auto;aspect-ratio:592/331;margin-bottom:24px;border-radius:12px;background:#f7f7f9}
+.detail-preview img{width:100%;height:100%;object-fit:cover}
+.detail-play{width:48px;height:48px;border:0;background:rgba(0,0,0,.55);cursor:pointer}
+.detail-related{display:flex;flex-direction:column;gap:12px;margin-bottom:24px;border-radius:12px;background:#f7f7f9;padding:16px}
+.detail-related__label{color:#666;font-size:13px;line-height:20px}
+.detail-related dl{display:grid;gap:8px;margin:0}
+.detail-related dl>div{display:grid;grid-template-columns:88px minmax(0,1fr);gap:16px;align-items:start}
+.detail-related dt{display:flex;gap:4px;color:#999;font-size:12px;line-height:20px}
+.detail-related dt small{color:#999;font-size:10px}
+.detail-related dd{margin:0;color:#111;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.detail-section{margin-bottom:24px}
+.detail-section h3{margin:0 0 12px;color:#111;font-size:14px;line-height:22px;font-weight:500}
+.detail-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:0}
+.detail-fields>div{min-width:0}
+.detail-fields>div.detail-field--wide{grid-column:1/-1}
+.detail-fields dt{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 4px;padding:0;border:0;color:#999;font-size:12px;line-height:18px}
+.detail-fields dt small{color:#999;font-size:10px}
+.detail-fields dd{min-width:0;margin:0;padding:0;border:0;color:#111;font-size:14px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere}
+.detail-long-value{max-height:132px;overflow-y:auto;border:0!important;border-radius:0;background:transparent;padding:0!important;font-size:14px!important}
+.detail-loading{display:flex;min-height:160px;align-items:center;justify-content:center;gap:8px;color:#999;font-size:14px}
+.detail-extra{border-top:1px solid #eaeaea;padding-top:16px;color:#666;font-size:13px}
+.detail-extra summary{cursor:pointer}
+.detail-extra .detail-fields{margin-top:16px}
+.detail-extra-group+.detail-extra-group{margin-top:22px}
+.detail-extra-group h4{margin:18px 0 0;color:#111;font-size:14px;font-weight:600;line-height:1.5}
+.detail-empty{margin:0;color:#999;font-size:13px;line-height:1.6}
+.detail-actions{min-height:64px;flex:0 0 auto;justify-content:flex-end;border-top-color:#eaeaea;padding:12px 24px}
+.detail-actions .primary-button{min-width:120px}
+.asset-preview{display:flex;width:740px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);flex-direction:column;border-radius:24px;background:#fff;overflow:hidden}
+.asset-preview>header{display:flex;height:61px;flex:0 0 61px;align-items:center;justify-content:space-between;border-bottom:1px solid #eaeaea;padding:0 24px}
+.asset-preview h2{margin:0;font-size:18px;line-height:26px;font-weight:500}
+.asset-preview header button{display:grid;width:32px;height:32px;place-items:center;border:0;background:transparent;color:#666}
+.asset-preview__body{display:grid;height:380px;place-items:center;background:#111}
+.asset-preview video{width:100%;height:100%;object-fit:contain}
+.font-grid{grid-template-columns:repeat(5,minmax(0,1fr));column-gap:16px;row-gap:20px;padding:0 32px 24px}
+.font-card{border:0;border-radius:0;box-shadow:none}
+.font-card:hover{border:0;box-shadow:none;transform:none}
+.font-preview{height:120px;border:0;border-radius:12px;background:#f7f7f9}
+.font-card-body{padding:12px 0 0}
+.font-live-preview{margin-bottom:18px}
+.font-live-preview h4{margin:0 0 8px;color:#111;font-size:14px;font-weight:600;line-height:1.4}
+.font-live-preview .preview-input{width:100%;box-sizing:border-box;height:32px;border:1px solid #dfe2e6;border-radius:8px;background:#fff;padding:0 12px;font:inherit;font-size:14px;color:#111;outline:0;transition:border-color .12s,box-shadow .12s}
+.font-live-preview .preview-input::placeholder{color:#999}
+.font-live-preview .preview-input:focus{border-color:#111;box-shadow:0 0 0 2px rgba(17,17,17,.08)}
+.font-live-preview .preview-render{display:flex;align-items:center;gap:8px;margin-top:10px;border:1px solid #f1f1f1;border-radius:12px;background:#f5f5f5;padding:16px;color:#111;font-size:28px;line-height:1.5;overflow-wrap:anywhere;min-height:64px;word-break:break-all}
+.font-live-preview .char-count{display:block;margin-top:6px;color:#999;font-size:12px;text-align:right}
+.preview-fallback-hint{display:block;margin-top:6px;color:#a76700;font-size:12px}
+.spin{animation:spin-rotate .8s linear infinite}
+@keyframes spin-rotate{to{transform:rotate(360deg)}}
+@media(max-width:1600px){.font-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1280px){.font-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.font-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+  .asset-library__search .search-box{width:100%;min-width:0;flex:1}
+  .asset-library__search{flex-wrap:wrap}
+  .asset-library__search>.primary-button{margin-left:auto}
+  .upload-modal{height:auto;max-height:calc(100dvh - 24px)}
+  .upload-files__list{height:200px}
+  .form-grid{grid-template-columns:1fr}
+  .form-field--full{grid-column:auto}
+  .detail-scroll{padding:16px}
+  .detail-fields{grid-template-columns:1fr}
+  .detail-related dl>div{grid-template-columns:1fr;gap:4px}
+  .font-grid{grid-template-columns:1fr;padding-right:16px;padding-left:16px}
+}
 </style>

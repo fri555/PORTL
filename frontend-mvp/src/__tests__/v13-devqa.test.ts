@@ -97,11 +97,11 @@ describe('development and QA review boundaries', () => {
   it('does not restore a removed task to the pinned area', async () => {
     const task={id:'daily-auth',title:'待恢复任务',timestamp:'2026-10-06 09:00',mode:'daily' as const}
     const w=keep(mount(Sidebar,{props:{dailySessions:[task],expertSessions:[]}}))
-    expect(w.find('[aria-label="已置顶"]').exists()).toBe(true)
+    expect(w.get('[data-testid="pinned-group"]').text()).toContain('待恢复任务')
     await w.setProps({dailySessions:[]})
     expect(w.text()).not.toContain('待恢复任务')
     await w.setProps({dailySessions:[task]})
-    expect(w.find('[aria-label="已置顶"]').exists()).toBe(false)
+    expect(w.find('[data-testid="pinned-group"]').exists()).toBe(false)
   })
   it('does not select an official template from a negative instruction', () => {
     const w = keep(mount(ChatDetail,{props:{sessionId:'expert-plan',initialPrompt:'生成 PPT，不要使用官方模板'},global:{stubs}}))

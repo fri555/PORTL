@@ -26,7 +26,7 @@ import { listPrototypeChatSessions, rememberPrototypeChatSession, removePrototyp
 const route = useRoute()
 const sidebar = ref<InstanceType<typeof SourceChatSidebar> | null>(null)
 const router = useRouter()
-const sidebarOpen = ref(route.query.sidebar === '1')
+const sidebarOpen = ref(route.query.sidebar === '1' || (route.query.sidebar !== '0' && typeof window !== 'undefined' && window.innerWidth > 900))
 const shareOpen = ref(route.query.share === '1' || route.query.copyFallback === '1')
 const copyFallbackOpen = ref(route.query.copyFallback === '1')
 const searchOpen = ref(false)
@@ -296,19 +296,30 @@ watch(() => [route.query.action, route.query.target, route.query.sidebar, route.
   if (target && route.query.action === 'delete') deleteSessionId.value = target
 }, { immediate: true })
 
+watch(sidebarOpen, isOpen => {
+  window.dispatchEvent(new CustomEvent('tianma:chat-sidebar-state', { detail: !isOpen }))
+}, { immediate: true })
+
 onMounted(() => window.addEventListener('tianma:chat-action', handleHeaderAction))
-onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-action', handleHeaderAction) })
+onBeforeUnmount(() => {
+  copyAttempt++
+  window.removeEventListener('tianma:chat-action', handleHeaderAction)
+  window.dispatchEvent(new CustomEvent('tianma:chat-sidebar-state', { detail: false }))
+})
 </script>
 
 <template>
   <main class="source-chat-view">
     <SourceChatSidebar
       ref="sidebar"
+      class="source-chat-sidebar-pane"
       v-show="sidebarOpen"
       :active-session-id="suppressSidebarSelection ? '' : sessionId"
       :active-project-id="projectId"
+      :collapsed="!sidebarOpen"
       :additional-sessions="localSessions.filter(item => item.createdLocally).map(item => ({ id: item.id, title: item.prompt, timestamp: item.timestamp, mode: item.mode }))"
       @collapse="sidebarOpen = false"
+      @expand="sidebarOpen = true"
       @search="searchOpen = true"
       @new-chat="newChat"
       @new-project="openNewProject"
@@ -515,18 +526,22 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
 .source-chat-view {
   position: relative;
   display: flex;
-  height: calc(100vh - 65px);
-  min-height: 620px;
-  margin: 0 8px 8px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
-  border: 1px solid #ededed;
-  border-radius: 8px;
-  background: #fff;
+  background: #f9fafb;
 }
 .source-chat-main {
   position: relative;
   min-width: 0;
   flex: 1;
+  margin: 0 8px 8px 0;
+  overflow: hidden;
+  border: 1px solid #edeef1;
+  border-radius: 12px;
+  background: #fff;
+  box-sizing: border-box;
 }
 .source-chat-main--full {
   width: 100%;
@@ -558,13 +573,24 @@ onBeforeUnmount(() => { copyAttempt++; window.removeEventListener('tianma:chat-a
   font-size: 28px;
   color: #777;
 }
+@media (max-width: 900px) {
+  .source-chat-sidebar-pane {
+    position: absolute;
+    z-index: 80;
+    inset: 0 auto 0 0;
+  }
+  .source-chat-main {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
 @media (max-width: 760px) {
   .source-chat-view {
-    height: calc(100vh - 57px);
+    height: 100%;
+  }
+  .source-chat-main {
     margin: 0;
-    border-right: 0;
-    border-bottom: 0;
-    border-left: 0;
+    border: 0;
     border-radius: 0;
   }
   .share-bar {

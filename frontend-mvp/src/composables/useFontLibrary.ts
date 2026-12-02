@@ -138,6 +138,7 @@ function storedMetaToFontAsset(meta: StoredFontMeta): FontAsset {
     authorizationPeriod: meta.authorizationPeriod,
     authorizationDoc: meta.authorizationDoc,
     visibilityDuration: meta.visibilityDuration,
+    tags: meta.tags,
     description: meta.description,
   }
 }

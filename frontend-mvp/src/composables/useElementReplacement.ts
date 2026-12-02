@@ -5,12 +5,12 @@ import { composeReplacementPrompt } from '@/utils/elementReplacementPrompt'
 import type { ElementReplacementInput, ReplacementGroup, ReplacementMedia, ReplacementSettings, ReplacementType } from '@/types/element-replacement'
 
 const types: ReplacementType[] = ['person', 'product', 'background']
-export const replacementModels: ReplacementSettings['model'][] = ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini']
-export const replacementModelLabels: Record<ReplacementSettings['model'], string> = { 'seedance-2.0': 'Seedance 2.0', 'seedance-2.0-fast': 'Seedance 2.0 Fast', 'seedance-2.0-mini': 'Seedance 2.0 Mini' }
+export const replacementModels: ReplacementSettings['model'][] = ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5']
+export const replacementModelLabels: Record<ReplacementSettings['model'], string> = { 'seedance-2.0': 'Seedance 2.0', 'seedance-2.0-fast': 'Seedance 2.0 Fast', 'seedance-2.0-mini': 'Seedance 2.0 Mini', 'seedance-2.5': 'Seedance 2.5' }
 export const replacementResolutions: ReplacementSettings['resolution'][] = ['480p', '720p']
 export const replacementRatios: ReplacementSettings['ratio'][] = ['adaptive', '16:9', '4:3', '1:1', '3:4', '9:16', '21:9']
-export const MAX_REPLACEMENT_REFERENCES = 9
-export const MAX_REPLACEMENT_REFERENCES_PER_GROUP = 6
+export const MAX_REPLACEMENT_REFERENCES = 5
+export const MAX_REPLACEMENT_REFERENCES_PER_GROUP = 5
 const record = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value)
 const id = () => `mapping-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`
 const validDuration = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isInteger(value) && value >= -1)
@@ -60,6 +60,11 @@ export function createElementReplacementInput(initialData?: Record<string, any>)
       executionExpiresAfter: validExecutionExpiry(settings.executionExpiresAfter) ? settings.executionExpiresAfter : 172800,
     },
     prototypeDemo: initial.prototypeDemo !== false,
+    strategy: ['scene_all_surface', 'scene_all_spatial', 'scene_all_motion', 'other'].includes(initial.strategy) ? initial.strategy : 'scene_all_surface',
+    scope: initial.scope === 'persons' ? 'persons' : 'scene',
+    personSelection: initial.personSelection === 'reference' ? 'reference' : 'all',
+    structure: ['surface', 'spatial', 'motion'].includes(initial.structure) ? initial.structure : 'surface',
+    singleShotOptimization: initial.singleShotOptimization === true,
     ...(initial.resultVideo ? { resultVideo: media(initial.resultVideo, 'video') } : {}),
     ...(typeof initial.resultUsesOriginal === 'boolean' ? { resultUsesOriginal: initial.resultUsesOriginal } : {}),
   }
@@ -144,10 +149,14 @@ export function validateElementReplacement(input: ElementReplacementInput): stri
   if (!validPriority(input.settings.priority)) errors.push('任务优先级须为整数')
   if (!validExecutionExpiry(input.settings.executionExpiresAfter)) errors.push('任务有效期须为 3600～259200 秒的整数')
   if (!Array.isArray(input.audioUrls) || input.audioUrls.some(value => !isReplacementRemoteReference(value, 'audio'))) errors.push('参考音频须使用有效的 HTTP、HTTPS、TOS 或 Asset 引用')
+  if (input.singleShotOptimization) {
+    const duration = input.sourceVideo?.duration
+    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) errors.push('无法读取视频时长，请重新选择源视频')
+  }
   return errors
 }
 export function buildElementReplacementPrompt(input: ElementReplacementInput): string {
-  return composeReplacementPrompt(input.replacementType, input.groups.map(group => group.description), input.preservePrompt, input.groups.map(group => getReplacementGroupReferences(group).length))
+  return composeReplacementPrompt(input.replacementType, input.groups.map(group => group.description), input.preservePrompt, input.groups.map(group => getReplacementGroupReferences(group).length), input.structure)
 }
 export function getDemoElementReplacementInput(): ElementReplacementInput {
   return createElementReplacementInput({ sourceVideo: demoReplacementVideo, groups: [

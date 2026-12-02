@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useModuleSidebar } from '@/composables/useModuleSidebar'
 import {
   Activity,
@@ -16,6 +16,8 @@ import {
   LayoutGrid,
   ListTodo,
   PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   ShoppingBag,
   Sparkles,
@@ -24,7 +26,21 @@ import {
 
 const searchQuery = ref('')
 const { isMobile, sidebarOpen, closeMobileSidebar } = useModuleSidebar()
+const hasHeaderActions = ref(false)
 const merchandiseExpanded = ref(true)
+
+onMounted(() => {
+  hasHeaderActions.value = Boolean(document.getElementById('app-sidebar-actions'))
+  if (hasHeaderActions.value) {
+    window.dispatchEvent(new CustomEvent('tianma:sidebar-actions', { detail: true }))
+  }
+})
+
+onBeforeUnmount(() => {
+  if (hasHeaderActions.value) {
+    window.dispatchEvent(new CustomEvent('tianma:sidebar-actions', { detail: false }))
+  }
+})
 const sectionEntries = {
   all: { label: '系统入口', names: [] as string[] },
   todos: { label: '待办管理', names: ['售后工单', '需求管理系统'] },
@@ -175,9 +191,21 @@ const filteredPortals = computed(() => {
 </script>
 
 <template>
-  <div class="flex min-h-[calc(100vh-56px)] bg-[#f8f9fb] max-[720px]:flex-col">
+  <div class="flex min-h-[calc(100vh-56px)] bg-[#f9fafb] max-[720px]:flex-col">
     <button v-if="isMobile && sidebarOpen" type="button" class="sidebar-backdrop" aria-label="关闭侧边栏" @click="closeMobileSidebar" />
-    <aside v-if="sidebarOpen" class="workbench-sidebar w-[270px] shrink-0 px-4 pt-[14px]">
+    <Teleport to="#app-sidebar-actions" :disabled="!hasHeaderActions">
+      <button
+        class="portal-sidebar__collapse"
+        type="button"
+        :aria-label="sidebarOpen ? '收起侧边栏' : '展开侧边栏'"
+        :aria-expanded="sidebarOpen"
+        @click="sidebarOpen = !sidebarOpen"
+      >
+        <PanelLeftClose v-if="sidebarOpen" :size="16" />
+        <PanelLeftOpen v-else :size="16" />
+      </button>
+    </Teleport>
+    <aside v-if="sidebarOpen" class="workbench-sidebar w-[270px] shrink-0 px-3 pt-[14px]">
       <nav aria-label="工作台" class="space-y-0.5 text-sm text-[#333]">
         <button
           type="button"
@@ -247,14 +275,14 @@ const filteredPortals = computed(() => {
 
     <section
       aria-labelledby="system-portals-title"
-      class="mb-3 mr-3 min-w-0 flex-1 rounded-2xl border border-[#e9ebee] bg-white px-6 pb-8 pt-10 max-md:ml-3 max-md:px-4 max-md:pt-6"
+      class="mb-2 mr-2 min-w-0 flex-1 overflow-auto rounded-xl border border-[#edeef1] bg-white px-8 pb-10 pt-5 max-md:ml-2 max-md:px-4 max-md:pt-4"
     >
-      <div class="mb-8 flex items-center justify-between gap-6 max-lg:gap-4 max-md:flex-wrap">
+      <div class="mb-5 flex items-center justify-between gap-6 max-lg:gap-4 max-md:flex-wrap">
         <div>
-          <h1 id="system-portals-title" class="text-2xl font-semibold leading-8 text-[#111]">
+          <h1 id="system-portals-title" class="text-[16px] font-medium leading-6 text-[#111]">
             {{ sectionTitle }}
           </h1>
-          <p class="mt-1.5 text-sm leading-5 text-[#999]">选择要进入的企业系统</p>
+          <p class="mt-1 text-xs leading-5 text-[#666]">选择要进入的企业系统</p>
         </div>
 
         <div class="relative w-[300px] max-w-full max-md:w-full">
@@ -264,7 +292,7 @@ const filteredPortals = computed(() => {
             aria-label="搜索系统入口"
             type="search"
             placeholder="搜索系统入口"
-            class="h-8 w-full rounded-full border border-[#e5e7eb] bg-white pl-9 pr-4 text-sm text-[#333] outline-none transition placeholder:text-[#b9bdc3] focus:border-[#aeb5bf] focus:ring-2 focus:ring-[#111]/5"
+            class="h-8 w-full rounded-lg border border-[#e5e5e5] bg-white pl-9 pr-4 text-sm text-[#333] outline-none transition placeholder:text-[#999] focus:border-[#111]"
           />
         </div>
       </div>
@@ -323,6 +351,8 @@ const filteredPortals = computed(() => {
 </template>
 
 <style scoped>
+.portal-sidebar__collapse { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:0; border-radius:8px; background:transparent; color:#111; cursor:pointer; }
+.portal-sidebar__collapse:hover { background:#edeef1; }
 .sidebar-backdrop{position:fixed;inset:56px 0 0;z-index:34;border:0;background:rgba(0,0,0,.2)}
 @media(max-width:720px){.workbench-sidebar{position:fixed;left:0;top:56px;bottom:0;z-index:35;max-width:85vw;overflow-y:auto;background:#f8f9fb;box-shadow:8px 0 24px rgba(0,0,0,.08)}}
 </style>

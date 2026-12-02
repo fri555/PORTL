@@ -9,6 +9,7 @@ import { todoExtractionPlugin } from './server/todo-extraction'
 import { elementReplacementPlugin } from './server/element-replacement'
 import { uploadElementReplacementMedia } from './server/element-replacement-media'
 import { hangImportPlugin } from './server/hang-import'
+import { adoptionReviewsPlugin } from './server/adoption-reviews'
 
 export default defineConfig(({ command, mode }) => {
   const frontendEnv = loadEnv(mode, __dirname, '')
@@ -54,6 +55,7 @@ export default defineConfig(({ command, mode }) => {
       aiModel: frontendEnv.DEFAULT_AI_MODEL || backendEnv.DEFAULT_AI_MODEL,
     }),
     hangImportPlugin(),
+    adoptionReviewsPlugin({ storageDir: path.resolve(__dirname, '.local/adoption-reviews') }),
     ...(command === 'serve' && !process.env.VITEST
       ? [codeInspectorPlugin({ bundler: 'vite' })]
       : []),

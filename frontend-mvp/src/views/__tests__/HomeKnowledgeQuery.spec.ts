@@ -145,18 +145,16 @@ describe('homepage message date query', () => {
   })
 })
 
-describe('knowledge list date query', () => {
-  // F4（任务 #60 #4）：同消息面处理——删除对旧 DOM 缺席的反向锁死，保留初始全时区间保证。
-  it('starts the knowledge surface filter in the all-time state with an empty range', async () => {
+describe('knowledge list search', () => {
+  it('starts with keyword search only and no date filter', async () => {
     const wrapper = await knowledge()
-    const filter = wrapper.getComponent(DateRangeFilter)
-    expect(wrapper.get('[data-testid="date-range-trigger"]').text()).toBe('全部时间')
-    expect(filter.props('modelValue')).toEqual({ start: '', end: '' })
+    expect(wrapper.get('[aria-label="搜索当前知识列表"]').element).toBeInstanceOf(HTMLInputElement)
+    expect(wrapper.find('[data-testid="date-range-trigger"]').exists()).toBe(false)
+    expect(wrapper.findComponent(DateRangeFilter).exists()).toBe(false)
   })
 
-  it('combines the knowledge-base creation date with its name, then resets the current-level query on entry', async () => {
+  it('combines the knowledge-base name with the search and resets the current-level query on entry', async () => {
     const wrapper = await knowledge()
-    await pickRange(wrapper, '2026-06-15', '2026-06-15')
     await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('集团')
     expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(1)
     await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
@@ -164,21 +162,13 @@ describe('knowledge list date query', () => {
     expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(2)
   })
 
-  it('discards an unapplied date draft when entering another list level', async () => {
-    const wrapper = await knowledge()
-    await wrapper.get('[data-testid="date-range-trigger"]').trigger('click')
-    await clickDay(wrapper, '2026-06-15')
-    await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
-    expect(wrapper.get('[data-testid="date-range-trigger"]').text()).toBe('全部时间')
-    expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(2)
-  })
-
-  it('filters files by upload date and recovers an empty result by clearing the query', async () => {
+  it('filters files by name and recovers an empty result by clearing the query', async () => {
     const wrapper = await knowledge()
     await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
-    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0]!.trigger('click')
-    await pickRange(wrapper, '2026-10-12', '2026-10-12')
-    expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(2)
+    await wrapper.get('[data-testid="knowledge-node-row"]').trigger('click')
+    await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('手册')
+    expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="knowledge-node-row"]').text()).toContain('员工手册2026版.docx')
     await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('不存在的文件')
     expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(0)
     expect(wrapper.text()).toContain('没有符合筛选条件的内容')
@@ -186,45 +176,45 @@ describe('knowledge list date query', () => {
     expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(5)
   })
 
-  it('keeps a new document in its upload-date results after a later content edit', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2026-11-13T09:00:00+08:00'))
+  it('keeps a new document findable after a later content edit', async () => {
     const wrapper = await knowledge()
     await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
     const dialog = wrapper.getComponent(KnowledgeDialogs)
-    dialog.vm.$emit('document', { name: '日期筛选验证', content: '原文', destinationId: 'kb-public-1' })
+    dialog.vm.$emit('document', { name: '关键词检索验证', content: '原文', destinationId: 'kb-public-1' })
     await flushPromises()
-    await pickRange(wrapper, '2026-11-13', '2026-11-13')
-    const row = wrapper.get('[data-testid="knowledge-node-row"]')
-    expect(row.text()).toContain('日期筛选验证')
-    await row.get('button[aria-label="日期筛选验证操作菜单"]').trigger('click')
-    await row.findAll('[role="menuitem"]').find(item => item.text() === '编辑文档')!.trigger('click')
-    vi.setSystemTime(new Date('2026-11-14T09:00:00+08:00'))
-    dialog.vm.$emit('edit-document', { name: '日期筛选验证', content: '修改后' })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="knowledge-node-row"]').text()).toContain('2026-11-13')
+    await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('关键词检索验证')
     expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(1)
+    const row = wrapper.get('[data-testid="knowledge-node-row"]')
+    expect(row.text()).toContain('关键词检索验证')
+    await row.get('button[aria-label="关键词检索验证操作菜单"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(item => item.text() === '编辑文档')!.trigger('click')
+    dialog.vm.$emit('edit-document', { name: '关键词检索验证', content: '修改后' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="knowledge-node-row"]').text()).toContain('关键词检索验证')
   })
 
   it('preserves hidden selected items and limits select-all to the filtered result', async () => {
     const wrapper = await knowledge()
     await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
-    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0]!.trigger('click')
-    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0]!.get('input[type="checkbox"]').setValue(true)
-    await pickRange(wrapper, '2026-10-12', '2026-10-12')
+    await wrapper.get('[data-testid="knowledge-node-row"]').trigger('click')
+    await wrapper.get('[data-testid="knowledge-node-row"]').get('input[type="checkbox"]').setValue(true)
+    await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('员工')
+    expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(3)
     expect(wrapper.get('[data-testid="knowledge-batch-bar"]').text()).toContain('筛选外的已选项')
     await wrapper.get('[aria-label="全选"]').setValue(true)
-    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('3')
+    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('4')
     await wrapper.get('[aria-label="全选"]').setValue(false)
     expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('1')
   })
 
-  it('resets the previous user date filter when the account changes at the root list', async () => {
+  it('resets the previous user keyword filter when the account changes at the root list', async () => {
     const wrapper = await knowledge()
-    await pickRange(wrapper, '2026-06-15', '2026-06-15')
+    await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('集团')
+    expect(wrapper.findAll('[data-testid="knowledge-kb-row"]')).toHaveLength(1)
     useAppStore().login({ ...mockUser, id: 'another-query-user', role: 'admin' })
     await flushPromises()
-    expect(wrapper.get('[data-testid="date-range-trigger"]').text()).toBe('全部时间')
+    expect((wrapper.get('[aria-label="搜索当前知识列表"]').element as HTMLInputElement).value).toBe('')
     expect(wrapper.findAll('[data-testid="knowledge-kb-row"]').length).toBeGreaterThan(1)
   })
 })

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import DingTalkDocumentImport from '../DingTalkDocumentImport.vue'
+import KnowledgeDestinationSelect from '../KnowledgeDestinationSelect.vue'
 import * as prototype from '../dingtalkPrototype'
 
 const wrappers: ReturnType<typeof mount>[] = []
@@ -75,6 +76,42 @@ describe('DingTalk document import and task editing', () => {
     await vi.advanceTimersByTimeAsync(500)
     await flushPromises()
     expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ importTaskId: 'task-old', frequency: '每月', schedule: '15日 10:30' })
+  })
+
+  it('serializes multiple selected weekdays and preserves historical monthly days exactly', async () => {
+    vi.useFakeTimers()
+    const wrapper = open({ ...doc, initialPermissions: { complete: true, grants: [] } })
+    await choose(wrapper)
+    await wrapper.get('[aria-label="同步频率"]').setValue('每周')
+    await wrapper.get('[aria-label="同步星期"]').trigger('click')
+    await wrapper.get('[aria-label="同步星期选项"] [aria-pressed="false"]').trigger('click')
+    await submitImport(wrapper)
+    await click(wrapper, '确认')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ frequency: '每周', schedule: '周一、周二 00:00' })
+  })
+
+  it('stores an independent destination for every selected document', async () => {
+    vi.useFakeTimers()
+    const second = { id: 'expense', name: '报销制度', format: 'DOCX', updatedAt: '2026-10-09 09:30', exportable: true, sourceRole: 'DOWNLOADER' }
+    vi.spyOn(prototype, 'personalDingTalkDocuments').mockReturnValue([doc, second] as unknown as prototype.ImportableDocument[])
+    const wrapper = mount(DingTalkDocumentImport, {
+      props: { identity: { platformUserId: 'u_001', displayName: '朝暮', dingUserId: 'ding-demo-chaomu', status: 'bound' }, destinations: [{ id: 'kb-public-1', name: '制度库', space: 'personal' }, { id: 'kb-public-2', name: '商品库', space: 'personal' }], defaultDestinationId: 'kb-public-1' },
+      global: { stubs: { Teleport: true, ElDialog: { props: ['title', 'modelValue'], template: '<section v-if="modelValue !== false" role="dialog" :aria-label="title"><h2>{{ title }}</h2><slot/><slot name="footer"/></section>' } } },
+    })
+    wrappers.push(wrapper)
+    await openPicker(wrapper)
+    await wrapper.get('[aria-label="进入知识库"]').trigger('click')
+    await wrapper.get('[aria-label="选择集团制度知识库"]').setValue(true)
+    await wrapper.get('[aria-label="选择集团制度知识库"]').setValue(true)
+    await confirmPicker(wrapper)
+    wrapper.findAllComponents(KnowledgeDestinationSelect).find(item => item.props('id') === 'document-destination-expense')!.vm.$emit('update:modelValue', 'kb-public-2')
+    await flushPromises()
+    await submitImport(wrapper)
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ destinationId: 'kb-public-1', documentDestinations: { onboarding: 'kb-public-1', expense: 'kb-public-2' } })
   })
 
   it('excludes source documents with preview-only permission', async () => {

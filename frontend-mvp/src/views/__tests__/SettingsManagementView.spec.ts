@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import SettingsManagementView from '@/views/SettingsManagementView.vue'
 import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
+import { getExpertDraft, saveExpertDraft } from '@/utils/expertPrototypeStore'
 
 async function mountSettings(path = '/settings/agents') {
   localStorage.clear()
@@ -59,7 +60,7 @@ describe('SettingsManagementView', () => {
     expect(wrapper.find('[data-testid="settings-agent-row-daily-assistant"]').exists()).toBe(true)
   })
 
-  it('opens the production-aligned four-step agent editor', async () => {
+  it('opens the production-aligned agent editor with case templates in step four', async () => {
     const wrapper = await mountSettings('/settings/agents')
     const createButton = wrapper.findAll('button').find((button) => button.text().includes('创建智能体'))
 
@@ -69,11 +70,136 @@ describe('SettingsManagementView', () => {
     expect(wrapper.text()).toContain('基础设定')
     expect(wrapper.text()).toContain('角色设定')
     expect(wrapper.text()).toContain('能力扩展')
-    expect(wrapper.text()).toContain('快捷提示词')
+    expect(wrapper.text()).toContain('快速上手')
     expect(wrapper.text()).toContain('模型配置')
     expect(wrapper.text()).toContain('适用部门')
     expect(wrapper.text()).toContain('接入系统标签')
     expect(wrapper.text()).toContain('最多选择 3 个')
+  })
+
+  it('only shows cases configured for the current agent in the merged step', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    await wrapper.findAll('button').find(button => button.text().includes('创建智能体'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    await flushPromises()
+
+    const step = wrapper.get('[data-testid="agent-case-template-step"]')
+    expect(step.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 0 个')
+    expect(step.text()).toContain('暂无案例')
+  })
+
+  it('keeps the configured case templates of an expert snapshot', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-biz-02"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+
+    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 4 个')
+    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('周度分货：200 家门店一次分完')
+
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('使用说明'))!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === '保存')!.trigger('click')
+    await flushPromises()
+
+    const saved = JSON.parse(localStorage.getItem('tianma.prototype.expert-publications.v1') ?? '{}')
+    expect(saved['biz-02'].published.capabilities.caseTemplateIds).toEqual(['c3', 'c9', 'c17', 'c18'])
+    expect(wrapper.find('[data-testid="agent-settings-form"]').exists()).toBe(false)
+  })
+
+  it('normalizes invalid and duplicate case template ids when editing an expert', async () => {
+    const original = getExpertDraft('biz-03')!
+    expect(saveExpertDraft({
+      ...original,
+      capabilities: { ...original.capabilities, caseTemplateIds: ['missing-case', 'c5', 'c5'] },
+    })).toBeNull()
+
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-biz-03"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+
+    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 1 个')
+    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('竞品比价：200 款价差一次出表')
+    saveExpertDraft(original)
+  })
+
+  it('maintains Yehu cases without listing global cases', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-daily-assistant"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+
+    expect(wrapper.get('[data-testid="agent-case-daily-note"]').text()).toContain('日常办公首页')
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 0 个')
+    await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+    expect(wrapper.find('[data-testid="agent-case-field-agent"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agent-case-field-tag"]').element).toHaveProperty('tagName', 'SELECT')
+    expect(wrapper.find('[data-testid="agent-case-field-subcategory"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-case-field-dept"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-case-field-intro"]').exists()).toBe(true)
+    const userField = wrapper.get('[data-testid="agent-case-field-user"]')
+    await userField.trigger('focus')
+    await userField.setValue('张伟')
+    expect(wrapper.get('[data-testid="agent-case-user-options"]').text()).toContain('张伟（云舟）')
+    expect(wrapper.find('input[aria-label="上传案例图片"]').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="上传案例产物文件"]').exists()).toBe(true)
+  })
+
+  it('requires a prompt category for Yehu and supports custom categories', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-daily-assistant"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+
+    const categories = wrapper.get('[data-testid="agent-prompt-categories"]')
+    expect(categories.text()).toContain('写作')
+    expect(categories.text()).toContain('未分类')
+
+    await wrapper.get('[data-testid="agent-prompt-add-category"]').trigger('click')
+    await wrapper.get('[data-testid="agent-prompt-new-category"]').setValue('经营分析')
+    await wrapper.get('[data-testid="agent-prompt-category-confirm"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-prompt-category-经营分析"]').classes()).toContain('bg-blue-50')
+
+    await wrapper.get('[data-testid="agent-prompt-add"]').trigger('click')
+    expect(wrapper.find('[data-testid="agent-prompt-field-group"]').exists()).toBe(true)
+    await wrapper.get('input[placeholder="用于在列表中快速识别该提示词"]').setValue('门店周报')
+    await wrapper.get('textarea[placeholder="详细的提示词内容..."]').setValue('按门店输出上周经营周报')
+    await wrapper.findAll('button').find(button => button.text() === '确定')!.trigger('click')
+    expect(wrapper.get('[data-testid="agent-prompt-categories"]').text()).toContain('经营分析')
+    expect(wrapper.text()).toContain('门店周报')
+  })
+
+  it('adds and edits only the configured cases of a new agent', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    await wrapper.findAll('button').find(button => button.text().includes('创建智能体'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-title"]').setValue('新增案例：周会纪要')
+    await wrapper.get('[data-testid="agent-case-field-intro"]').setValue('把周会录音整理成结构化纪要。')
+    await wrapper.get('[data-testid="agent-case-field-user"]').setValue('朝暮')
+    await wrapper.get('[data-testid="agent-case-field-prompt"]').setValue('帮我把周会录音整理成纪要和待办')
+    await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(1)
+    const created = wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要'))!
+    expect(created.text()).toContain('把周会录音整理成结构化纪要。')
+
+    await wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要'))!.get('button[aria-label^="编辑案例模板"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-title"]').setValue('新增案例：周会纪要（改）')
+    await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('新增案例：周会纪要（改）')
+
+    await wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要（改）'))!.get('button[aria-label^="删除案例模板"]').trigger('click')
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
   })
 
   it('uses a wider card workspace for tool and skill selection', async () => {

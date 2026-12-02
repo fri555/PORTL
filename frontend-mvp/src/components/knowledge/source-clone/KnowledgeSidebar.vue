@@ -7,9 +7,7 @@ import {
   Folder,
   LockKeyhole,
   MoreHorizontal,
-  PanelLeftClose,
   Plus,
-  Search,
   Upload,
   X,
 } from 'lucide-vue-next'
@@ -22,6 +20,7 @@ import type {
 
 type KnowledgeTarget = SourceKnowledgeBase | SourceKnowledgeNode
 type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete'
+type KnowledgeSidebarPanel = 'list' | 'access' | 'qa' | 'graph' | 'ontology' | 'data-sources'
 const actionLabels: Record<SidebarNodeAction, string> = {
   folder: '新建文件夹',
   document: '新建文档',
@@ -35,7 +34,7 @@ const actionLabels: Record<SidebarNodeAction, string> = {
   delete: '删除',
 }
 const knowledgeBaseActions: SidebarNodeAction[] = ['rename', 'folder', 'upload', 'import', 'permission', 'delete']
-const folderActions: SidebarNodeAction[] = ['rename', 'move', 'upload', 'import', 'permission', 'delete']
+const folderActions: SidebarNodeAction[] = ['rename', 'upload', 'import', 'permission', 'delete']
 const fileActions: SidebarNodeAction[] = ['preview', 'move', 'permission', 'delete']
 
 const props = defineProps<{
@@ -48,6 +47,9 @@ const props = defineProps<{
   canCreateFolder?: boolean
   canCreateDocument?: boolean
   canImportDingTalk?: boolean
+  canManageAccess?: boolean
+  canAsk?: boolean
+  activePanel?: KnowledgeSidebarPanel
   searchRequested?: number
   canNodeAction?: (action: SidebarNodeAction, target: KnowledgeTarget, kbId: string) => boolean
 }>()
@@ -58,6 +60,7 @@ const emit = defineEmits<{
   select: [id: string]
   navigate: [payload: SourceKnowledgeNavigation]
   'space-change': [space: KnowledgeSpace]
+  'panel-change': [panel: KnowledgeSidebarPanel]
   'node-action': [payload: { kind: SidebarNodeAction; target: KnowledgeTarget; kbId: string }]
   'quick-upload': []
   'create-folder': []
@@ -71,7 +74,6 @@ const expandedIds = ref(new Set<string>())
 const searchOpen = ref(false)
 const searchQuery = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
-const searchButton = ref<HTMLButtonElement | null>(null)
 const entryMenu = ref<'new' | 'upload' | null>(null)
 const entryMenuRoot = ref<HTMLElement | null>(null)
 const entryMenuTrigger = ref<HTMLButtonElement | null>(null)
@@ -129,7 +131,6 @@ function openSearch() {
 function closeSearch() {
   searchQuery.value = ''
   searchOpen.value = false
-  nextTick(() => searchButton.value?.focus())
 }
 
 function clearSearch() {
@@ -347,15 +348,6 @@ function navigate(row: SidebarTreeRow) {
     :class="{ 'knowledge-sidebar--open': open }"
     aria-label="知识库侧栏"
   >
-    <div class="knowledge-sidebar__tools">
-      <button ref="searchButton" class="icon-button" type="button" aria-label="搜索" aria-controls="knowledge-sidebar-search" :aria-expanded="searchOpen" @click="openSearch">
-        <Search :size="18" :stroke-width="1.8" />
-      </button>
-      <button class="icon-button" type="button" aria-label="折叠侧栏" @click="emit('close')">
-        <PanelLeftClose :size="18" :stroke-width="1.8" />
-      </button>
-    </div>
-
     <div v-if="searchOpen" id="knowledge-sidebar-search" class="knowledge-sidebar__search">
       <input ref="searchInput" v-model="searchQuery" type="search" aria-label="搜索知识树" placeholder="搜索名称" autocomplete="off" @keydown.esc.stop.prevent="closeSearch" />
       <button v-if="searchQuery" type="button" aria-label="清空搜索" @click="clearSearch"><X :size="14" /></button>
@@ -364,12 +356,12 @@ function navigate(row: SidebarTreeRow) {
     <div v-if="open" ref="entryMenuRoot" class="knowledge-sidebar__primary-actions">
       <div class="knowledge-sidebar__action-wrap">
         <button class="knowledge-sidebar__primary-action is-new" type="button" aria-label="新建" aria-haspopup="menu" :aria-expanded="entryMenu === 'new'" aria-controls="knowledge-sidebar-new-menu" @click="toggleEntryMenu('new', $event)">
-          <Plus :size="17" :stroke-width="2" /><span>新建</span><ChevronDown :size="15" />
+          <Plus :size="17" :stroke-width="2" /><span>新建</span>
         </button>
       </div>
       <div class="knowledge-sidebar__action-wrap">
         <button class="knowledge-sidebar__primary-action is-upload" type="button" aria-label="上传" aria-haspopup="menu" :aria-expanded="entryMenu === 'upload'" aria-controls="knowledge-sidebar-upload-menu" @click="toggleEntryMenu('upload', $event)">
-          <Upload :size="17" :stroke-width="1.8" /><span>上传</span><ChevronDown :size="15" />
+          <Upload :size="17" :stroke-width="1.8" /><span>上传</span>
         </button>
       </div>
       <div v-if="entryMenu === 'new'" id="knowledge-sidebar-new-menu" class="knowledge-sidebar__action-menu" role="menu" aria-label="新建菜单" @keydown="onEntryMenuKeydown">
@@ -494,23 +486,14 @@ function navigate(row: SidebarTreeRow) {
   flex: 0 0 auto;
   flex-direction: column;
   overflow: hidden;
-  background: #fff;
+  background: #f9fafb;
   opacity: 0;
   transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
 }
 
 .knowledge-sidebar--open {
-  width: 280px;
+  width: 270px;
   opacity: 1;
-}
-
-.knowledge-sidebar__tools {
-  display: flex;
-  height: 44px;
-  flex: 0 0 44px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 12px 0;
 }
 
 .knowledge-sidebar__search {
@@ -606,18 +589,16 @@ function navigate(row: SidebarTreeRow) {
   border-radius: 8px;
   color: #fff;
   background: #111;
-  font: 500 14px/22px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 400 14px/22px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.knowledge-sidebar__primary-action svg:last-child { margin-left: auto; }
-.knowledge-sidebar__primary-action svg:first-child { margin-left: auto; }
-.knowledge-sidebar__primary-action.is-upload { color: #333; border-color: #e4e4e8; background: #fff; }
+.knowledge-sidebar__primary-action.is-upload { color: #111; border-color: #d3d3d3; background: #fff; }
 .knowledge-sidebar__primary-action:hover,
-.knowledge-sidebar__primary-action[aria-expanded="true"] { background: #2b2b2b; }
+.knowledge-sidebar__primary-action[aria-expanded="true"] { background: #333; }
 .knowledge-sidebar__primary-action.is-upload:hover,
-.knowledge-sidebar__primary-action.is-upload[aria-expanded="true"] { border-color: #c9d7ed; background: #f5f8ff; }
+.knowledge-sidebar__primary-action.is-upload[aria-expanded="true"] { border-color: #d3d3d3; background: #f0f1f2; }
 .knowledge-sidebar__primary-action:focus-visible,
 .knowledge-sidebar__action-menu button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
