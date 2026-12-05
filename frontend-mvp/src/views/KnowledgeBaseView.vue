@@ -548,7 +548,7 @@ function resyncDocument(payload: { importTaskId: string; localFileId: string }) 
   if (!task) return
   const mapping = task.documentMappings.find(item => item.localFileId === payload.localFileId)
   if (!mapping) return
-  // D3：显式「重新同步此文档」是清除停止标记的唯一出路，下次调度按全量覆盖重建。
+  // D3：详情里的显式「重新打开」是清除停止标记的唯一出路，下次调度按全量覆盖重建。
   mapping.syncStoppedAt = undefined
   mapping.unboundReason = undefined
   mapping.status = '成功'

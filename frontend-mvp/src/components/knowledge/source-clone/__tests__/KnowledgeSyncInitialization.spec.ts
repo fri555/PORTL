@@ -21,7 +21,7 @@ describe('DingTalk per-document sync details', () => {
     ])
     try {
       const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
-      expect(detail.findAll('th').map(cell => cell.text())).toEqual(['来源文档', '源更新时间', '同步状态', '失败原因', '保存位置'])
+      expect(detail.findAll('th').map(cell => cell.text())).toEqual(['来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置'])
       const rows = detail.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
       expect(rows).toEqual([
         ['人事 / 员工手册', '2026-10-20 09:00', '成功', '—', '制度库'],

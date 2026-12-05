@@ -63,10 +63,10 @@ export const dingTalkImportTaskFixtures: DingTalkImportTask[] = [
     frequency: '不自动同步', schedule: '—', latestSyncAt: '2026-10-06 14:20', executedAt: '2026-10-06 14:20', status: '同步成功',
     documentMappings: [
       // 演示「已停止同步」出路（D3）：本地副本被删除后写停止标记、保留最近成功内容，
-      // 调度一律跳过且不再重建；任务详情据此显示「1 篇已停止同步」并给出「重新同步此文档」。
+      // 调度一律跳过且不再重建；任务详情据此显示「1 篇已停止同步」并给出「重新打开」。
       { sourceDocumentId: 'demo-training-new', sourceName: '培训中心 / 新人培训课件', localFileId: 'training-import-new', status: '成功', contentResult: '已更新', currentDestinationId: 'training-kb', currentDestinationPath: '培训资料中心 / 课件归档', syncStoppedAt: '2026-10-06 15:00', unboundReason: 'local_deleted', lastSuccessfulModifiedAt: '2026-10-06 14:20' },
       // 演示「存量历史位置」（D10 不追溯）：历史上已按旧规则移到二层以下，按映射当前落点继续读写，
-      // 不迁移、不锁定只读；对再次移动仍受 D1 约束。与上一条构成「已分布至 2 个位置」样例。
+      // 不迁移、不锁定只读；对再次移动仍受 D1 约束。两条当前落点不同，只在同步详情逐篇体现。
       { sourceDocumentId: 'demo-training-adv', sourceName: '培训中心 / 进阶技能培训', localFileId: 'training-import-adv', status: '成功', contentResult: '已更新', currentDestinationPath: '培训资料中心 / 历史归档 / 旧课件层', lastSuccessfulModifiedAt: '2026-10-06 14:20' },
     ],
   },

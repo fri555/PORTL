@@ -710,8 +710,8 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(wrapper.findComponent(DingTalkDocumentImport).exists()).toBe(true)
   })
 
-  // 补齐断言(3a)：详情里的「重新同步此文档」是清除停止标记的唯一出路（D3）。
-  it('clears the stop-sync marker when the record detail asks to resync that document', async () => {
+  // 补齐断言(3a)：详情里的「重新打开」是清除停止标记的唯一出路（D3）。
+  it('clears the stop-sync marker when the record detail reopens that document', async () => {
     const wrapper = await openView()
     await openSyncRecords(wrapper)
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
@@ -724,7 +724,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     const stopped = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
     expect(stopped).toMatchObject({ syncStoppedAt: '2026-10-06 15:00', unboundReason: 'local_deleted' })
 
-    await detail.get('button[aria-label="重新同步此文档培训中心 / 新人培训课件"]').trigger('click')
+    await detail.get('button[aria-label="重新打开培训中心 / 新人培训课件的同步"]').trigger('click')
     await flushPromises()
 
     const resumed = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
@@ -734,7 +734,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(resumed.failureReason).toBeUndefined()
   })
 
-  it('reflects a moved sync copy in task rows, record rows and record details', async () => {
+  it('keeps task and record lists on the default destination while the detail shows the moved copy', async () => {
     const wrapper = await openView('/knowledge', 'admin')
     const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
@@ -750,11 +750,11 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="知识接入"]').trigger('click')
     await flushPromises()
     const taskRow = wrapper.findAll('[data-testid="dingtalk-sync-task"]').find(row => row.text().includes('T001'))!
-    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('已分布至 2 个位置')
+    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('集团制度知识库 / 人事制度')
 
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     const recordRow = wrapper.findAll('[data-testid="dingtalk-sync-record"]').find(row => row.text().includes('新员工入职指南'))!
-    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
+    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('集团制度知识库 / 人事制度')
     await recordRow.trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain('集团制度知识库 / 行政制度')

@@ -54,7 +54,7 @@ describe('knowledge center background sync integration', () => {
     expect(tasks.some(item => item.taskKind === 'agent-reference')).toBe(false)
     expect(wrapper.find('[data-action="create-agent-task"]').exists()).toBe(false)
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
-    expect(wrapper.findAll('.record-head span').map(cell => cell.text())).toEqual(['记录 ID', '任务 ID', '人员', '来源文档', '保存位置', '同步规则', '执行时间', '状态'])
+    expect(wrapper.findAll('.record-head span').map(cell => cell.text())).toEqual(['记录 ID', '任务 ID', '人员', '来源文档', '默认保存位置', '同步规则', '执行时间', '状态'])
   })
 
   it('registers an import with its schedule and retains an execution record', async () => {

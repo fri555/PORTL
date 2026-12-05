@@ -30,7 +30,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.get('[data-testid="dingtalk-connection-card"]').element.tagName).toBe('BUTTON')
     expect(wrapper.get('.records-tabs [aria-selected="true"]').text()).toBe('任务')
     expect(wrapper.findAll('.task-head span').map(cell => cell.text())).toEqual([
-      '任务 ID', '所有者', '来源文档', '保存位置', '同步规则', '最新执行时间', '状态', '操作',
+      '任务 ID', '所有者', '来源文档', '默认保存位置', '同步规则', '最新执行时间', '状态', '操作',
     ])
     expect(wrapper.get('[data-testid="dingtalk-sync-task"]').text()).toContain('每天 00:00')
     expect(wrapper.get('[data-testid="dingtalk-sync-task"]').find('[role="switch"]').exists()).toBe(true)
@@ -83,7 +83,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(0)
   })
 
-  it('uses each mapping current destination with default fallback for task labels and filters', async () => {
+  it('lists and filters tasks by the default destination only', async () => {
     const movedPath = '制度库 / 行政'
     const wrapper = createPanel({ records: [{
       ...baseTask,
@@ -93,13 +93,13 @@ describe('DingTalk sync task management', () => {
       ],
     }] })
 
-    expect(wrapper.get('[data-testid="task-destination"]').text()).toBe('已分布至 2 个位置')
-    expect(wrapper.get('[aria-label="筛选保存位置"]').findAll('option').map(option => option.text())).toEqual(['全部位置', movedPath, baseTask.destinationPath])
-    await wrapper.get('[aria-label="筛选保存位置"]').setValue(movedPath)
+    expect(wrapper.get('[data-testid="task-destination"]').text()).toBe(baseTask.destinationPath)
+    expect(wrapper.get('[aria-label="筛选默认保存位置"]').findAll('option').map(option => option.text())).toEqual(['全部位置', baseTask.destinationPath])
+    await wrapper.get('[aria-label="筛选默认保存位置"]').setValue(baseTask.destinationPath)
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
-    await wrapper.get('[aria-label="筛选保存位置"]').setValue('all')
+    await wrapper.get('[aria-label="筛选默认保存位置"]').setValue('all')
     await wrapper.get('[aria-label="搜索同步记录"]').setValue('行政')
-    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(0)
   })
 
   it('opens read-only sync details by clicking the task row', async () => {
@@ -116,13 +116,13 @@ describe('DingTalk sync task management', () => {
 
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.findAll('th').map(cell => cell.text())).toEqual([
-      '来源文档', '源更新时间', '同步状态', '失败原因', '保存位置',
+      '来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置',
     ])
     expect(detail.text()).toContain(movedPath)
     expect(detail.text()).toContain(baseTask.destinationPath)
     expect(detail.get('[data-testid="detail-stopped-count"]').text()).toContain('1 篇已停止同步')
     expect(wrapper.emitted('edit-task')).toBeUndefined()
-    await detail.get('button[aria-label="重新同步此文档知识库 / 制度 B"]').trigger('click')
+    await detail.get('button[aria-label="重新打开知识库 / 制度 B的同步"]').trigger('click')
     expect(wrapper.emitted('resync-document')?.[0]?.[0]).toEqual({ importTaskId: 'task-1', localFileId: 'file-b' })
   })
 
@@ -135,7 +135,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.findAll('[data-testid="dingtalk-sync-detail"]')).toHaveLength(1)
   })
 
-  it('shows current mapping destinations on record rows and in record details', async () => {
+  it('lists records by default destination while the detail keeps each current destination', async () => {
     const movedPath = '制度库 / 行政'
     const wrapper = createPanel({ records: [], executionRecords: [{
       ...baseTask,
@@ -146,8 +146,8 @@ describe('DingTalk sync task management', () => {
     }] })
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
 
-    expect(wrapper.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
-    expect(wrapper.get('[data-testid="record-destination"]').attributes('title')).toBe('已分布至 2 个位置')
+    expect(wrapper.get('[data-testid="record-destination"]').text()).toBe(baseTask.destinationPath)
+    expect(wrapper.get('[data-testid="record-destination"]').attributes('title')).toBe(baseTask.destinationPath)
     await wrapper.get('[aria-label="查看同步记录R1"]').trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain(movedPath)
@@ -165,7 +165,7 @@ describe('DingTalk sync task management', () => {
     const wrapper = createPanel({ records: [{ ...baseTask, referencedAgentIds: [], referenceRefreshResult: '无引用' }] })
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     expect(wrapper.findAll('.record-head span').map(cell => cell.text())).toEqual([
-      '记录 ID', '任务 ID', '人员', '来源文档', '保存位置', '同步规则', '执行时间', '状态',
+      '记录 ID', '任务 ID', '人员', '来源文档', '默认保存位置', '同步规则', '执行时间', '状态',
     ])
     expect(wrapper.get('[data-testid="dingtalk-sync-record"]').text()).not.toContain('无引用')
     expect(wrapper.find('[aria-label="查看同步记录R1"]').exists()).toBe(true)
@@ -185,7 +185,7 @@ describe('DingTalk sync task management', () => {
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await wrapper.get('[aria-label="查看同步记录R1"]').trigger('click')
     expect(wrapper.get('[data-testid="dingtalk-sync-detail"]').findAll('th').map(cell => cell.text())).toEqual([
-      '来源文档', '源更新时间', '同步状态', '失败原因', '保存位置',
+      '来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置',
     ])
     expect(wrapper.get('[data-testid="dingtalk-sync-detail"]').text()).not.toContain('待后台接入')
 
@@ -193,7 +193,7 @@ describe('DingTalk sync task management', () => {
     await ordinary.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await ordinary.get('[aria-label="查看同步记录R1"]').trigger('click')
     expect(ordinary.get('[data-testid="dingtalk-sync-detail"]').findAll('th').map(cell => cell.text())).toEqual([
-      '来源文档', '源更新时间', '同步状态', '失败原因', '保存位置',
+      '来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置',
     ])
   })
 
