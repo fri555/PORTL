@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>天马智擎 · 任务中心失败任务重试（原型）</title>
+<style>
+  @font-face{font-family:"DaysOne-Regular";src:url("./assets/DaysOne-Regular.ttf");font-weight:400;font-display:block;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:1920px;height:1080px;overflow:hidden;}
+  body{
+    background:#F9FAFB;
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+    color:#111;-webkit-font-smoothing:antialiased;
+  }
+  img{display:block;}
+  button{font-family:inherit;background:none;border:0;cursor:pointer;color:inherit;}
+  *:focus{outline:none;}
+
+  /* ---------- 顶部栏（复用天马工作台外壳） ---------- */
+  .topbar{position:absolute;left:0;top:0;width:1920px;height:56px;display:flex;align-items:center;padding-left:24px;z-index:5;}
+  .brand{width:247px;display:flex;align-items:center;gap:10px;flex:none;}
+  .brand-logo{width:22px;height:28px;}
+  .brand-name{font-size:16px;font-weight:600;letter-spacing:.4px;color:#111;}
+  .brand-icons{margin-left:auto;display:flex;align-items:center;gap:18px;padding-right:24px;}
+  .brand-icons img{width:16px;height:16px;opacity:.9;}
+  .mainnav{display:flex;align-items:center;margin-left:39px;}
+  .prod{display:flex;align-items:center;gap:8px;flex:none;}
+  .prod-name{font-size:16px;font-weight:500;color:#111;}
+  .ai-badge{
+    width:67px;height:17px;border-radius:10px 8px 8px 2px;
+    background:conic-gradient(from 90deg at 50% 50%, #21C7F5 0%, #0187FC 100%);
+    color:#fff;font-family:"DaysOne-Regular",sans-serif;font-size:11px;line-height:14px;
+    display:flex;align-items:center;justify-content:center;padding-top:1px;
+  }
+  .tabs{display:flex;gap:32px;margin-left:31px;}
+  .tabs span{font-size:16px;line-height:24px;color:#777;white-space:nowrap;}
+  .topright{margin-left:auto;display:flex;align-items:center;padding-right:17px;}
+  .topright img{width:16px;height:16px;}
+  .topright .ic2{margin-left:19px;}
+  .topright .vline{width:1px;height:16px;background:#E5E5E5;margin-left:28px;}
+  .topright .avatar{width:31px;height:31px;border-radius:50%;margin-left:34px;}
+
+  /* ---------- 左侧栏 ---------- */
+  .sidebar{position:absolute;left:0;top:56px;width:271px;height:1024px;z-index:4;}
+  .nav{display:flex;flex-direction:column;padding:0 12px;margin-top:14px;}
+  .nav-item{height:35px;margin-bottom:4px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:10px;font-size:14px;color:#111;cursor:default;}
+  .nav-item img{width:20px;height:20px;flex:none;}
+  .nav-item.active{background:#EAEAEA;font-weight:500;}
+  .chat-sec{padding:0 12px;margin-top:22px;}
+  .sec-label{height:18px;line-height:18px;padding:0 12px;margin-bottom:6px;font-size:12px;color:#999;}
+  .chat{height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:10px;font-size:14px;color:#111;cursor:default;}
+  .chat.active{background:#EAEAEA;}
+  .chat-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .chat-time{font-size:12px;color:#999;flex:none;}
+  .chat .dot{width:6px;height:6px;border-radius:50%;background:#24C30F;flex:none;}
+  .chat .spark{width:14px;height:14px;flex:none;}
+  .badge-confirm{height:22px;border-radius:11px;background:#111;color:#fff;font-size:11px;padding:0 8px;display:flex;align-items:center;gap:5px;flex:none;}
+  .badge-confirm i{width:5px;height:5px;border-radius:50%;background:#fff;}
+  .more{height:26px;line-height:26px;padding:0 12px;font-size:12px;color:#999;}
+
+  /* ---------- 主内容白卡（任务文件） ---------- */
+  .sheet{
+    position:absolute;left:271px;top:57px;width:1640px;height:1023px;background:#fff;
+    border:1px solid #EDEEF1;border-bottom:0;border-radius:12px 12px 0 0;
+    padding:21px 0 0 31px;z-index:1;
+  }
+  .page-head{display:flex;align-items:center;gap:15px;}
+  .page-title{font-size:16px;font-weight:500;color:#111;}
+  .page-sub{font-size:12px;color:#999;}
+  .search{margin-top:17px;width:246px;height:38px;border:1px solid #E5E7EB;border-radius:19px;display:flex;align-items:center;gap:8px;padding:0 14px;}
+  .search img{width:14px;height:14px;opacity:.55;}
+  .search span{font-size:13px;color:#B3B7BF;}
+  .table{margin-top:22px;width:1552px;}
+  .thead{height:36px;display:grid;grid-template-columns:894px 296px 335px 1fr;align-items:center;font-size:12px;color:#999;border-bottom:1px solid #F2F3F5;}
+  .thead .op{text-align:right;padding-right:3px;}
+  .trow{height:50px;display:grid;grid-template-columns:894px 296px 335px 1fr;align-items:center;font-size:14px;border-bottom:1px solid #F2F3F5;}
+  .trow:hover{background:#F7F7F9;}
+  .trow .name-cell{display:flex;align-items:center;}
+  .chev{width:12px;height:12px;margin-right:9px;flex:none;}
+  .folder{width:18px;height:18px;margin-right:10px;flex:none;}
+  .tsize,.ttime{font-size:12px;color:#666;}
+  .top-cell{text-align:right;padding-right:3px;font-size:12px;color:#999;}
+
+  /* ---------- 任务中心抽屉 ---------- */
+  .drawer{
+    position:absolute;left:1480px;top:0;width:440px;height:1080px;background:#fff;
+    box-shadow:-6px 0 22px rgba(0,0,0,.10);z-index:10;display:flex;flex-direction:column;
+  }
+  .dhead{height:64px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 24px;}
+  .dtitle{font-size:16px;font-weight:500;color:#111;}
+  .dclose{width:24px;height:24px;display:flex;align-items:center;justify-content:center;}
+  .banner{height:40px;flex:none;background:#F7F7F9;display:flex;align-items:center;}
+  .banner .chip{height:40px;background:#D9E7FE;display:flex;align-items:center;padding:0 16px;font-size:13px;color:#666;white-space:nowrap;}
+  .filters{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 24px;border-bottom:1px solid #F2F3F5;}
+  .fpill{position:relative;height:26px;padding:0 10px;border:1px solid #EDEEF1;border-radius:6px;background:#fff;font-size:12px;color:#666;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;}
+  .fpill svg{width:10px;height:10px;flex:none;}
+  .fpill.on{color:#1070FF;border-color:#BFD6FF;background:#F5F9FF;}
+  .fpill.on svg path{stroke:#1070FF;}
+  .fmenu{position:absolute;top:30px;left:0;min-width:112px;background:#fff;border:1px solid #EDEEF1;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.10);padding:4px;z-index:30;display:none;}
+  .fmenu.open{display:block;}
+  .fmenu div{height:30px;padding:0 10px;border-radius:6px;font-size:12px;color:#111;display:flex;align-items:center;justify-content:space-between;cursor:pointer;}
+  .fmenu div:hover{background:#F7F7F9;}
+  .fmenu div.sel{color:#1070FF;}
+  .dlist{flex:1;overflow:hidden;padding-top:8px;}
+  .row{display:flex;align-items:flex-start;padding:12px 24px;position:relative;}
+  .row.one{height:48px;padding:0 24px;align-items:center;}
+  .ricon{width:24px;height:24px;flex:none;margin-right:10px;margin-top:0;}
+  .body{flex:1;min-width:0;}
+  .line1{display:flex;align-items:center;min-height:24px;}
+  .rname{font-size:14px;color:#111;line-height:20px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .right{display:flex;align-items:center;gap:12px;flex:none;margin-left:12px;}
+  .st{font-size:13px;line-height:18px;display:flex;align-items:center;gap:5px;white-space:nowrap;}
+  .st.fail{color:#ED4545;}
+  .st.ok{color:#24C30F;}
+  .st.gray{color:#999;}
+  .st .spin{width:14px;height:14px;flex:none;}
+  .link{font-size:13px;line-height:18px;color:#1070FF;cursor:pointer;white-space:nowrap;}
+  .link.gray{color:#666;}
+  .link.disabled{color:#C4C7CC;cursor:not-allowed;}
+  .retry-wrap{position:relative;display:flex;align-items:center;}
+  .tip{display:none;position:absolute;bottom:24px;right:-6px;background:rgba(17,17,17,.9);color:#fff;font-size:11px;line-height:16px;padding:6px 8px;border-radius:6px;white-space:nowrap;z-index:25;}
+  .retry-wrap:hover .tip{display:block;}
+  .line2{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:12px;line-height:18px;color:#999;}
+  .reason{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+  .sep{color:#D9D9D9;flex:none;}
+  .prog{flex:none;}
+  .line3{margin-top:2px;font-size:12px;line-height:18px;color:#999;}
+  .empty{padding:72px 0;text-align:center;font-size:12px;color:#999;}
+  .dfoot{height:48px;flex:none;display:flex;align-items:center;justify-content:center;gap:8px;border-top:1px solid #EDEEF1;font-size:13px;color:#666;width:100%;}
+  .toast{position:absolute;left:24px;right:24px;bottom:64px;background:#fff;border:1px solid #EDEEF1;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.12);padding:12px 14px;display:flex;align-items:center;gap:10px;font-size:12px;color:#111;z-index:30;}
+  .toast[hidden]{display:none;}
+  .toast .tlink{margin-left:auto;color:#1070FF;cursor:pointer;flex:none;font-size:12px;}
+  .reopen{position:absolute;right:20px;bottom:20px;height:36px;padding:0 16px;border-radius:18px;background:#111;color:#fff;font-size:12px;display:flex;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.18);z-index:8;}
+  .reopen[hidden]{display:none;}
+  .drawer[hidden]{display:none;}
+
+  /* ---------- 标注（仅 ?annotate=1） ---------- */
+  .anno{position:relative;outline:1.5px dashed #E5484D;outline-offset:3px;border-radius:4px;}
+  .toast.anno{position:absolute;}
+  .anno::after{
+    content:attr(data-n);position:absolute;top:-11px;right:-14px;width:14px;height:14px;border-radius:50%;
+    background:#E5484D;color:#fff;font:600 10px/14px -apple-system,"PingFang SC",sans-serif;text-align:center;z-index:40;
+  }
+  .line1 .right .anno::after{top:-16px;right:0;}
+
+  /* ---------- 截图模式：禁动画 ---------- */
+  body.shot *,body.shot *::before,body.shot *::after{transition:none!important;animation:none!important;}
+</style>
+</head>
+<body>
+
+<!-- 顶部栏 -->
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-logo" src="./assets/logo.png" alt="天马工作台">
+    <span class="brand-name">天马工作台</span>
+    <div class="brand-icons">
+      <img src="./assets/ic-search.png" alt="搜索">
+      <img src="./assets/ic-panel.png" alt="收起侧栏">
+    </div>
+  </div>
+  <div class="mainnav">
+    <div class="prod">
+      <span class="prod-name">天马智擎</span>
+      <span class="ai-badge">AI Agent</span>
+    </div>
+    <nav class="tabs">
+      <span>内容中心</span><span>自动化</span><span>工作台</span><span>数据中心</span><span>知识中心</span><span>设置</span>
+    </nav>
+  </div>
+  <div class="topright">
+    <img src="./assets/ic-book.png" alt="知识库">
+    <img class="ic2" src="./assets/ic-docedit.png" alt="反馈">
+    <i class="vline"></i>
+    <img class="avatar" src="./assets/avatar.png" alt="用户头像">
+  </div>
+</header>
+
+<!-- 左侧栏 -->
+<aside class="sidebar">
+  <div class="nav">
+    <div class="nav-item"><img src="./assets/ic-newtask.png" alt="">新建任务</div>
+    <div class="nav-item active"><img src="./assets/ic-files.png" alt="">任务文件</div>
+    <div class="nav-item"><img src="./assets/ic-fav.png" alt="">任务收藏</div>
+    <div class="nav-item"><img src="./assets/ic-expert.png" alt="">专家广场</div>
+  </div>
+  <div class="chat-sec">
+    <div class="sec-label">置顶 (12)</div>
+    <div class="chat"><span class="chat-name">生鞋品销售门店需求字段表明细</span><span class="chat-time">2小时前</span></div>
+    <div class="chat"><span class="chat-name">行业动态简报</span><span class="chat-time">10月12日</span></div>
+    <div class="chat"><span class="chat-name">考勤制度问答</span><span class="chat-time">10月12日</span></div>
+    <div class="chat"><span class="chat-name">B2B项目10月份团购组货方案</span><span class="chat-time">10月12日</span></div>
+    <div class="chat"><span class="chat-name">客户福利方案优化</span><span class="chat-time">10月12日</span></div>
+    <div class="more">查看更多 (7)</div>
+  </div>
+  <div class="chat-sec">
+    <div class="sec-label">最近 (35)</div>
+    <div class="chat active"><span class="chat-name">生鞋品销售门店需求字段表详情</span><img class="spark" src="./assets/sparkle.png" alt=""></div>
+    <div class="chat"><span class="chat-name">行业动态简报</span><span class="dot"></span></div>
+    <div class="chat"><span class="chat-name">考勤制度问答</span><span class="badge-confirm">待确认<i></i></span></div>
+    <div class="chat"><span class="chat-name">B2B项目10月份团购组货方案</span><span class="chat-time">1分钟前</span></div>
+    <div class="chat"><span class="chat-name">客户A福利方案优化</span><span class="chat-time">2小时前</span></div>
+    <div class="more">查看更多 (16)</div>
+  </div>
+</aside>
+
+<!-- 主内容：任务文件 -->
+<main class="sheet">
+  <div class="page-head">
+    <h1 class="page-title">任务文件</h1>
+    <p class="page-sub">本页面展示所有任务中系统产生的文件，已按任务分组，如需纳入个人知识库可操作保存</p>
+  </div>
+  <div class="search">
+    <img src="./assets/ic-search.png" alt="">
+    <span>搜索文件夹/文件名...</span>
+  </div>
+  <div class="table">
+    <div class="thead">
+      <div>任务/文件</div><div>文件大小</div><div>生成时间</div><div class="op">操作</div>
+    </div>
+    <div id="folders"></div>
+  </div>
+</main>
+
+<!-- 任务中心抽屉 -->
+<aside class="drawer" id="drawer">
+  <div class="dhead">
+    <span class="dtitle">任务中心</span>
+    <button class="dclose" id="closeBtn" aria-label="关闭">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="#111" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div id="bannerSlot"></div>
+  <div class="filters" id="filters"></div>
+  <div class="dlist" id="list" data-role="list"></div>
+  <button class="dfoot" id="clearBtn">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 4.6h9M6.4 2.6h3.2M5.1 4.6l.4 8h5l.4-8" stroke="#666" stroke-width="1.2" stroke-linecap="round"/><path d="M7 6.6v4M9 6.6v4" stroke="#666" stroke-width="1.1" stroke-linecap="round"/></svg>
+    <span>清除已结束任务</span>
+  </button>
+  <div class="toast" id="toast" hidden></div>
+</aside>
+<div class="reopen" id="reopen" hidden>任务中心</div>
+
+<script>
+(function(){
+  var q = new URLSearchParams(location.search);
+  var mode = q.get('state') || 'default';
+  var shot = q.get('shot') === '1';
+  var annotate = q.get('annotate') === '1';
+  var tipOn = q.get('tip') === '1';
+  if (shot) document.body.classList.add('shot');
+
+  var CHECK = '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="#24C30F"/><path d="M4 7.2l2 2 4-4.2" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var CHEV = '<svg viewBox="0 0 10 10" fill="none"><path d="M2.4 3.8L5 6.4l2.6-2.6" stroke="#999" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  var FOLDERS = [
+    {name:'竞品价格抓取结果', size:'4KB',  time:'2026-12-01 10:42'},
+    {name:'8月出价数据分析',  size:'12KB', time:'2026-12-01 10:37'},
+    {name:'9月投放计划表',    size:'12KB', time:'2026-12-01 10:33'},
+    {name:'竞品价格汇总',     size:'12KB', time:'2026-12-01 10:21'}
+  ];
+
+  function baseTasks(){
+    return [
+      {id:'d1', name:'竞品价格抓取结果导出', icon:'pdf', status:'failed', retried:1,
+       reason:'源数据拉取超时，请在来源页面重新发起', canRetry:true},
+      {id:'s1', name:'分析 8 月出价数据并生成结论', icon:'txt', status:'failed', retried:0,
+       reason:'智能体执行中断，请回会话重新发起', canRetry:false},
+      {id:'r1', name:'生成 9 月投放计划表', icon:'doc', status:'running'},
+      {id:'ok1', name:'8 月竞品价格汇总', icon:'md', status:'success'}
+    ];
+  }
+
+  var tasks = baseTasks();
+  var filterStatus = 'all';
+  var toast = null;
+  var errorAttempts = 0;
+
+  function initMode(){
+    if (mode === 'submitting') {
+      tasks[0].submitting = true;
+    } else if (mode === 'queued') {
+      tasks[0].status = 'queued'; tasks[0].retried = 2; tasks[0].lastFail = true;
+      toast = {text:'已提交重试，任务已回到排队中'};
+    } else if (mode === 'filtered') {
+      filterStatus = 'failed';
+      tasks[0].status = 'queued'; tasks[0].retried = 2; tasks[0].lastFail = true;
+      toast = {text:'已提交重试，任务已回到排队中', showAll:true};
+    } else if (mode === 'limit') {
+      tasks[0].retried = 3;
+    } else if (mode === 'error') {
+      toast = {text:'重试发起失败，请稍后再试', error:true};
+    } else if (mode === 'empty') {
+      tasks = [];
+    }
+  }
+
+  function fileIcon(t){
+    var m = {pdf:['#FF4D4F','P'], doc:['#1677FF','W'], txt:['#FCC200','T'], md:['#00C4F5','M']};
+    var c = m[t.icon] || m.doc;
+    return '<svg class="ricon" viewBox="0 0 24 24">' +
+      '<path d="M6.2 2.5h7.6l4.7 4.7V20a1.6 1.6 0 0 1-1.6 1.6H6.2A1.6 1.6 0 0 1 4.6 20V4.1a1.6 1.6 0 0 1 1.6-1.6z" fill="' + c[0] + '"/>' +
+      '<path d="M13.8 2.5l4.7 4.7h-3.5a1.2 1.2 0 0 1-1.2-1.2V2.5z" fill="#fff" opacity=".38"/>' +
+      '<text x="12" y="16.4" text-anchor="middle" font-family="Arial" font-size="7" font-weight="700" fill="#fff">' + c[1] + '</text>' +
+      '</svg>';
+  }
+
+  function rightHtml(t){
+    if (t.submitting) {
+      return '<span class="st fail">失败</span><span class="link gray" data-role="back">回来源</span>' +
+        '<span class="st gray" data-role="retry"><img class="spin" src="./assets/spinner.png" alt="">重试中…</span>';
+    }
+    if (t.status === 'failed') {
+      if (!t.canRetry) {
+        return '<span class="st fail">失败</span><span class="link gray" data-role="unsupported">回会话</span>';
+      }
+      if (t.retried >= 3) {
+        return '<span class="st fail">失败</span><span class="link gray" data-role="back">回来源</span>' +
+          '<span class="retry-wrap"><span class="link disabled" data-role="retry">重试</span>' +
+          '<span class="tip" ' + (tipOn ? 'style="display:block"' : '') + '>已达重试上限，请回来源页面重新发起</span></span>';
+      }
+      return '<span class="st fail">失败</span><span class="link gray" data-role="back">回来源</span>' +
+        '<span class="retry-wrap"><span class="link" data-role="retry" data-id="' + t.id + '">重试</span></span>';
+    }
+    if (t.status === 'queued') {
+      return '<span class="st gray" data-role="status-queued"><img class="spin" src="./assets/spinner.png" alt="">排队中</span>';
+    }
+    if (t.status === 'running') {
+      return '<span class="st gray">处理中…</span>';
+    }
+    if (t.status === 'success') {
+      return '<span class="st ok">' + CHECK + '已完成</span><span class="link" data-role="view">查看</span>';
+    }
+    return '<span class="st gray">已终止</span>';
+  }
+
+  function line2Html(t){
+    if (t.status === 'queued' && t.lastFail) {
+      return '<span class="reason" data-role="reason">上次失败原因：' + t.reason + '</span>' +
+        '<span class="sep">·</span><span class="prog" data-role="prog">重试 ' + t.retried + '/3</span>';
+    }
+    if (t.status === 'failed') {
+      var prog = (t.canRetry && t.retried > 0)
+        ? '<span class="sep">·</span><span class="prog" data-role="prog">重试 ' + t.retried + '/3</span>' : '';
+      return '<span class="reason" data-role="reason">' + t.reason + '</span>' + prog;
+    }
+    return '';
+  }
+
+  function rowHtml(t){
+    var two = t.status === 'failed' || (t.status === 'queued' && t.lastFail);
+    var cls = two ? 'row' : 'row one';
+    var l3 = (t.status === 'failed' && t.canRetry && t.retried >= 3)
+      ? '<div class="line3" data-role="limit-note">已达重试上限，请回来源页面重新发起</div>' : '';
+    return '<div class="' + cls + '">' + fileIcon(t) +
+      '<div class="body">' +
+        '<div class="line1"><span class="rname">' + t.name + '</span>' +
+          '<span class="right">' + rightHtml(t) + '</span></div>' +
+        (two ? '<div class="line2">' + line2Html(t) + '</div>' : '') + l3 +
+      '</div></div>';
+  }
+
+  function bannerHtml(){
+    var run = tasks.filter(function(t){return t.status === 'running' || t.status === 'queued';}).length;
+    var ok = tasks.filter(function(t){return t.status === 'success';}).length;
+    var fail = tasks.filter(function(t){return t.status === 'failed';}).length;
+    return '<div class="banner"><span class="chip">正在执行 ' + run + ' 个任务，已成功 ' + ok + ' 个，失败 ' + fail + ' 个</span></div>';
+  }
+
+  function filtersHtml(){
+    var filtered = filterStatus === 'failed';
+    return '' +
+      '<div class="fpill">全部类型 ' + CHEV + '</div>' +
+      '<div class="fpill' + (filtered ? ' on' : '') + '" id="statusPill" data-role="filter-status">' +
+        (filtered ? '失败' : '全部状态') + ' ' + CHEV +
+        '<div class="fmenu' + (filtered && tipOn === 'menu' ? ' open' : '') + '" id="statusMenu">' +
+          '<div data-v="all" class="' + (filtered ? '' : 'sel') + '">全部状态</div>' +
+          '<div data-v="failed" class="' + (filtered ? 'sel' : '') + '">失败</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fpill">全部时间 ' + CHEV + '</div>';
+  }
+
+  function toastHtml(){
+    if (!toast) return '<div class="toast" id="toast" hidden></div>';
+    return '<div class="toast" id="toast" data-role="toast">' +
+      '<span>' + toast.text + '</span>' +
+      (toast.showAll ? '<span class="tlink" data-role="toast-action">切到全部</span>' : '') +
+      '</div>';
+  }
+
+  var ANNO = {
+    'default': [['[data-role="retry"]','1'], ['[data-role="reason"]','2'], ['[data-role="prog"]','3'], ['[data-role="unsupported"]','4']],
+    'submitting': [['[data-role="retry"]','1']],
+    'queued': [['[data-role="status-queued"]','1'], ['[data-role="reason"]','2'], ['[data-role="toast"]','3']],
+    'filtered': [['[data-role="filter-status"]','1'], ['[data-role="toast"]','2'], ['.row','3']],
+    'limit': [['[data-role="retry"]','1'], ['[data-role="limit-note"]','2']],
+    'error': [['[data-role="toast"]','1'], ['[data-role="retry"]','2']]
+  };
+
+  function applyAnnos(){
+    document.querySelectorAll('.anno').forEach(function(e){e.classList.remove('anno');e.removeAttribute('data-n');});
+    if (!annotate) return;
+    (ANNO[mode] || []).forEach(function(pair){
+      var el = document.querySelector(pair[0]);
+      if (el) { el.classList.add('anno'); el.setAttribute('data-n', pair[1]); }
+    });
+  }
+
+  function render(){
+    document.getElementById('bannerSlot').innerHTML = tasks.length ? bannerHtml() : '';
+    document.getElementById('filters').innerHTML = filtersHtml();
+    var list = tasks.filter(function(t){ return filterStatus === 'all' || t.status === 'failed'; });
+    document.getElementById('list').innerHTML = list.length ? list.map(rowHtml).join('') : '<div class="empty">暂无任务</div>';
+    var toastSlot = document.getElementById('toast');
+    var wrap = document.createElement('div');
+    wrap.innerHTML = toastHtml();
+    toastSlot.replaceWith(wrap.firstChild);
+    applyAnnos();
+  }
+
+  function showToast(text, opts){
+    toast = Object.assign({text:text}, opts || {});
+    render();
+    if (!shot) {
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(function(){ toast = null; render(); }, 6000);
+    }
+  }
+
+  function submitRetry(id){
+    var t = tasks.filter(function(x){return x.id === id;})[0];
+    if (!t || t.submitting || t.status !== 'failed' || t.retried >= 3) return;
+    t.submitting = true;
+    render();
+    setTimeout(function(){
+      t.submitting = false;
+      errorAttempts += 1;
+      var shouldFail = (mode === 'error' && errorAttempts === 1);
+      if (shouldFail) {
+        showToast('重试发起失败，请稍后再试', {error:true});
+        return;
+      }
+      t.status = 'queued';
+      t.retried += 1;
+      t.lastFail = true;
+      showToast('已提交重试，任务已回到排队中', {showAll: filterStatus === 'failed'});
+    }, 1100);
+  }
+
+  // 静态外壳：任务文件分组
+  document.getElementById('folders').innerHTML = FOLDERS.map(function(f){
+    return '<div class="trow">' +
+      '<div class="name-cell">' +
+        '<svg class="chev" viewBox="0 0 12 12" fill="none"><path d="M4.6 2.8L8 6l-3.4 3.2" stroke="#B3B7BF" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '<svg class="folder" viewBox="0 0 20 20"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5CD6F7"/><stop offset="1" stop-color="#2BA9F0"/></linearGradient></defs>' +
+        '<path d="M2 5.1c0-.9.7-1.6 1.6-1.6h4.2l1.7 1.9h6.9c.9 0 1.6.7 1.6 1.6v8c0 .9-.7 1.6-1.6 1.6H3.6c-.9 0-1.6-.7-1.6-1.6V5.1z" fill="url(#fg)"/></svg>' +
+        '<span>' + f.name + '</span>' +
+      '</div>' +
+      '<div class="tsize">' + f.size + '</div>' +
+      '<div class="ttime">' + f.time + '</div>' +
+      '<div class="top-cell"></div>' +
+    '</div>';
+  }).join('');
+
+  // 交互
+  var drawer = document.getElementById('drawer');
+  drawer.addEventListener('click', function(e){
+    var menuOpt = e.target.closest('.fmenu div');
+    if (menuOpt) {
+      filterStatus = menuOpt.getAttribute('data-v');
+      render();
+      return;
+    }
+    var roleEl = e.target.closest('[data-role]');
+    if (!roleEl) return;
+    var role = roleEl.getAttribute('data-role');
+    if (role === 'retry') { submitRetry(roleEl.getAttribute('data-id')); return; }
+    if (role === 'toast-action') { filterStatus = 'all'; toast = null; render(); return; }
+    if (role === 'filter-status') {
+      var menu = document.getElementById('statusMenu');
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    if (role === 'view' || role === 'back') { showToast('原型演示：将跳转到来源页面'); return; }
+    if (role === 'unsupported') { showToast('原型演示：将回到来源会话'); return; }
+  });
+
+  document.getElementById('clearBtn').addEventListener('click', function(){
+    var before = tasks.length;
+    tasks = tasks.filter(function(t){ return t.status !== 'success'; });
+    if (tasks.length < before) showToast('已清除已结束任务');
+    else showToast('暂无已结束任务可清除');
+  });
+
+  document.getElementById('closeBtn').addEventListener('click', function(){
+    drawer.hidden = true;
+    document.getElementById('reopen').hidden = false;
+  });
+  document.getElementById('reopen').addEventListener('click', function(){
+    drawer.hidden = false;
+    this.hidden = true;
+  });
+
+  initMode();
+  render();
+})();
+</script>
+</body>
+</html>
