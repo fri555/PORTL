@@ -11,6 +11,8 @@ export interface HomeAttachmentMeta {
   ext: string
   size: number
   kind: 'image' | 'file'
+  /** 由案例「做同款」带入的产物，附件区展示「参考产物」标签 */
+  fromCase?: boolean
   /** 图片 base64，可用于缩略图 / 灯箱 / 下载原图 */
   dataUrl?: string
   /** 原文件对象 URL（同一 SPA 会话内有效） */

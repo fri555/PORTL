@@ -20,7 +20,7 @@ export interface Agent {
   defaultModel: string
   welcomeMessage: string
   quickCommands: string[]
-  quickPromptDefinitions?: { title: string; content: string; group?: string }[]
+  quickPromptDefinitions?: { title: string; content: string; group?: string; icon?: string; marker?: string }[]
   knowledgeBaseIds: string[]
   toolIds: string[]
   skillIds: string[]
@@ -49,6 +49,10 @@ export interface Agent {
     tools?: { id: string; name: string; description?: string }[]
     skills?: { id: string; name: string; identifier?: string; description?: string }[]
     knowledgeBases?: { id: string; name: string; ownerName?: string; lastUploadedAt?: string; lastSuccessfulSyncAt?: string }[]
+    roleIdentifier?: string
+    executionPlan?: string
+    showToolCalls?: boolean
+    activeAgent?: boolean
   }
   createdAt: string
   updatedAt: string

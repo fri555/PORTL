@@ -33,6 +33,15 @@
   --figma-color-text-placeholder: #bebebe;
   --figma-color-primary: #0066ff;
   --figma-color-mode-active-bg: #f1f7ff;
+  /* Figma 基准字体族：全站统一 */
+  --figma-font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  /* Figma 结构色：容器边框 / 悬浮态 / 状态色 */
+  --figma-color-hover: #f7f7f9;
+  --figma-color-danger: #d92d20;
+  --figma-color-success: #0f9d58;
+  /* Figma 控件高度 */
+  --figma-control-height: 36px;
+  --figma-input-height: 32px;
 }
 
 html,

@@ -11,7 +11,14 @@ export interface ReplacementMedia {
 }
 export interface ReplacementGroup {
   id: string
+  /** Source element description parsed from the editable prompt template. */
   description: string
+  /** Target element description for product/background templates. */
+  targetDescription?: string
+  /** Whole editable prompt template shown in the config page. */
+  prompt: string
+  /** Per-group supplementary requirement appended after the template. */
+  supplement: string
   references: ReplacementMedia[]
   /** Legacy single-image mirror kept for historical task compatibility. */
   reference: ReplacementMedia | null

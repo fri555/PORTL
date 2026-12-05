@@ -217,7 +217,7 @@ describe('项目资源池：云端资源可以是从知识库导入的文档（B
     wrappers.push(artifact)
     const artifactRow = artifact.get('[data-testid="artifact-project-row-ref-1"]')
     expect(artifactRow.text()).toContain('来源已失效')
-    expect(artifactRow.attributes('disabled')).toBeDefined()
+    expect(artifactRow.classes()).toContain('is-disabled')
     await artifactRow.trigger('click')
     await flushPromises()
     expect(artifact.find('.artifact-panel__preview').exists()).toBe(false)

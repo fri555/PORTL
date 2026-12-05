@@ -126,7 +126,7 @@ export function planElementReplacementReasonRetry(input: ElementReplacementInput
 
   if (input.scope !== primary.scope) changes.push({ field: 'scope', label: '作用范围', before: scopeLabels[input.scope ?? 'scene'], after: scopeLabels[primary.scope] })
   if (input.personSelection !== primary.personSelection) changes.push({ field: 'personSelection', label: '人物选择', before: personSelectionLabels[input.personSelection ?? 'all'], after: personSelectionLabels[primary.personSelection] })
-  if (input.structure !== primary.structure) changes.push({ field: 'structure', label: '结构保持', before: structureLabels[input.structure ?? 'surface'], after: structureLabels[primary.structure] })
+  if (input.structure !== primary.structure) changes.push({ field: 'structure', label: '结构类型', before: structureLabels[input.structure ?? 'surface'], after: structureLabels[primary.structure] })
   if (primary.motionWithDepth !== undefined) apply('motionWithDepth', primary.motionWithDepth, '人物深度处理')
 
   const extraChecks = selected

@@ -2,13 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowRight, ChevronDown, Copy, Download, Ellipsis, Film, ImageOff, LoaderCircle, Pause, Play, RotateCcw, SlidersHorizontal } from 'lucide-vue-next'
 import type { VideoTask } from '@/types/video-generation'
-import { createElementReplacementInput, getReplacementGroupReferences, getReplacementMediaUrl, replacementModelLabels } from '@/composables/useElementReplacement'
+import { buildElementReplacementPrompt, createElementReplacementInput, getReplacementGroupReferences, getReplacementMediaUrl, replacementModelLabels } from '@/composables/useElementReplacement'
 import { taskVersionNumber } from '@/composables/useVideoPrototype'
 import { recordAdoptionBehavior, type AdoptionTarget } from '@/composables/useAdoptionReview'
 import { ELEMENT_REJECT_REASON_OPTIONS } from '@/types/adoption-review'
 import AdoptionReviewBar from '@/components/video-generation/review/AdoptionReviewBar.vue'
 import { useComparisonPlayback } from './useComparisonPlayback'
-import { composeReplacementPrompt } from '@/utils/elementReplacementPrompt'
 
 const props = withDefaults(defineProps<{ task: VideoTask; versions?: VideoTask[]; showVersions?: boolean }>(), { showVersions: true })
 const emit = defineEmits<{ retry: [id: string, reasonCodes?: string[]]; switchVersion: [id: string]; deleteVersion: [id: string] }>()
@@ -118,7 +117,7 @@ const resultDuration = computed(() => playback.value.resultDuration || measuredR
 const bothAvailable = computed(() => !!sourceUrl.value && !!resultUrl.value)
 const canSynchronize = computed(() => bothAvailable.value && playback.value.commonDuration > 0)
 const replacementTypeLabel = computed(() => ({ person: '模特', product: '商品', background: '场景' }[input.value.replacementType]))
-const finalPrompt = computed(() => composeReplacementPrompt(input.value.replacementType, input.value.groups.map(group => group.description), input.value.preservePrompt, input.value.groups.map(group => getReplacementGroupReferences(group).length), input.value.structure))
+const finalPrompt = computed(() => buildElementReplacementPrompt(input.value))
 const detailMappings = computed(() => input.value.groups.map((group, index) => ({
   key: group.id,
   index: index + 1,

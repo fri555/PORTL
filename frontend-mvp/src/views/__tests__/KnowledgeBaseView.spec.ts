@@ -579,8 +579,6 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
   async function appendPolicyDocuments(importer: Awaited<ReturnType<typeof openTaskEditor>>) {
     await importer.get('[data-testid="choose-dingtalk-documents"]').trigger('click')
     await flushPromises()
-    await importer.get('[aria-label="进入知识库"]').trigger('click')
-    await flushPromises()
     await importer.get('[aria-label="选择集团制度知识库"]').setValue(true)
     await importer.get('[data-testid="confirm-document-picker"]').trigger('click')
     await flushPromises()

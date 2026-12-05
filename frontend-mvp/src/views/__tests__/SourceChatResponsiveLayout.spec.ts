@@ -38,13 +38,11 @@ describe('source chat responsive split-pane contract', () => {
     expect(main).toContain('flex: 1 1 100%')
   })
 
-  it('gives a narrow artifact pane the whole readable column and preserves a desktop chat column', () => {
-    const artifactWide = cssRule(
-      sourceChatDetailSource,
-      /\.artifact-side--wide\s*\{[^}]*\}/,
-    )
-    expect(artifactWide).toContain('flex-basis: min(70%, 1200px)')
-    expect(artifactWide).toContain('max-width: max(380px, calc(100% - 520px))')
+  it('gives the artifact pane one readable column for list and preview, and preserves a desktop chat column', () => {
+    const artifact = cssRule(sourceChatDetailSource, /\.artifact-side\s*\{[^}]*\}/)
+    expect(artifact).toContain('flex: 0 0 min(70%, 1200px)')
+    expect(artifact).toContain('max-width: max(380px, calc(100% - 520px))')
+    expect(sourceChatDetailSource).not.toMatch(/\.artifact-side--wide\s*\{/)
 
     const narrowMedia = nestedBlock(styleBlock(sourceChatDetailSource), '@media (max-width: 900px)')
     const narrowArtifact = cssRule(

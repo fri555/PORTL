@@ -13,7 +13,7 @@
 }
 .page-head p {
   margin: 5px 0 0;
-  color: #71717a;
+  color: #666666;
   font-size: 12px;
 }
 .primary-button,
@@ -30,30 +30,30 @@
   cursor: pointer;
 }
 .primary-button {
-  border: 1px solid #18181b;
-  background: #18181b;
+  border: 1px solid #111111;
+  background: #111111;
   color: #fff;
 }
 .secondary-button,
 .filter-reset {
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   background: #fff;
-  color: #3f3f46;
+  color: #333333;
 }
 .filter-panel {
   display: grid;
   grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
   gap: 10px;
   margin-top: 18px;
-  border: 1px solid #ececef;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
-  background: #fafafa;
+  background: #f9fafb;
   padding: 12px;
 }
 .filter-panel label > span {
   display: block;
   margin-bottom: 6px;
-  color: #71717a;
+  color: #666666;
   font-size: 11px;
 }
 .filter-panel input,
@@ -61,28 +61,28 @@
   box-sizing: border-box;
   width: 100%;
   height: 34px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 7px;
   background: #fff;
   padding: 0 9px;
-  color: #27272a;
+  color: #111111;
   font: 12px inherit;
   outline: none;
 }
 .filter-panel input:focus,
 .filter-panel select:focus {
-  border-color: #71717a;
+  border-color: #666666;
   box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.07);
 }
 .filter-panel select:invalid,
 .filter-panel select option[disabled] {
-  color: #a1a1aa;
+  color: #999999;
 }
 .filter-reset {
   align-self: end;
 }
 .panel {
-  border: 1px solid #e2e3e6;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
   background: #fff;
 }
@@ -117,16 +117,16 @@
 }
 .panel th {
   height: 40px;
-  background: #fafafa;
-  color: #71717a;
+  background: #f9fafb;
+  color: #666666;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
 }
 .panel td {
   height: 56px;
-  border-top: 1px solid #ededee;
-  color: #52525b;
+  border-top: 1px solid #eaeaea;
+  color: #666666;
   white-space: nowrap;
 }
 .panel th,
@@ -135,7 +135,7 @@
 }
 .clickable:hover td,
 .clickable:focus td {
-  background: #fafafa;
+  background: #f9fafb;
 }
 .empty-cell {
   height: 170px !important;
@@ -162,7 +162,7 @@
 }
 .panel code {
   border-radius: 4px;
-  background: #f3f3f4;
+  background: #f7f7f9;
   padding: 3px 6px;
   font:
     10px ui-monospace,
@@ -182,7 +182,7 @@ dt {
   border-top: 1px solid #eee;
 }
 .pagination-info {
-  color: #71717a;
+  color: #666666;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -193,20 +193,20 @@ dt {
 .pagination-btns button {
   height: 30px;
   min-width: 30px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 6px;
   background: #fff;
   padding: 0 8px;
   font: 12px inherit;
   cursor: pointer;
-  color: #3f3f46;
+  color: #333333;
 }
 .pagination-btns button:hover:not(:disabled):not(.active) {
-  background: #f5f5f6;
+  background: #f9fafb;
 }
 .pagination-btns button.active {
-  border-color: #18181b;
-  background: #18181b;
+  border-color: #111111;
+  background: #111111;
   color: #fff;
   font-weight: 600;
 }

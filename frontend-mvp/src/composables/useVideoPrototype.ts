@@ -28,7 +28,7 @@ export function removeVideoTask(id: string): void {
   window.dispatchEvent(new Event('tianma:video-tasks-changed'))
 }
 
-const DEMO_SEED_KEY = 'tianma-video-demo-seed-v2'
+const DEMO_SEED_KEY = 'tianma-video-demo-seed-v3'
 const LEGACY_DEMO_SEED_KEY = 'tianma-video-demo-seed-v1'
 const LEGACY_DEMO_TASK_IDS = new Set([
   'demo-element-2', 'demo-element-1', 'demo-speech-1', 'demo-merge-1',
@@ -52,6 +52,36 @@ function buildDemoVideoTasks(): VideoTask[] {
       prototypeDemo: true, replacementType: 'person', sourceVideo: demoVideo, resultVideo: demoVideo, resultUsesOriginal: true,
       groups: [{ id: 'demo-group-a', description: '画面中的模特替换为黑色羽绒服', references: [demoPersonA], reference: demoPersonA }],
       preservePrompt: '保持原视频的动作、镜头和背景', audioUrls: [], settings: { model: 'seedance-2.0', resolution: '720p', ratio: 'adaptive', generateAudio: true, duration: null, watermark: false, returnLastFrame: true, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-3', operator: 'element-replace', name: '香水瓶商品替换', status: 'completed', createdAt: created(82), startedAt: created(81), completedAt: created(77), input: {
+      prototypeDemo: true, replacementType: 'product', sourceVideo: demoVideo, resultVideo: demoVideo, resultUsesOriginal: true,
+      groups: [{ id: 'demo-group-product', description: '将桌面上的香水瓶替换为新品', references: [demoPersonA], reference: demoPersonA }],
+      preservePrompt: '保持镜头运动与产品光影', audioUrls: [], settings: { model: 'seedance-2.0', resolution: '720p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: false, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-4', operator: 'element-replace', name: '耳饰模特替换', status: 'queued', createdAt: created(96), input: {
+      prototypeDemo: true, replacementType: 'product', sourceVideo: demoVideo,
+      groups: [{ id: 'demo-group-earring', description: '替换模特佩戴的耳饰', references: [demoPersonB], reference: demoPersonB }],
+      preservePrompt: '保持人物动作与面部特征', audioUrls: [], settings: { model: 'seedance-2.5', resolution: '1080p', ratio: 'adaptive', generateAudio: true, duration: null, watermark: false, returnLastFrame: true, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-5', operator: 'element-replace', name: '口红产品场景替换', status: 'processing', createdAt: created(110), startedAt: created(109), input: {
+      prototypeDemo: true, replacementType: 'background', sourceVideo: demoVideo,
+      groups: [{ id: 'demo-group-lipstick', description: '将口红背景替换为粉色影棚', references: [demoPersonA], reference: demoPersonA }],
+      preservePrompt: '保持产品外观与镜头节奏', audioUrls: [], settings: { model: 'seedance-2.5', resolution: '1080p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: false, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-6', operator: 'element-replace', name: '运动鞋商品替换', status: 'failed', createdAt: created(128), startedAt: created(127), input: {
+      prototypeDemo: true, replacementType: 'product', sourceVideo: demoVideo, failureReason: '商品边缘识别不完整，请补充更清晰的正面商品图后重试。',
+      groups: [{ id: 'demo-group-shoe', description: '替换画面中的运动鞋', references: [demoPersonB], reference: demoPersonB }],
+      preservePrompt: '保持鞋款配色与材质细节', audioUrls: [], settings: { model: 'seedance-2.0', resolution: '720p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: false, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-7', operator: 'element-replace', name: '护肤礼盒场景替换', status: 'timeout', createdAt: created(146), startedAt: created(145), input: {
+      prototypeDemo: true, replacementType: 'background', sourceVideo: demoVideo, failureReason: '生成服务响应超时，任务配置已保留，可直接重试。',
+      groups: [{ id: 'demo-group-gift', description: '将礼盒背景替换为新年节庆场景', references: [demoPersonA], reference: demoPersonA }],
+      preservePrompt: '保持礼盒外观与灯光氛围', audioUrls: [], settings: { model: 'seedance-2.5', resolution: '1080p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: false, priority: 0, executionExpiresAfter: 172800 },
+    } },
+    { id: 'demo-element-8', operator: 'element-replace', name: '陶瓷杯背景替换', status: 'completed', createdAt: created(168), startedAt: created(167), completedAt: created(161), input: {
+      prototypeDemo: true, replacementType: 'background', sourceVideo: demoVideo, resultVideo: demoVideo, resultUsesOriginal: true,
+      groups: [{ id: 'demo-group-cup', description: '将陶瓷杯背景替换为自然日光场景', references: [demoPersonB], reference: demoPersonB }],
+      preservePrompt: '保持杯体高光与桌面阴影', audioUrls: [], settings: { model: 'seedance-2.0', resolution: '720p', ratio: 'adaptive', generateAudio: false, duration: null, watermark: false, returnLastFrame: false, priority: 0, executionExpiresAfter: 172800 },
     } },
     { id: 'demo-speech-1', operator: 'speech-synthesis', name: '新品口播配音', status: 'completed', createdAt: created(32), startedAt: created(31), completedAt: created(30), input: {
       prototypeDemo: true, text: '秋冬新款羽绒服已经上线，轻薄保暖，多色可选。', speaker: 'zh_female_warm', format: 'mp3', speechRate: 0, audioUrl: `${demoBase}assets/video-generation/speech-synthesis/demo.mp3`, srtUrl: `${demoBase}assets/video-generation/speech-synthesis/demo.srt`,

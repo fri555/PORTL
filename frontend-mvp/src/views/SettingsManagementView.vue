@@ -329,14 +329,14 @@ function statusClass(status: Status) {
 </script>
 
 <template>
-  <div class="flex min-h-[calc(100vh-3.5rem)] bg-[#f6f6f7] text-[#111]">
+  <div class="flex min-h-[calc(100vh-3.5rem)] bg-[#f9fafb] text-[#111]">
     <SettingsSidebar :user-id="store.user?.id" />
     <div class="min-w-0 flex-1">
       <AgentSettingsView v-if="activeDomain === 'agent'" />
       <div v-else class="min-h-[calc(100vh-3.5rem)]">
         <main class="min-w-0 flex-1">
         <template v-if="!formMode">
-          <section class="w-full border-b border-[#e5e5e7] bg-white px-5 py-5 sm:px-8">
+          <section class="w-full border-b border-[#eaeaea] bg-white px-5 py-5 sm:px-8">
             <div class="flex flex-wrap items-start gap-4">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-3">
@@ -358,30 +358,30 @@ function statusClass(status: Status) {
 
           <section class="w-full px-5 py-5 sm:px-8">
             <div class="grid gap-3 sm:grid-cols-4">
-              <div class="rounded-lg border border-[#e5e5e7] bg-white px-4 py-3">
+              <div class="rounded-lg border border-[#eaeaea] bg-white px-4 py-3">
                 <div class="text-xs text-zinc-400">总数</div>
                 <div class="mt-2 text-2xl font-semibold">{{ summary.total }}</div>
               </div>
-              <div class="rounded-lg border border-[#e5e5e7] bg-white px-4 py-3">
+              <div class="rounded-lg border border-[#eaeaea] bg-white px-4 py-3">
                 <div class="text-xs text-zinc-400">启用中</div>
                 <div class="mt-2 text-2xl font-semibold text-emerald-600">{{ summary.active }}</div>
               </div>
-              <div class="rounded-lg border border-[#e5e5e7] bg-white px-4 py-3">
+              <div class="rounded-lg border border-[#eaeaea] bg-white px-4 py-3">
                 <div class="text-xs text-zinc-400">已暂停</div>
                 <div class="mt-2 text-2xl font-semibold text-zinc-500">{{ summary.paused }}</div>
               </div>
-              <div class="rounded-lg border border-[#e5e5e7] bg-white px-4 py-3">
+              <div class="rounded-lg border border-[#eaeaea] bg-white px-4 py-3">
                 <div class="text-xs text-zinc-400">草稿</div>
                 <div class="mt-2 text-2xl font-semibold text-amber-600">{{ summary.draft }}</div>
               </div>
             </div>
 
-            <div class="mt-4 flex flex-col gap-3 rounded-lg border border-[#e5e5e7] bg-white p-3 sm:flex-row sm:items-center">
-              <div class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#e5e5e7] bg-[#f8f8f9] px-3">
+            <div class="mt-4 flex flex-col gap-3 rounded-lg border border-[#eaeaea] bg-white p-3 sm:flex-row sm:items-center">
+              <div class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#eaeaea] bg-[#f9fafb] px-3">
                 <Search class="h-4 w-4 text-zinc-400" />
                 <input v-model="query" class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-zinc-400" placeholder="搜索名称、负责人、范围或标签" />
               </div>
-              <div class="inline-flex h-9 rounded-lg bg-[#f4f4f5] p-1">
+              <div class="inline-flex h-9 rounded-lg bg-[#f7f7f9] p-1">
                 <button
                   v-for="item in [{ key: 'all', label: '全部' }, { key: 'active', label: '启用' }, { key: 'paused', label: '暂停' }, { key: 'draft', label: '草稿' }]"
                   :key="item.key"
@@ -393,7 +393,7 @@ function statusClass(status: Status) {
                   {{ item.label }}
                 </button>
               </div>
-              <div class="inline-flex h-9 rounded-lg border border-[#e5e5e7] bg-white p-1" aria-label="展示方式">
+              <div class="inline-flex h-9 rounded-lg border border-[#eaeaea] bg-white p-1" aria-label="展示方式">
                 <button
                   type="button"
                   class="grid h-7 w-8 place-items-center rounded-md transition"
@@ -421,10 +421,10 @@ function statusClass(status: Status) {
               <article
                 v-for="item in filteredRecords"
                 :key="item.id"
-                class="relative min-h-[188px] rounded-lg border border-[#e5e5e7] bg-white p-4 shadow-[0_1px_0_rgba(17,17,17,0.02)] transition hover:border-zinc-300 hover:shadow-[0_12px_30px_rgba(17,17,17,0.06)]"
+                class="relative min-h-[188px] rounded-lg border border-[#eaeaea] bg-white p-4 shadow-[0_1px_0_rgba(17,17,17,0.02)] transition hover:border-zinc-300 hover:shadow-[0_12px_30px_rgba(17,17,17,0.06)]"
               >
                 <div class="flex items-start gap-3">
-                  <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#f4f4f5] text-zinc-700">
+                  <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#f7f7f9] text-zinc-700">
                     <component :is="currentMeta.icon" class="h-5 w-5" />
                   </div>
                   <div class="min-w-0 flex-1">
@@ -449,15 +449,15 @@ function statusClass(status: Status) {
                 </div>
 
                 <div class="mt-5 grid gap-3 sm:grid-cols-3">
-                  <div class="rounded-lg bg-[#f8f8f9] px-3 py-2">
+                  <div class="rounded-lg bg-[#f9fafb] px-3 py-2">
                     <div class="text-[11px] text-zinc-400">{{ currentMeta.fields.primary }}</div>
                     <div class="mt-1 truncate text-sm font-medium text-zinc-800">{{ item.primary }}</div>
                   </div>
-                  <div class="rounded-lg bg-[#f8f8f9] px-3 py-2">
+                  <div class="rounded-lg bg-[#f9fafb] px-3 py-2">
                     <div class="text-[11px] text-zinc-400">{{ currentMeta.fields.secondary }}</div>
                     <div class="mt-1 truncate text-sm font-medium text-zinc-800">{{ item.secondary }}</div>
                   </div>
-                  <div class="rounded-lg bg-[#f8f8f9] px-3 py-2">
+                  <div class="rounded-lg bg-[#f9fafb] px-3 py-2">
                     <div class="text-[11px] text-zinc-400">{{ currentMeta.fields.limit }}</div>
                     <div class="mt-1 truncate text-sm font-medium text-zinc-800">{{ item.limit }}</div>
                   </div>
@@ -469,8 +469,8 @@ function statusClass(status: Status) {
               </article>
             </div>
 
-            <div v-else class="mt-4 overflow-hidden rounded-lg border border-[#e5e5e7] bg-white">
-              <div class="grid min-h-11 grid-cols-[minmax(260px,1.5fr)_120px_minmax(150px,1fr)_minmax(160px,1fr)_120px_72px] items-center border-b border-[#ededee] bg-[#fbfbfc] px-4 text-xs font-medium text-zinc-500">
+            <div v-else class="mt-4 overflow-hidden rounded-lg border border-[#eaeaea] bg-white">
+              <div class="grid min-h-11 grid-cols-[minmax(260px,1.5fr)_120px_minmax(150px,1fr)_minmax(160px,1fr)_120px_72px] items-center border-b border-[#edeef1] bg-white px-4 text-xs font-medium text-zinc-500">
                 <span>名称</span>
                 <span>状态</span>
                 <span>{{ currentMeta.fields.primary }}</span>
@@ -481,7 +481,7 @@ function statusClass(status: Status) {
               <div
                 v-for="item in filteredRecords"
                 :key="item.id"
-                class="grid min-h-[72px] grid-cols-[minmax(260px,1.5fr)_120px_minmax(150px,1fr)_minmax(160px,1fr)_120px_72px] items-center border-b border-[#f0f0f1] px-4 text-sm last:border-b-0 hover:bg-[#fafafa]"
+                class="grid min-h-[72px] grid-cols-[minmax(260px,1.5fr)_120px_minmax(150px,1fr)_minmax(160px,1fr)_120px_72px] items-center border-b border-[#edeef1] px-4 text-sm last:border-b-0 hover:bg-[#f9fafb]"
               >
                 <div class="min-w-0">
                   <div class="truncate font-semibold text-zinc-950">{{ item.name }}</div>
@@ -520,7 +520,7 @@ function statusClass(status: Status) {
 
         <template v-else>
           <section class="grid min-h-[calc(100vh-3.5rem)] grid-cols-1 bg-white lg:grid-cols-[240px_minmax(520px,760px)_1fr]">
-            <aside class="border-b border-[#e5e5e7] bg-[#fbfbfc] px-5 py-5 lg:border-b-0 lg:border-r">
+            <aside class="border-b border-[#eaeaea] bg-white px-5 py-5 lg:border-b-0 lg:border-r">
               <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-zinc-600 hover:bg-zinc-100" @click="closeForm">
                 <ChevronLeft class="h-4 w-4" />
                 返回列表
@@ -540,7 +540,7 @@ function statusClass(status: Status) {
               </div>
             </aside>
 
-            <section class="border-r border-[#e5e5e7] px-6 py-6">
+            <section class="border-r border-[#eaeaea] px-6 py-6">
               <div class="flex items-center gap-3">
                 <div class="grid h-10 w-10 place-items-center rounded-lg bg-[#111] text-white">
                   <component :is="currentMeta.icon" class="h-5 w-5" />
@@ -590,7 +590,7 @@ function statusClass(status: Status) {
               </div>
             </section>
 
-            <aside class="hidden bg-[#fbfbfc] px-6 py-6 lg:block">
+            <aside class="hidden bg-white px-6 py-6 lg:block">
               <div class="rounded-lg border border-dashed border-zinc-300 bg-white/60 p-6 text-center">
                 <div class="mx-auto grid h-11 w-11 place-items-center rounded-lg bg-zinc-100 text-zinc-400">
                   <ShieldCheck class="h-5 w-5" />

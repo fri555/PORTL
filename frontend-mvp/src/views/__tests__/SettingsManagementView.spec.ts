@@ -85,7 +85,6 @@ describe('SettingsManagementView', () => {
 
     const step = wrapper.get('[data-testid="agent-case-template-step"]')
     expect(step.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
-    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 0 个')
     expect(step.text()).toContain('暂无案例')
   })
 
@@ -96,15 +95,14 @@ describe('SettingsManagementView', () => {
     await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
 
-    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 4 个')
-    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('周度分货：200 家门店一次分完')
+    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('组货方案生成')
 
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('使用说明'))!.trigger('click')
     await wrapper.findAll('button').find(button => button.text() === '保存')!.trigger('click')
     await flushPromises()
 
     const saved = JSON.parse(localStorage.getItem('tianma.prototype.expert-publications.v1') ?? '{}')
-    expect(saved['biz-02'].published.capabilities.caseTemplateIds).toEqual(['c3', 'c9', 'c17', 'c18'])
+    expect(saved['biz-02'].published.capabilities.caseTemplateIds).toEqual(['TM-028', 'TM-031', 'TM-032', 'TM-034'])
     expect(wrapper.find('[data-testid="agent-settings-form"]').exists()).toBe(false)
   })
 
@@ -112,7 +110,7 @@ describe('SettingsManagementView', () => {
     const original = getExpertDraft('biz-03')!
     expect(saveExpertDraft({
       ...original,
-      capabilities: { ...original.capabilities, caseTemplateIds: ['missing-case', 'c5', 'c5'] },
+      capabilities: { ...original.capabilities, caseTemplateIds: ['missing-case', 'TM-035', 'TM-035'] },
     })).toBeNull()
 
     const wrapper = await mountSettings('/settings/agents')
@@ -121,8 +119,7 @@ describe('SettingsManagementView', () => {
     await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
 
-    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 1 个')
-    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('竞品比价：200 款价差一次出表')
+    expect(wrapper.get('[data-testid="agent-case-template-step"]').text()).toContain('货号批量比价')
     saveExpertDraft(original)
   })
 
@@ -133,19 +130,34 @@ describe('SettingsManagementView', () => {
     await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
 
-    expect(wrapper.get('[data-testid="agent-case-daily-note"]').text()).toContain('日常办公首页')
+    const categories = wrapper.get('[data-testid="agent-case-categories"]')
+    expect(categories.findAll('button[data-testid^="agent-case-category-"]').map(button => button.text())).toEqual(['协同办公', '数据分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
+    expect(wrapper.get('[data-testid="agent-case-category-协同办公"]').classes()).toContain('bg-blue-50')
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(7)
+    await wrapper.get('[data-testid="agent-case-category-数据分析"]').trigger('click')
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(4)
+
+    await wrapper.get('[data-testid="agent-case-add-category"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-new-category"]').setValue('经营分析')
+    await wrapper.get('[data-testid="agent-case-category-confirm"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-case-category-经营分析"]').classes()).toContain('bg-blue-50')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
-    expect(wrapper.get('[data-testid="agent-case-selected-count"]').text()).toBe('已配置 0 个')
+
+    await wrapper.get('[data-testid="agent-case-category-协同办公"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
     expect(wrapper.find('[data-testid="agent-case-field-agent"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agent-case-field-tag"]').element).toHaveProperty('tagName', 'SELECT')
-    expect(wrapper.find('[data-testid="agent-case-field-subcategory"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-case-field-subcategory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-case-field-category"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="agent-case-field-dept"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="agent-case-field-intro"]').exists()).toBe(true)
-    const userField = wrapper.get('[data-testid="agent-case-field-user"]')
-    await userField.trigger('focus')
-    await userField.setValue('张伟')
-    expect(wrapper.get('[data-testid="agent-case-user-options"]').text()).toContain('张伟（云舟）')
+    expect(wrapper.get('[data-testid="agent-case-field-intro"]').attributes('maxlength')).toBe('200')
+    expect(wrapper.get('[data-testid="agent-case-user-trigger"]').text()).toContain('请选择执行人')
+    await wrapper.get('[data-testid="agent-case-user-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-user"]').setValue('东')
+    expect(wrapper.get('[data-testid="agent-case-user-options"]').text()).toContain('东离')
+    await wrapper.findAll('[data-testid="agent-case-user-option"]').find(option => option.text() === '东离')!.trigger('click')
+    expect(wrapper.get('[data-testid="agent-case-user-trigger"]').text()).toContain('东离')
+    expect(wrapper.find('[data-testid="agent-case-user-options"]').exists()).toBe(false)
     expect(wrapper.find('input[aria-label="上传案例图片"]').exists()).toBe(true)
     expect(wrapper.find('input[aria-label="上传案例产物文件"]').exists()).toBe(true)
   })
@@ -158,8 +170,8 @@ describe('SettingsManagementView', () => {
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
 
     const categories = wrapper.get('[data-testid="agent-prompt-categories"]')
-    expect(categories.text()).toContain('写作')
-    expect(categories.text()).toContain('未分类')
+    expect(categories.text()).toContain('协同办公')
+    expect(categories.text()).toContain('知识检索')
 
     await wrapper.get('[data-testid="agent-prompt-add-category"]').trigger('click')
     await wrapper.get('[data-testid="agent-prompt-new-category"]').setValue('经营分析')
@@ -167,7 +179,7 @@ describe('SettingsManagementView', () => {
     expect(wrapper.get('[data-testid="agent-prompt-category-经营分析"]').classes()).toContain('bg-blue-50')
 
     await wrapper.get('[data-testid="agent-prompt-add"]').trigger('click')
-    expect(wrapper.find('[data-testid="agent-prompt-field-group"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-prompt-field-group"]').exists()).toBe(false)
     await wrapper.get('input[placeholder="用于在列表中快速识别该提示词"]').setValue('门店周报')
     await wrapper.get('textarea[placeholder="详细的提示词内容..."]').setValue('按门店输出上周经营周报')
     await wrapper.findAll('button').find(button => button.text() === '确定')!.trigger('click')
@@ -182,15 +194,19 @@ describe('SettingsManagementView', () => {
     await flushPromises()
 
     await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+    expect(wrapper.find('[data-testid="agent-case-field-category"]').exists()).toBe(false)
     await wrapper.get('[data-testid="agent-case-field-title"]').setValue('新增案例：周会纪要')
     await wrapper.get('[data-testid="agent-case-field-intro"]').setValue('把周会录音整理成结构化纪要。')
-    await wrapper.get('[data-testid="agent-case-field-user"]').setValue('朝暮')
+    await wrapper.get('[data-testid="agent-case-user-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-user"]').setValue('东')
+    await wrapper.findAll('[data-testid="agent-case-user-option"]').find(option => option.text() === '东离')!.trigger('click')
     await wrapper.get('[data-testid="agent-case-field-prompt"]').setValue('帮我把周会录音整理成纪要和待办')
     await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(1)
     const created = wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要'))!
-    expect(created.text()).toContain('把周会录音整理成结构化纪要。')
+    expect(created.findAll('button[aria-label^="编辑案例模板"]')).toHaveLength(1)
+    expect(created.findAll('button[aria-label^="删除案例模板"]')).toHaveLength(1)
 
     await wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要'))!.get('button[aria-label^="编辑案例模板"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-field-title"]').setValue('新增案例：周会纪要（改）')

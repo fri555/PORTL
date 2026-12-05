@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { routeLocationKey } from 'vue-router'
 
-type LibraryType = 'PRODUCT' | 'MODEL' | 'SCENE'
+type LibraryType = 'PRODUCT' | 'MODEL' | 'SCENE' | 'BGM'
 type AuthStatus = 'ACTIVE' | 'PENDING' | 'PERMANENT' | 'EXPIRED' | 'NEEDLESS'
 type CertStatus = 'Active' | 'Processing' | 'Failed' | 'Init'
 
@@ -50,13 +50,13 @@ const AUTH_LABELS: Record<AuthStatus, string> = {
 }
 const AUTH_OPTIONS = [{ value: 'ALL', label: '全部授权' }, ...Object.entries(AUTH_LABELS).map(([value, label]) => ({ value, label }))]
 const TABS: { value: LibraryType; label: string }[] = [
-  { value: 'PRODUCT', label: '商品多视图' }, { value: 'MODEL', label: '模特库' }, { value: 'SCENE', label: '场景模板' },
+  { value: 'PRODUCT', label: '商品多视图' }, { value: 'MODEL', label: '模特库' }, { value: 'SCENE', label: '场景模板' }, { value: 'BGM', label: 'BGM' },
 ]
 const PLACEHOLDERS: Record<LibraryType, string> = {
-  PRODUCT: '搜索货号、素材名（如EG4958）', MODEL: '搜索模特名称', SCENE: '搜索模板名称',
+  PRODUCT: '搜索货号、素材名（如EG4958）', MODEL: '搜索模特名称', SCENE: '搜索模板名称', BGM: '搜索音乐名称、风格或标签',
 }
 const EMPTY_COPY: Record<LibraryType, string> = {
-  PRODUCT: '暂无商品多视图', MODEL: '暂无模特素材', SCENE: '暂无场景模板',
+  PRODUCT: '暂无商品多视图', MODEL: '暂无模特素材', SCENE: '暂无场景模板', BGM: '暂无背景音乐，点击「上传 BGM」添加',
 }
 const AUTH_SEQUENCE: AuthStatus[] = ['ACTIVE', 'PERMANENT', 'PENDING', 'NEEDLESS', 'EXPIRED']
 const CERT_LABELS: Record<CertStatus, string> = { Init: '—', Active: '校验通过', Processing: '校验中', Failed: '校验未通过' }
@@ -65,7 +65,7 @@ const PAGE_SIZE = 20
 const route = inject(routeLocationKey, null)
 const initialTab = (): LibraryType => {
   const queryTab = route?.query.tab ?? new URLSearchParams(window.location.search).get('tab')
-  return queryTab === 'model' ? 'MODEL' : queryTab === 'scene' ? 'SCENE' : 'PRODUCT'
+  return queryTab === 'model' ? 'MODEL' : queryTab === 'scene' ? 'SCENE' : queryTab === 'bgm' ? 'BGM' : 'PRODUCT'
 }
 const activeTab = ref<LibraryType>(initialTab())
 const searchInput = ref('')
@@ -147,6 +147,18 @@ function makeMaterial(type: LibraryType, index: number): Material {
       portraitExpireDate: index % 2 ? '2027-06-30 23:59:59' : '', licenseExpireDate: index % 2 ? '2027-06-30 23:59:59' : '',
       visibleDurationName: '7 天', sourceTypeName: '店铺上传',
     })
+  } else if (type === 'BGM') {
+    const names = ['轻快日常', '都市通勤', '温暖民谣', '极简氛围', '活力上新', '质感大片', '慵懒爵士', '夏日海风']
+    base.materialName = `${names[index % names.length]} · BGM ${String(index + 1).padStart(2, '0')}`
+    base.materialUrl = '/PORTL/assets/video-generation/speech-synthesis/demo.mp3'
+    base.fileSizeText = `${(2.4 + (index % 6) * 0.8).toFixed(1)} MB`
+    base.width = undefined
+    base.height = undefined
+    Object.assign(base, {
+      description: '适用于商品展示、门店日常与短视频剪辑的背景音乐。',
+      modelExtra: { duration: `${35 + index % 5 * 11} 秒`, bpm: `${82 + index % 6 * 12} BPM`, mood: ['轻快', '温暖', '简约', '活力'][index % 4] },
+      styleTags: ['通勤', '轻快'], applicableCategories: ['女装', '男装', '鞋靴'], sourceTypeName: '音乐素材',
+    })
   } else {
     const palette = scenePalettes[index % scenePalettes.length]!
     base.materialName = `${sceneNames[index % sceneNames.length]} ${String(index + 1).padStart(2, '0')}`
@@ -161,6 +173,7 @@ const mocks = reactive<Record<LibraryType, Material[]>>({
   PRODUCT: Array.from({ length: 43 }, (_, index) => makeMaterial('PRODUCT', index)),
   MODEL: Array.from({ length: 41 }, (_, index) => makeMaterial('MODEL', index)),
   SCENE: Array.from({ length: 39 }, (_, index) => makeMaterial('SCENE', index)),
+  BGM: Array.from({ length: 24 }, (_, index) => makeMaterial('BGM', index)),
 })
 const hasFilters = computed(() => Boolean(keyword.value) || authFilter.value !== 'ALL')
 const filtered = computed(() => mocks[activeTab.value].filter((item) => {
@@ -253,6 +266,7 @@ function switchTab(type: LibraryType) {
 // Detail and local mutations
 const detailOpen = ref(false)
 const detail = ref<Material | null>(null)
+const detailAudio = ref<HTMLAudioElement | null>(null)
 const detailBusy = ref(false)
 const certifying = ref(false)
 const editOpen = ref(false)
@@ -270,9 +284,18 @@ function openDetail(item: Material) {
   detail.value = { ...item }
   detailOpen.value = true
 }
-function closeDetail() { detailOpen.value = false }
+function closeDetail() {
+  detailAudio.value?.pause()
+  detailOpen.value = false
+}
+function toggleCardAudio(item: Material, event: MouseEvent) {
+  event.stopPropagation()
+  const audio = (event.currentTarget as HTMLElement).parentElement?.querySelector('audio') as HTMLAudioElement | null
+  document.querySelectorAll<HTMLAudioElement>('.mat-lib audio').forEach((entry) => { if (entry !== audio) entry.pause() })
+  if (audio?.paused) void audio.play().catch(() => toast('浏览器暂时无法播放该音频'))
+}
 const basicFields = computed(() => detail.value ? [
-  ['内容类型', '图片'], ['审核状态', detail.value.approveStatusName], ['格式/大小', detail.value.fileSizeText],
+  ['内容类型', detail.value.libraryType === 'BGM' ? '音频' : '图片'], ['审核状态', detail.value.approveStatusName], ['格式/大小', detail.value.fileSizeText],
   ['尺寸', dimensionText(detail.value)], ['创建人', detail.value.createUserName], ['创建时间', detail.value.createTime],
 ] : [])
 const attrFields = computed(() => {
@@ -289,9 +312,13 @@ const attrFields = computed(() => {
     ['适用品类', item.applicableCategories?.join('/')], ['用工性质', item.employmentTypeName], ['归属店铺', item.shopNames],
     ...(item.modelType === 2 ? [] : [['是否可商用', item.authStatus === 'NEEDLESS' ? '不可商用' : '可商用']]), ['素材描述', item.description],
   ]
+  if (item.libraryType === 'BGM') return [
+    ['时长', item.modelExtra?.duration], ['BPM', item.modelExtra?.bpm], ['风格', item.modelExtra?.mood],
+    ['适用品类', item.applicableCategories?.join('/')], ['是否可商用', item.authStatus === 'NEEDLESS' ? '不可商用' : '可商用'], ['素材描述', item.description],
+  ]
   return [['是否可商用', item.authStatus === 'NEEDLESS' ? '不可商用' : '可商用'], ['素材描述', item.description], ['可见保护期', item.visibleDurationName]]
 })
-const attrTitle = computed(() => ({ PRODUCT: '商品多视图属性', MODEL: '模特库属性', SCENE: '场景模板属性' })[detail.value?.libraryType ?? 'PRODUCT'])
+const attrTitle = computed(() => ({ PRODUCT: '商品多视图属性', MODEL: '模特库属性', SCENE: '场景模板属性', BGM: 'BGM 属性' })[detail.value?.libraryType ?? 'PRODUCT'])
 const authNote = computed(() => detail.value?.libraryType === 'MODEL' ? detail.value.licenseExpireDate?.slice(0, 10) || detail.value.portraitExpireDate?.slice(0, 10) ? `内容授权 ${(detail.value.licenseExpireDate || detail.value.portraitExpireDate)!.slice(0, 10)} 到期` : detail.value.portraitLicenseTypeName : undefined)
 function syncItem(updated: Material) {
   const index = items.value.findIndex((item) => item.materialId === updated.materialId)
@@ -342,6 +369,9 @@ const emptyProductForm = () => ({ materialUrl: '', fileName: '', productName: ''
 const modelForm = reactive(emptyModelForm())
 const sceneForm = reactive(emptySceneForm())
 const productForm = reactive(emptyProductForm())
+const emptyBgmForm = () => ({ materialUrl: '', fileName: '', fileSize: 0, musicName: '', duration: '30', bpm: '90', mood: '轻快', applicableCategories: [] as string[], description: '', commercialFlag: 1 })
+const bgmForm = reactive(emptyBgmForm())
+const BGM_STORAGE_KEY = 'tianma-material-library-bgm-uploads-v1'
 const formErrors = ref<Record<string, string>>({})
 const uploadOpen = ref(false)
 const uploadType = ref<LibraryType>('MODEL')
@@ -351,15 +381,41 @@ const tagOptions = {
   abilityTags: ['站姿', '坐姿', '行走', '手持', '半身', '全身'], styleTags: ['通勤', '极简', '复古', '运动', '甜美', '轻奢'],
   applicableCategories: ['女装', '男装', '鞋靴', '箱包', '配饰', '中性通用'],
 }
-const activeUploadImage = computed(() => uploadType.value === 'MODEL' ? modelForm.materialUrl : uploadType.value === 'SCENE' ? sceneForm.materialUrl : productForm.materialUrl)
-const activeEditImage = computed(() => editing.value?.libraryType === 'MODEL' ? modelForm.materialUrl : editing.value?.libraryType === 'SCENE' ? sceneForm.materialUrl : '')
+const activeUploadImage = computed(() => uploadType.value === 'MODEL' ? modelForm.materialUrl : uploadType.value === 'SCENE' ? sceneForm.materialUrl : uploadType.value === 'BGM' ? bgmForm.materialUrl : productForm.materialUrl)
+const activeEditImage = computed(() => editing.value?.libraryType === 'MODEL' ? modelForm.materialUrl : editing.value?.libraryType === 'SCENE' ? sceneForm.materialUrl : editing.value?.libraryType === 'BGM' ? bgmForm.materialUrl : '')
 function clearErrors() { formErrors.value = {} }
-function validateImage(file?: File) {
-  if (!file) return '请上传图片'
+function validateImage(file?: File, type: LibraryType = uploadType.value) {
+  if (!file) return type === 'BGM' ? '请上传音频' : '请上传图片'
   const ext = file.name.split('.').pop()?.toLowerCase() || ''
+  if (type === 'BGM') {
+    if (!['mp3', 'wav', 'm4a', 'aac', 'ogg'].includes(ext)) return '音频格式不支持，仅支持MP3/WAV/M4A/AAC/OGG'
+    if (file.size > 20 * 1024 * 1024) return '音频大小不能超过20MB'
+    return ''
+  }
   if (!['jpg', 'jpeg', 'png'].includes(ext)) return '图片格式不支持，仅支持JPG/PNG'
   if (file.size > 10 * 1024 * 1024) return '图片大小不能超过10MB'
   return ''
+}
+function readLocalFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(new Error('读取文件失败'))
+    reader.readAsDataURL(file)
+  })
+}
+function persistBgmUploads() {
+  const localOnly = mocks.BGM.filter((item) => item.materialId.startsWith('bgm-local-'))
+  try { localStorage.setItem(BGM_STORAGE_KEY, JSON.stringify(localOnly)) }
+  catch { toast('文件较大，已加入当前页面；浏览器未允许持久保存') }
+}
+function restoreBgmUploads() {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(BGM_STORAGE_KEY) || '[]')
+    if (!Array.isArray(saved)) return
+    const valid = saved.filter((item): item is Material => Boolean(item && typeof item === 'object' && item.libraryType === 'BGM' && typeof item.materialId === 'string' && typeof item.materialName === 'string' && typeof item.materialUrl === 'string'))
+    mocks.BGM.unshift(...valid.map((item) => ({ ...item, sourceImageUrlList: [], enabled: true, canEnable: true, canEdit: true })))
+  } catch { /* 忽略损坏的本地演示数据，保留默认 Mock。 */ }
 }
 function revokeUpload() {
   if (uploadObjectUrl.value) URL.revokeObjectURL(uploadObjectUrl.value)
@@ -367,17 +423,18 @@ function revokeUpload() {
 }
 function setUploadImage(file?: File) {
   const error = validateImage(file)
-  if (error || !file) { formErrors.value.materialUrl = error; toast(error || '请选择图片'); return }
+  if (error || !file) { formErrors.value.materialUrl = error; toast(error || (uploadType.value === 'BGM' ? '请选择音频' : '请选择图片')); return }
   revokeUpload()
   uploadObjectUrl.value = URL.createObjectURL(file)
-  const target = uploadType.value === 'MODEL' ? modelForm : uploadType.value === 'SCENE' ? sceneForm : productForm
+  const target = uploadType.value === 'MODEL' ? modelForm : uploadType.value === 'SCENE' ? sceneForm : uploadType.value === 'BGM' ? bgmForm : productForm
   target.materialUrl = uploadObjectUrl.value
   target.fileName = file.name
+  if (target === bgmForm) bgmForm.fileSize = file.size
   delete formErrors.value.materialUrl
 }
 function removeUploadImage() {
   revokeUpload()
-  const target = uploadType.value === 'MODEL' ? modelForm : uploadType.value === 'SCENE' ? sceneForm : productForm
+  const target = uploadType.value === 'MODEL' ? modelForm : uploadType.value === 'SCENE' ? sceneForm : uploadType.value === 'BGM' ? bgmForm : productForm
   target.materialUrl = ''
 }
 function onFileChange(event: Event) {
@@ -392,6 +449,7 @@ function openUpload(type: LibraryType) {
   Object.assign(modelForm, emptyModelForm())
   Object.assign(sceneForm, emptySceneForm())
   Object.assign(productForm, emptyProductForm())
+  Object.assign(bgmForm, emptyBgmForm())
   clearErrors()
   uploadOpen.value = true
 }
@@ -414,8 +472,18 @@ function validateScene(mode: 'create' | 'edit') {
   if (sceneForm.description.length > 300) errors.description = '素材描述不能超过 300 字'
   return errors
 }
-function submitUpload() {
-  const errors = uploadType.value === 'MODEL' ? validateModel('create') : uploadType.value === 'SCENE' ? validateScene('create') : !productForm.materialUrl ? { materialUrl: '请上传商品图片' } : !productForm.productName.trim() ? { productName: '请输入素材名' } : !productForm.goodsNo.trim() ? { goodsNo: '请输入货号' } : {}
+async function submitUpload() {
+  let errors: Record<string, string>
+  if (uploadType.value === 'BGM') {
+    errors = {}
+    if (!bgmForm.materialUrl) errors.materialUrl = '请上传音频'
+    if (!bgmForm.musicName.trim()) errors.musicName = '请输入音乐名称'
+    else if (bgmForm.musicName.trim().length > 50) errors.musicName = '音乐名称不能超过 50 字'
+    if (!Number.isFinite(Number(bgmForm.duration)) || Number(bgmForm.duration) <= 0) errors.duration = '请输入有效时长'
+    if (!Number.isFinite(Number(bgmForm.bpm)) || Number(bgmForm.bpm) <= 0) errors.bpm = '请输入有效 BPM'
+  } else {
+    errors = uploadType.value === 'MODEL' ? validateModel('create') : uploadType.value === 'SCENE' ? validateScene('create') : !productForm.materialUrl ? { materialUrl: '请上传商品图片' } : !productForm.productName.trim() ? { productName: '请输入素材名' } : !productForm.goodsNo.trim() ? { goodsNo: '请输入货号' } : {}
+  }
   formErrors.value = errors
   if (Object.keys(errors).length) return
   uploadBusy.value = true
@@ -425,7 +493,20 @@ function submitUpload() {
   if (type === 'PRODUCT') Object.assign(base, { materialName: `${productForm.goodsNo} · ${productForm.productName}`, materialUrl: productForm.materialUrl, sourceImageUrlList: [{ url: productForm.materialUrl }], goodsNo: productForm.goodsNo, goodsName: productForm.productName, categoryName: productForm.categoryName, description: productForm.description })
   if (type === 'MODEL') Object.assign(base, { materialName: modelForm.modelName, materialUrl: modelForm.materialUrl, sourceImageUrlList: [{ url: modelForm.materialUrl }], modelType: modelForm.modelType, certStatus: 'Active', modelExtra: { gender: modelForm.gender, bodyType: modelForm.bodyType, ageRange: modelForm.ageRange, applicableGender: modelForm.applicableGender }, abilityTags: modelForm.abilityTags, styleTags: modelForm.styleTags, applicableCategories: modelForm.applicableCategories, employmentTypeName: modelForm.modelType === 2 ? '不适用' : modelForm.employmentType === 'FULL_TIME' ? '全职' : '兼职', description: modelForm.description, licenseExpireDate: modelForm.licenseExpireDate, portraitExpireDate: modelForm.portraitExpireDate, portraitLicenseTypeName: modelForm.portraitLicenseType === 2 ? '永久买断' : '限时商用' })
   if (type === 'SCENE') Object.assign(base, { materialName: sceneForm.templateName, materialUrl: sceneForm.materialUrl, sourceImageUrlList: [{ url: sceneForm.materialUrl }], description: sceneForm.description, visibleDurationName: sceneForm.visibleDuration === 'NONE' ? '无保护' : sceneForm.visibleDuration })
+  if (type === 'BGM') {
+    Object.assign(base, {
+      materialId: `bgm-local-${Date.now()}-${index}`, materialName: bgmForm.musicName.trim(),
+      fileSizeText: `${(bgmForm.fileSize / 1024 / 1024).toFixed(1)} MB`,
+      modelExtra: { duration: `${bgmForm.duration} 秒`, bpm: `${bgmForm.bpm} BPM`, mood: bgmForm.mood },
+      applicableCategories: [...bgmForm.applicableCategories], styleTags: [bgmForm.mood], description: bgmForm.description,
+      authStatus: bgmForm.commercialFlag === 1 ? 'ACTIVE' : 'NEEDLESS', sourceTypeName: '本地上传',
+    })
+    // 将原始 Blob 转为 data URL，刷新后仍可播放；不依赖临时对象 URL。
+    const blob = await fetch(bgmForm.materialUrl).then((response) => response.blob()).catch(() => null)
+    if (blob) base.materialUrl = await readLocalFile(blob as File)
+  }
   mocks[type].unshift(base)
+  if (type === 'BGM') persistBgmUploads()
   uploadBusy.value = false
   uploadOpen.value = false
   toast('上传成功')
@@ -446,6 +527,12 @@ function openEdit() {
       licenseExpireDate: item.licenseExpireDate?.slice(0, 10) || '', portraitLicenseType: item.portraitLicenseTypeName === '永久买断' ? 2 : 1,
       portraitExpireDate: item.portraitExpireDate?.slice(0, 10) || '',
     })
+  } else if (item.libraryType === 'BGM') {
+    Object.assign(bgmForm, emptyBgmForm(), {
+      materialUrl: item.materialUrl, fileName: item.materialName, musicName: modelName(item), description: item.description || '',
+      duration: String(item.modelExtra?.duration ?? '30').replace(/[^\d.]/g, '') || '30', bpm: String(item.modelExtra?.bpm ?? '90').replace(/[^\d.]/g, '') || '90',
+      mood: item.modelExtra?.mood || '轻快', applicableCategories: [...item.applicableCategories ?? []], commercialFlag: item.authStatus === 'NEEDLESS' ? 0 : 1,
+    })
   } else {
     Object.assign(sceneForm, emptySceneForm(), { materialUrl: item.materialUrl, fileName: item.materialName, templateName: modelName(item), description: item.description || '', visibleDuration: item.visibleDurationName === '无保护' ? 'NONE' : item.visibleDurationName || 'NONE', licenseDuration: item.authStatus === 'PERMANENT' ? 1 : 2, licenseExpireDate: item.licenseExpireDate?.slice(0, 10) || '' })
   }
@@ -455,14 +542,16 @@ function openEdit() {
 function submitEdit() {
   const item = editing.value
   if (!item) return
-  const errors = item.libraryType === 'MODEL' ? validateModel('edit') : validateScene('edit')
+  const errors = item.libraryType === 'MODEL' ? validateModel('edit') : item.libraryType === 'BGM' ? !bgmForm.musicName.trim() ? { musicName: '请输入音乐名称' } : !Number.isFinite(Number(bgmForm.duration)) || Number(bgmForm.duration) <= 0 ? { duration: '请输入有效时长' } : !Number.isFinite(Number(bgmForm.bpm)) || Number(bgmForm.bpm) <= 0 ? { bpm: '请输入有效 BPM' } : {} : validateScene('edit')
   formErrors.value = errors
   if (Object.keys(errors).length) return
   if (item.libraryType === 'MODEL') Object.assign(item, { materialName: modelForm.modelName, modelType: modelForm.modelType, modelExtra: { gender: modelForm.gender, bodyType: modelForm.bodyType, ageRange: modelForm.ageRange, applicableGender: modelForm.applicableGender }, abilityTags: [...modelForm.abilityTags], styleTags: [...modelForm.styleTags], applicableCategories: [...modelForm.applicableCategories], description: modelForm.description })
+  else if (item.libraryType === 'BGM') Object.assign(item, { materialName: bgmForm.musicName.trim(), description: bgmForm.description, modelExtra: { duration: `${bgmForm.duration} 秒`, bpm: `${bgmForm.bpm} BPM`, mood: bgmForm.mood }, styleTags: [bgmForm.mood], applicableCategories: [...bgmForm.applicableCategories], authStatus: bgmForm.commercialFlag === 1 ? 'ACTIVE' : 'NEEDLESS' })
   else Object.assign(item, { materialName: sceneForm.templateName, description: sceneForm.description, visibleDurationName: sceneForm.visibleDuration === 'NONE' ? '无保护' : sceneForm.visibleDuration })
   const original = mocks[item.libraryType].find((entry) => entry.materialId === item.materialId)
   if (original) Object.assign(original, item)
   syncItem(item)
+  if (item.libraryType === 'BGM') persistBgmUploads()
   detail.value = { ...item }
   editOpen.value = false
   editing.value = null
@@ -501,6 +590,7 @@ function onViewerKey(event: KeyboardEvent) {
 const storeManageOpen = ref(false)
 onMounted(() => {
   window.addEventListener('keydown', onViewerKey, true)
+  restoreBgmUploads()
   void loadFirstPage()
 })
 onBeforeUnmount(() => {
@@ -521,7 +611,7 @@ onBeforeUnmount(() => {
           <span class="ml-icon">⌂</span>店铺管理
         </button>
         <button v-if="activeTab !== 'PRODUCT'" class="ml-btn ml-btn--primary mat-lib__wide" :data-testid="'material-upload-btn'" @click="openUpload(activeTab)">
-          <span class="ml-icon">＋</span>{{ activeTab === 'MODEL' ? '上传模特' : '上传模板' }}
+          <span class="ml-icon">＋</span>{{ activeTab === 'MODEL' ? '上传模特' : activeTab === 'BGM' ? '上传 BGM' : '上传模板' }}
         </button>
         <button v-else class="ml-btn ml-btn--outline mat-lib__wide" data-testid="material-product-upload-btn" @click="openUpload('PRODUCT')">
           <span class="ml-icon">＋</span>导入商品图
@@ -557,8 +647,14 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="items.length" class="mat-lib__grid" data-testid="material-card-grid">
       <article v-for="item in items" :key="`${item.libraryType}-${item.materialId}`" class="mat-card" role="button" tabindex="0" :data-testid="`material-card-${item.libraryType.toLowerCase()}-${item.materialId}`" @click="openDetail(item)" @keydown.enter="openDetail(item)">
-        <div class="mat-card__media" :class="{ 'mat-card__media--model': item.libraryType === 'MODEL' }">
-          <img v-if="item.materialUrl" :src="item.materialUrl" :alt="item.materialName" class="mat-card__img" loading="lazy">
+        <div class="mat-card__media" :class="{ 'mat-card__media--model': item.libraryType === 'MODEL', 'mat-card__media--bgm': item.libraryType === 'BGM' }">
+          <template v-if="item.libraryType === 'BGM'">
+            <div class="mat-card__music-art" aria-hidden="true"><span>♪</span><i /><i /><i /><i /><i /></div>
+            <button type="button" class="mat-card__play" :aria-label="`播放 ${item.materialName}`" :data-testid="`material-bgm-play-${item.materialId}`" @click="toggleCardAudio(item, $event)">▶</button>
+            <audio :src="item.materialUrl" :aria-label="item.materialName" preload="none" @click.stop></audio>
+            <span class="mat-card__duration">{{ item.modelExtra?.duration || '—' }}</span>
+          </template>
+          <img v-else-if="item.materialUrl" :src="item.materialUrl" :alt="item.materialName" class="mat-card__img" loading="lazy">
           <div v-else class="mat-card__media-empty"><span class="ml-empty-icon">▧</span><span class="mat-card__media-empty-text">暂无图片</span></div>
         </div>
         <div class="mat-card__info">
@@ -568,6 +664,7 @@ onBeforeUnmount(() => {
             <div class="mat-card__meta"><span class="mat-card__meta-value">{{ item.modelType === 2 ? 'AI 模特' : '真人模特' }}</span><i class="mat-card__sep" /><span class="mat-card__meta-value">{{ dimensionText(item) }}</span><i class="mat-card__sep" /><span class="mat-card__meta-group"><span class="mat-card__meta-label">真人校验</span><span class="mat-card__cert">{{ certText(item.certStatus) }}</span></span></div>
             <span class="mat-card__store"><span class="mat-card__store-label">归属店铺</span><span class="mat-card__store-value">{{ text(item.shopNames) }}</span></span>
           </div>
+          <div v-else-if="item.libraryType === 'BGM'" class="mat-card__meta mat-card__meta--plain"><span class="mat-card__meta-value">{{ item.modelExtra?.mood || '—' }}</span><i class="mat-card__sep" /><span class="mat-card__meta-value">{{ item.modelExtra?.bpm || '—' }}</span><i class="mat-card__sep" /><span class="mat-card__meta-value">{{ item.fileSizeText }}</span></div>
           <div v-else class="mat-card__meta mat-card__meta--plain"><span class="mat-card__meta-value">{{ sourceText(item) }}</span><i class="mat-card__sep" /><span class="mat-card__meta-value">{{ dimensionText(item) }}</span></div>
         </div>
       </article>
@@ -582,16 +679,23 @@ onBeforeUnmount(() => {
 
     <!-- Detail -->
     <Teleport to="body">
-      <div v-if="detailOpen" class="ml-overlay" @mousedown.self="closeDetail">
+      <div v-if="detailOpen" class="ml-overlay" @mousedown.self="closeDetail" @keydown.esc="closeDetail">
         <aside class="mat-detail" role="dialog" aria-modal="true" aria-label="素材详情" data-testid="material-detail-drawer">
           <header class="mat-detail__head"><span class="mat-detail__title">{{ detail?.materialName || '素材详情' }}</span><button class="ml-icon-btn" aria-label="关闭" data-testid="material-detail-close" @click="closeDetail">×</button></header>
           <div v-if="detail" class="ml-scroll mat-detail__body">
             <div class="mat-detail__inner">
               <div class="mat-detail__media">
-                <button class="mat-detail__preview" aria-label="查看大图" data-testid="material-detail-preview" @click="openPreview(null)">
+                <template v-if="detail.libraryType === 'BGM'">
+                  <div class="mat-detail__audio" data-testid="material-detail-audio">
+                    <span class="mat-detail__audio-mark" aria-hidden="true">♪</span>
+                    <audio ref="detailAudio" :src="detail.materialUrl" :aria-label="detail.materialName" controls preload="metadata"></audio>
+                    <p>{{ detail.modelExtra?.mood }} · {{ detail.modelExtra?.bpm }} · {{ detail.modelExtra?.duration }}</p>
+                  </div>
+                </template>
+                <button v-else class="mat-detail__preview" aria-label="查看大图" data-testid="material-detail-preview" @click="openPreview(null)">
                   <img v-if="detail.materialUrl" :src="detail.materialUrl" :alt="detail.materialName" class="mat-detail__preview-img"><span v-else class="ml-detail-empty"><span class="ml-empty-icon">▧</span>暂无图片</span>
                 </button>
-                <section class="mat-detail__source" data-testid="material-detail-source"><h3 class="mat-detail__source-title">源数据</h3><div v-if="detail.sourceImageUrlList.length" class="mat-detail__thumbs" data-testid="material-detail-source-strip"><button v-for="(source, index) in detail.sourceImageUrlList" :key="`${source.url}-${index}`" class="mat-detail__thumb" :aria-label="`查看源数据第 ${index + 1} 张`" @click="openPreview(index)"><img :src="source.url" alt="" loading="lazy"></button></div><p v-else class="mat-detail__placeholder">暂无源数据</p></section>
+                <section v-if="detail.libraryType !== 'BGM'" class="mat-detail__source" data-testid="material-detail-source"><h3 class="mat-detail__source-title">源数据</h3><div v-if="detail.sourceImageUrlList.length" class="mat-detail__thumbs" data-testid="material-detail-source-strip"><button v-for="(source, index) in detail.sourceImageUrlList" :key="`${source.url}-${index}`" class="mat-detail__thumb" :aria-label="`查看源数据第 ${index + 1} 张`" @click="openPreview(index)"><img :src="source.url" alt="" loading="lazy"></button></div><p v-else class="mat-detail__placeholder">暂无源数据</p></section>
               </div>
               <section class="mat-detail__section" data-testid="material-detail-basic"><h3 class="mat-detail__section-title">基础信息</h3><div class="mat-detail__grid"><div v-for="[label, value] in basicFields" :key="label" class="mat-detail__field"><span class="mat-detail__label">{{ label }}</span><span class="mat-detail__value">{{ text(value) }}</span></div></div></section>
               <section class="mat-detail__section" data-testid="material-detail-attr"><h3 class="mat-detail__section-title">{{ attrTitle }}</h3><div class="mat-detail__grid"><div v-for="[label, value] in attrFields" :key="label" class="mat-detail__field"><span class="mat-detail__label">{{ label }}</span><span class="mat-detail__value" :class="{ 'mat-detail__value--single': label === '素材描述' }">{{ text(value) }}</span></div></div></section>
@@ -617,7 +721,7 @@ onBeforeUnmount(() => {
         <section class="mat-dlg" role="dialog" aria-modal="true" aria-label="上传" data-testid="material-upload-dialog">
           <header class="mat-dlg__head"><h2 class="mat-dlg__title">上传</h2><button class="ml-icon-btn" aria-label="关闭" @click="uploadOpen = false">×</button></header>
           <div class="ml-scroll mat-dlg__body"><div class="mat-dlg__inner">
-            <div class="mat-field"><span class="mat-field__label">上传图片 <i class="ml-required">*</i></span><div class="mat-upload"><div class="mat-drop" :class="{ 'mat-drop--filled': activeUploadImage, 'mat-drop--error': formErrors.materialUrl }" data-testid="material-upload-dropzone" @dragover.prevent @drop.prevent="onFileDrop"><img v-if="activeUploadImage" :src="activeUploadImage" alt="上传预览" class="mat-drop__preview"><template v-else><span class="mat-drop__plus">＋</span><span class="mat-drop__title">点击上传</span></template><input type="file" class="mat-drop__input" accept=".jpg,.jpeg,.png" aria-label="上传图片" data-testid="material-upload-file" @change="onFileChange"></div><span class="mat-drop__hint">支持JPG/PNG<br>≤ 10MB</span></div><p v-if="formErrors.materialUrl" class="mat-field__error" role="alert">{{ formErrors.materialUrl }}</p></div>
+            <div class="mat-field"><span class="mat-field__label">{{ uploadType === 'BGM' ? '上传音频' : '上传图片' }} <i class="ml-required">*</i></span><div class="mat-upload"><div class="mat-drop" :class="{ 'mat-drop--filled': activeUploadImage, 'mat-drop--error': formErrors.materialUrl }" data-testid="material-upload-dropzone" @dragover.prevent @drop.prevent="onFileDrop"><img v-if="activeUploadImage && uploadType !== 'BGM'" :src="activeUploadImage" alt="上传预览" class="mat-drop__preview"><span v-else-if="uploadType === 'BGM' && activeUploadImage" class="mat-drop__music">♪</span><template v-else><span class="mat-drop__plus">＋</span><span class="mat-drop__title">点击上传</span></template><input type="file" class="mat-drop__input" :accept="uploadType === 'BGM' ? '.mp3,.wav,.m4a,.aac,.ogg' : '.jpg,.jpeg,.png'" :aria-label="uploadType === 'BGM' ? '上传音频' : '上传图片'" data-testid="material-upload-file" @change="onFileChange"></div><span class="mat-drop__hint">{{ uploadType === 'BGM' ? '支持MP3/WAV/M4A/AAC/OGG' : '支持JPG/PNG' }}<br>≤ {{ uploadType === 'BGM' ? '20' : '10' }}MB</span></div><p v-if="formErrors.materialUrl" class="mat-field__error" role="alert">{{ formErrors.materialUrl }}</p></div>
 
             <template v-if="uploadType === 'MODEL'">
               <div class="mat-field"><label class="mat-field__label">标签</label><select class="ml-control" aria-label="标签" data-testid="material-model-tags" disabled><option>本期未开放</option></select></div>
@@ -653,6 +757,18 @@ onBeforeUnmount(() => {
               <div class="mat-field"><label class="mat-field__label">素材描述</label><textarea v-model="sceneForm.description" class="ml-control mat-textarea" maxlength="300" rows="3" placeholder="请输入素材描述：画面内容/适用场景/拍摄或生成要点" aria-label="素材描述" /><p v-if="formErrors.description" class="mat-field__error">{{ formErrors.description }}</p></div>
             </template>
 
+            <template v-else-if="uploadType === 'BGM'">
+              <div class="mat-grid">
+                <div class="mat-field"><label class="mat-field__label">音乐名称 <i class="ml-required">*</i></label><input v-model="bgmForm.musicName" class="ml-control" maxlength="50" aria-label="音乐名称" data-testid="material-bgm-name"><p v-if="formErrors.musicName" class="mat-field__error" role="alert">{{ formErrors.musicName }}</p></div>
+                <div class="mat-field"><label class="mat-field__label">风格</label><select v-model="bgmForm.mood" class="ml-control" aria-label="音乐风格"><option>轻快</option><option>温暖</option><option>简约</option><option>活力</option><option>慵懒</option><option>大气</option></select></div>
+                <div class="mat-field"><label class="mat-field__label">时长（秒） <i class="ml-required">*</i></label><input v-model="bgmForm.duration" class="ml-control" type="number" min="1" aria-label="音乐时长"><p v-if="formErrors.duration" class="mat-field__error" role="alert">{{ formErrors.duration }}</p></div>
+                <div class="mat-field"><label class="mat-field__label">BPM <i class="ml-required">*</i></label><input v-model="bgmForm.bpm" class="ml-control" type="number" min="1" aria-label="音乐 BPM"><p v-if="formErrors.bpm" class="mat-field__error" role="alert">{{ formErrors.bpm }}</p></div>
+              </div>
+              <div class="mat-field"><label class="mat-field__label">适用品类</label><select v-model="bgmForm.applicableCategories" class="ml-control" multiple aria-label="音乐适用品类"><option v-for="option in tagOptions.applicableCategories" :key="option" :value="option">{{ option }}</option></select></div>
+              <div class="mat-field"><span class="mat-field__label">是否可商用</span><div class="ml-radios" role="radiogroup" aria-label="音乐是否可商用"><label><input v-model.number="bgmForm.commercialFlag" type="radio" :value="1">可商用</label><label><input v-model.number="bgmForm.commercialFlag" type="radio" :value="0">不可商用</label></div></div>
+              <div class="mat-field"><label class="mat-field__label">素材描述</label><textarea v-model="bgmForm.description" class="ml-control mat-textarea" maxlength="300" rows="3" aria-label="音乐素材描述" /></div>
+            </template>
+
             <template v-else>
               <div class="mat-grid"><div class="mat-field"><label class="mat-field__label">素材名 <i class="ml-required">*</i></label><input v-model="productForm.productName" class="ml-control" maxlength="50" aria-label="素材名" data-testid="material-product-name"></div><div class="mat-field"><label class="mat-field__label">货号 <i class="ml-required">*</i></label><input v-model="productForm.goodsNo" class="ml-control" maxlength="30" aria-label="货号" data-testid="material-product-goods-no"></div></div>
               <div class="mat-field"><label class="mat-field__label">品类</label><select v-model="productForm.categoryName" class="ml-control" aria-label="品类"><option>女装 / 衬衫</option><option>女装 / 针织</option><option>男装 / 夹克</option><option>女装 / 裤装</option></select></div>
@@ -670,8 +786,8 @@ onBeforeUnmount(() => {
         <aside class="mat-edit" role="dialog" aria-modal="true" aria-label="编辑信息" data-testid="material-edit-drawer">
           <header class="mat-edit__head"><span class="mat-edit__title">编辑信息</span><button class="ml-icon-btn" aria-label="关闭" @click="editOpen = false">×</button></header>
           <div class="ml-scroll mat-edit__body"><div class="mat-edit__inner">
-            <div class="mat-edit__media"><div class="mat-edit__preview" data-testid="material-edit-preview"><img v-if="activeEditImage" :src="activeEditImage" :alt="editing.materialName"></div><section class="mat-edit__source" data-testid="material-edit-source"><h3 class="mat-edit__source-title">源数据</h3><div class="mat-detail__thumbs"><div v-for="(source, index) in editing.sourceImageUrlList" :key="index" class="mat-detail__thumb"><img :src="source.url" alt=""></div></div></section></div>
-            <section class="mat-edit__section" data-testid="material-edit-basic"><h3 class="mat-edit__section-title">基础信息</h3><div class="mat-edit__grid"><div class="mat-edit__field"><span class="mat-detail__label">归属文件夹</span><span class="mat-readonly-box">素材库 / {{ editing.libraryType === 'MODEL' ? '模特库' : '场景模板' }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">格式/大小</span><span class="mat-readonly-box">{{ editing.fileSizeText }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">尺寸</span><span class="mat-readonly-box">{{ dimensionText(editing) }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">创建人</span><span class="mat-readonly-box">{{ editing.createUserName }}</span></div></div></section>
+            <div class="mat-edit__media"><div class="mat-edit__preview" data-testid="material-edit-preview"><img v-if="activeEditImage && editing.libraryType !== 'BGM'" :src="activeEditImage" :alt="editing.materialName"><audio v-else-if="editing.libraryType === 'BGM'" :src="editing.materialUrl" :aria-label="editing.materialName" controls></audio></div><section v-if="editing.libraryType !== 'BGM'" class="mat-edit__source" data-testid="material-edit-source"><h3 class="mat-edit__source-title">源数据</h3><div class="mat-detail__thumbs"><div v-for="(source, index) in editing.sourceImageUrlList" :key="index" class="mat-detail__thumb"><img :src="source.url" alt=""></div></div></section></div>
+            <section class="mat-edit__section" data-testid="material-edit-basic"><h3 class="mat-edit__section-title">基础信息</h3><div class="mat-edit__grid"><div class="mat-edit__field"><span class="mat-detail__label">归属文件夹</span><span class="mat-readonly-box">素材库 / {{ editing.libraryType === 'MODEL' ? '模特库' : editing.libraryType === 'BGM' ? 'BGM' : '场景模板' }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">格式/大小</span><span class="mat-readonly-box">{{ editing.fileSizeText }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">尺寸</span><span class="mat-readonly-box">{{ dimensionText(editing) }}</span></div><div class="mat-edit__field"><span class="mat-detail__label">创建人</span><span class="mat-readonly-box">{{ editing.createUserName }}</span></div></div></section>
             <section v-if="editing.libraryType === 'MODEL'" class="mat-edit__section" data-testid="material-edit-model"><h3 class="mat-edit__section-title">模特库属性</h3><div class="mat-edit__grid">
               <div class="mat-edit__field"><label class="mat-field__label">模特名 <i class="ml-required">*</i></label><input v-model="modelForm.modelName" class="ml-control" maxlength="20" aria-label="模特名"><p v-if="formErrors.modelName" class="mat-field__error">{{ formErrors.modelName }}</p></div>
               <div class="mat-edit__field"><label class="mat-field__label">模特类型 <i class="ml-required">*</i></label><select v-model.number="modelForm.modelType" class="ml-control" aria-label="模特类型"><option :value="1">真人模特</option><option :value="2">AI 模特</option></select></div>
@@ -685,6 +801,15 @@ onBeforeUnmount(() => {
               <div class="mat-edit__field"><label class="mat-field__label">适用品类</label><select v-model="modelForm.applicableCategories" class="ml-control" multiple aria-label="适用品类"><option v-for="option in tagOptions.applicableCategories" :key="option" :value="option">{{ option }}</option></select></div>
               <div class="mat-edit__field"><label class="mat-field__label">用工性质</label><select v-model="modelForm.employmentType" class="ml-control" aria-label="用工性质" :disabled="modelForm.modelType === 2"><option value="PART_TIME">兼职</option><option value="FULL_TIME">全职</option></select></div>
               <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">素材描述</label><textarea v-model="modelForm.description" class="ml-control mat-textarea" maxlength="300" rows="5" aria-label="素材描述" /><p v-if="formErrors.description" class="mat-field__error">{{ formErrors.description }}</p></div>
+            </div></section>
+            <section v-else-if="editing.libraryType === 'BGM'" class="mat-edit__section" data-testid="material-edit-bgm"><h3 class="mat-edit__section-title">BGM 属性</h3><div class="mat-edit__grid">
+              <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">音乐名称 <i class="ml-required">*</i></label><input v-model="bgmForm.musicName" class="ml-control" maxlength="50" aria-label="音乐名称"><p v-if="formErrors.musicName" class="mat-field__error">{{ formErrors.musicName }}</p></div>
+              <div class="mat-edit__field"><label class="mat-field__label">风格</label><select v-model="bgmForm.mood" class="ml-control" aria-label="音乐风格"><option>轻快</option><option>温暖</option><option>简约</option><option>活力</option><option>慵懒</option><option>大气</option></select></div>
+              <div class="mat-edit__field"><label class="mat-field__label">时长（秒）</label><input v-model="bgmForm.duration" class="ml-control" type="number" min="1" aria-label="音乐时长"><p v-if="formErrors.duration" class="mat-field__error">{{ formErrors.duration }}</p></div>
+              <div class="mat-edit__field"><label class="mat-field__label">BPM</label><input v-model="bgmForm.bpm" class="ml-control" type="number" min="1" aria-label="音乐 BPM"><p v-if="formErrors.bpm" class="mat-field__error">{{ formErrors.bpm }}</p></div>
+              <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">适用品类</label><select v-model="bgmForm.applicableCategories" class="ml-control" multiple aria-label="音乐适用品类"><option v-for="option in tagOptions.applicableCategories" :key="option" :value="option">{{ option }}</option></select></div>
+              <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">是否可商用</label><div class="ml-radios" role="radiogroup" aria-label="音乐是否可商用"><label><input v-model.number="bgmForm.commercialFlag" type="radio" :value="1">可商用</label><label><input v-model.number="bgmForm.commercialFlag" type="radio" :value="0">不可商用</label></div></div>
+              <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">素材描述</label><textarea v-model="bgmForm.description" class="ml-control mat-textarea" maxlength="300" rows="5" aria-label="音乐素材描述" /></div>
             </div></section>
             <section v-else class="mat-edit__section" data-testid="material-edit-scene"><h3 class="mat-edit__section-title">场景模板属性</h3><div class="mat-edit__grid">
               <div class="mat-edit__field mat-edit__field--full"><label class="mat-field__label">是否可商用</label><div class="ml-radios" role="radiogroup" aria-label="是否可商用"><label><input v-model.number="sceneForm.commercialFlag" type="radio" :value="1">可商用</label><label><input v-model.number="sceneForm.commercialFlag" type="radio" :value="0">不可商用</label></div></div>
@@ -789,6 +914,20 @@ onBeforeUnmount(() => {
 @media (hover: hover) { .mat-card:hover { z-index: 1; isolation: isolate; } .mat-card:hover::before { content: ""; position: absolute; inset: -12px; z-index: -1; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #00000012; pointer-events: none; } }
 .mat-card__media { position: relative; width: 100%; aspect-ratio: 1; flex-shrink: 0; border-radius: 12px; overflow: hidden; background: #f7f7f9; }
 .mat-card__media--model { background: #fff; }
+.mat-card__media--bgm { display: grid; place-items: center; background: linear-gradient(145deg, #edf1ff, #f7f4ff 55%, #eef8f5); }
+.mat-card__media--bgm audio { display: none; }
+.mat-card__music-art { position: relative; display: grid; place-items: center; width: 96px; height: 96px; border: 1px solid #ffffffb3; border-radius: 24px; background: #ffffff9c; color: #5168a8; box-shadow: 0 12px 30px #53659b1a; }
+.mat-card__music-art span { font-size: 38px; line-height: 1; }
+.mat-card__music-art i { position: absolute; width: 5px; border-radius: 999px; background: #8294c9; animation: ml-wave 1.1s ease-in-out infinite alternate; }
+.mat-card__music-art i:nth-of-type(1) { left: 12px; bottom: 18px; height: 16px; }
+.mat-card__music-art i:nth-of-type(2) { left: 22px; bottom: 24px; height: 28px; animation-delay: -.3s; }
+.mat-card__music-art i:nth-of-type(3) { right: 22px; top: 18px; height: 22px; animation-delay: -.6s; }
+.mat-card__music-art i:nth-of-type(4) { right: 12px; top: 28px; height: 32px; animation-delay: -.2s; }
+.mat-card__music-art i:nth-of-type(5) { left: 50%; bottom: 8px; height: 10px; animation-delay: -.8s; }
+@keyframes ml-wave { to { transform: scaleY(.55); opacity: .55; } }
+.mat-card__play { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 1px solid #fff; border-radius: 50%; background: #111c; color: #fff; font-size: 16px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.mat-card:hover .mat-card__play, .mat-card:focus-within .mat-card__play { opacity: 1; }
+.mat-card__duration { position: absolute; right: 10px; bottom: 10px; padding: 1px 6px; border-radius: 4px; background: #1119; color: #fff; font-size: 11px; }
 .mat-card__img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mat-card__media--model .mat-card__img { object-fit: contain; }
 .mat-card__media-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%; }
@@ -834,6 +973,13 @@ onBeforeUnmount(() => {
 .mat-detail__media, .mat-edit__media { display: flex; flex-direction: column; gap: 20px; }
 .mat-detail__preview, .mat-edit__preview { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; max-width: min(100%, 592px, calc(100vh - 538px)); margin-inline: auto; padding: 0; overflow: hidden; border: none; border-radius: 12px; background: #f7f7f9; cursor: zoom-in; }
 .mat-detail__preview-img, .mat-edit__preview img { width: 100%; height: 100%; object-fit: contain; }
+.mat-detail__audio { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 36px 24px; border-radius: 12px; background: linear-gradient(145deg, #edf1ff, #f8f6ff); }
+.mat-detail__audio-mark { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px; background: #fff; color: #5168a8; font-size: 30px; box-shadow: 0 8px 24px #53659b14; }
+.mat-detail__audio audio { width: min(100%, 440px); }
+.mat-detail__audio p { margin: 0; color: #666; font-size: 12px; }
+.mat-edit__preview audio { width: min(100%, 440px); }
+.mat-drop__music { color: #5168a8; font-size: 30px; }
+@media (hover: none) { .mat-card__play { opacity: 1; } }
 .ml-detail-empty { display: flex; flex-direction: column; align-items: center; font-size: 28px; line-height: 44px; color: #999; }
 .mat-detail__source, .mat-edit__source { display: flex; flex-direction: column; gap: 2px; }
 .mat-detail__source-title, .mat-edit__source-title { margin: 0; font-size: 12px; font-weight: 400; line-height: 20px; color: #999; }

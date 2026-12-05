@@ -374,7 +374,7 @@ function fileFormatInfo(format: string) {
 .expert-sticky-header { flex-shrink:0; padding:15px 31px 0; background:#fff; }
 .market-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:12px; }
 .market-header h1 { margin:0; flex-shrink:0; white-space:nowrap; font-size:16px; font-weight:500; line-height:24px; color:#111; }
-.market-search { position:relative; display:flex; width:240px; max-width:50%; height:32px; align-items:center; border:1px solid #dfe2e6; border-radius:8px; background:#fff; color:#999; transition:border-color .15s; }
+.market-search { position:relative; display:flex; width:240px; max-width:50%; height:32px; align-items:center; border:1px solid #eaeaea; border-radius:8px; background:#fff; color:#999; transition:border-color .15s; }
 .market-search:focus-within { border-color:#111; }
 .market-search .search-icon { position:absolute; left:12px; pointer-events:none; }
 .market-search input { min-width:0; flex:1; height:100%; padding:0 12px 0 36px; border:0; outline:0; background:transparent; color:#111; font:14px/22px inherit; }
@@ -410,7 +410,7 @@ function fileFormatInfo(format: string) {
 .empty h3 { margin:10px 0 4px; color:#111; font-size:14px; font-weight:500; }
 .empty p { margin:0; font-size:12px; }
 .empty button { margin-top:10px; border:0; background:transparent; color:#0066ff; font-size:12px; cursor:pointer; }
-.dialog-content { color:#202631; font-family:system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; }
+.dialog-content { color:#202631; font-family: var(--figma-font-family); }
 .expert-modal { display:flex; width:100%; max-height:min(82vh,850px); flex-direction:column; overflow:hidden; background:#fff; border-radius:16px; }
 .modal-hero { position:relative; display:flex; flex:0 0 auto; align-items:center; gap:15px; border-bottom:1px solid #e9edf1; padding:23px 28px; background:#fbfcfe; }
 .modal-close { position:absolute; top:13px; right:13px; display:grid; width:30px; height:30px; place-items:center; border:0; border-radius:8px; background:transparent; color:#697484; cursor:pointer; }

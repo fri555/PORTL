@@ -2,6 +2,7 @@ import { listVideoTasks } from './useVideoPrototype'
 import { getLocalVideoPreview } from '@/components/video-generation/storyboard/local-preview'
 import { demoReplacementReferences, demoReplacementVideo } from '@/mock/element-replacement'
 import { composeReplacementPrompt } from '@/utils/elementReplacementPrompt'
+import { buildReplacementTemplate, renumberGroupPrompts } from '@/utils/elementReplacementTemplate'
 import type { ElementReplacementInput, ReplacementGroup, ReplacementMedia, ReplacementSettings, ReplacementType } from '@/types/element-replacement'
 
 const types: ReplacementType[] = ['person', 'product', 'background']
@@ -35,20 +36,42 @@ function normalizedGroupReferences(group: Record<string, any>): ReplacementMedia
   const legacy = media(group.reference, 'image')
   return references.length ? references : legacy ? [legacy] : []
 }
+const strategyChoices = ['scene_all_surface', 'scene_all_spatial', 'scene_all_motion', 'other'] as const
+const legacyStrategies: Record<string, (typeof strategyChoices)[number]> = {
+  default: 'scene_all_surface',
+  background: 'scene_all_spatial',
+  person: 'scene_all_motion',
+  effect: 'scene_all_surface',
+  face: 'scene_all_surface',
+}
+function normalizeStrategy(value: unknown): (typeof strategyChoices)[number] {
+  if (strategyChoices.includes(value as never)) return value as (typeof strategyChoices)[number]
+  return legacyStrategies[value as string] ?? 'scene_all_surface'
+}
+export function createReplacementGroup(type: ReplacementType): ReplacementGroup {
+  return { id: id(), description: '', targetDescription: '', prompt: buildReplacementTemplate(type, '', '', '@图片1'), supplement: '', references: [], reference: null }
+}
 export function createElementReplacementInput(initialData?: Record<string, any>): ElementReplacementInput {
   const initial = record(initialData) ? initialData : {}
   const settings = record(initial.settings) ? initial.settings : {}
   const model = replacementModels.includes(settings.model) ? settings.model : 'seedance-2.0-mini'
   const resolution = replacementResolutions.includes(settings.resolution) ? settings.resolution : '720p'
+  const replacementType: ReplacementType = types.includes(initial.replacementType) ? initial.replacementType : 'person'
   const groups: ReplacementGroup[] = Array.isArray(initial.groups) ? initial.groups.filter(record).map(group => {
     const references = normalizedGroupReferences(group)
-    return { id: typeof group.id === 'string' ? group.id : id(), description: typeof group.description === 'string' ? group.description : '', references, reference: references[0] ?? null }
+    const description = typeof group.description === 'string' ? group.description : ''
+    const targetDescription = typeof group.targetDescription === 'string' ? group.targetDescription : ''
+    const supplement = typeof group.supplement === 'string' ? group.supplement : ''
+    const prompt = typeof group.prompt === 'string' && group.prompt.trim() ? group.prompt : buildReplacementTemplate(replacementType, description, targetDescription, '@图片1')
+    return { id: typeof group.id === 'string' ? group.id : id(), description, targetDescription, prompt, supplement, references, reference: references[0] ?? null }
   }) : []
+  if (!groups.length) groups.push(createReplacementGroup(replacementType))
+  renumberGroupPrompts(groups, groups.map(group => getReplacementGroupReferences(group).length))
   return {
-    replacementType: types.includes(initial.replacementType) ? initial.replacementType : 'person',
+    replacementType,
     sourceVideo: media(initial.sourceVideo, 'video'),
-    groups: groups.length ? groups : [{ id: id(), description: '', references: [], reference: null }],
-    preservePrompt: typeof initial.preservePrompt === 'string' ? initial.preservePrompt : '保持原视频的动作、镜头和背景',
+    groups,
+    preservePrompt: typeof initial.preservePrompt === 'string' ? initial.preservePrompt : '',
     audioUrls: Array.isArray(initial.audioUrls) ? initial.audioUrls.filter((value: unknown): value is string => typeof value === 'string') : [],
     settings: {
       model, resolution, ratio: replacementRatios.includes(settings.ratio) ? settings.ratio : 'adaptive',
@@ -60,7 +83,7 @@ export function createElementReplacementInput(initialData?: Record<string, any>)
       executionExpiresAfter: validExecutionExpiry(settings.executionExpiresAfter) ? settings.executionExpiresAfter : 172800,
     },
     prototypeDemo: initial.prototypeDemo !== false,
-    strategy: ['scene_all_surface', 'scene_all_spatial', 'scene_all_motion', 'other'].includes(initial.strategy) ? initial.strategy : 'scene_all_surface',
+    strategy: normalizeStrategy(initial.strategy),
     scope: initial.scope === 'persons' ? 'persons' : 'scene',
     personSelection: initial.personSelection === 'reference' ? 'reference' : 'all',
     structure: ['surface', 'spatial', 'motion'].includes(initial.structure) ? initial.structure : 'surface',

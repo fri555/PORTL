@@ -93,9 +93,9 @@ describe('production-aligned prototype smoke flows', () => {
   it('supports the production home sidebar, mode menu, quick prompts, and sending', async () => {
     const { wrapper, router } = await mountAuthed('/chat')
     expect(wrapper.find('img[alt="职场超能力，耶虎让你快人一步"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="quick-start-group"]').map(node => node.text())).toEqual(['写作', '数据', '沟通', '检索', '流程', '未分类'])
-    expect(wrapper.findAll('[data-testid="quick-prompt-bubble"]')).toHaveLength(3)
-    expect(wrapper.findAll('[data-testid="home-case-card"]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-testid="quick-start-group"]').map(node => node.text())).toEqual(['协同办公', '数据分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
+    expect(wrapper.findAll('[data-testid="quick-prompt-bubble"]')).toHaveLength(9)
+    expect(wrapper.findAll('[data-testid="home-case-card"]')).toHaveLength(7)
     expect(wrapper.text()).toContain('日常办公')
     expect(wrapper.get('[data-testid="mode-switcher"]').text()).toContain('业务专家')
     expect(wrapper.get('button[data-mode="daily"]').attributes('aria-selected')).toBe('true')

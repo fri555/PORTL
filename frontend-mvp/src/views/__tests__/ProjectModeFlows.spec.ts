@@ -29,7 +29,8 @@ function sessionFile(id: string, sessionId: string, name: string): ArtifactFile 
 /** 项目 store 是模块级单例，每条用例前显式重置到已知状态。 */
 function resetStore(projects: Project[], files: ArtifactFile[]) {
   const store = useProjectsStore()
-  store.projects = projects
+  // 手动顺序写入 sortOrder 后项目区就以手动顺序为准，不清掉会泄漏到下一条用例。
+  store.projects = projects.map(project => ({ ...project, sortOrder: undefined }))
   store.files = files
   store.promptSnapshots = {}
   store.activeProjectId = ''
@@ -64,6 +65,13 @@ function menuItem(scope: { findAll: (...args: any[]) => unknown[] }, label: stri
   const hit = items.find(item => item.text().includes(label))
   if (!hit) throw new Error(`menu item not found: ${label}`)
   return hit
+}
+
+/** 项目分组沿用线上默认收起，需要看文件夹卡片时先点标题展开。 */
+async function openProjectGroup(wrapper: { get: (selector: string) => { attributes: (key: string) => string | undefined; trigger: (type: string) => Promise<unknown> } }) {
+  const toggle = wrapper.get('[data-testid="project-group"] .group-toggle')
+  if (toggle.attributes('aria-expanded') === 'false') await toggle.trigger('click')
+  await flushPromises()
 }
 
 describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池）', () => {
@@ -206,10 +214,10 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(panel.text()).toContain('仅对项目内新建会话生效，拼接在智能体系统提示词之后；已移入的对话不追加')
   })
 
-  it('侧栏视觉顺序为置顶/最近会话/项目，旧锚点与项目入口全部保留', async () => {
+  it('侧栏视觉顺序为置顶/项目/最近，旧锚点与项目入口全部保留', async () => {
     const { wrapper } = await mountAt('/chat?sidebar=1')
     const heading = wrapper.get('#daily-session-heading')
-    expect(heading.text()).toContain('最近会话')
+    expect(heading.text()).toContain('最近')
     expect(heading.text()).not.toContain('全部会话')
     expect(wrapper.find('[data-testid="all-sessions-group"]').exists()).toBe(true)
     expect(wrapper.find('#all-session-heading').exists()).toBe(true)
@@ -219,37 +227,44 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     const projectGroup = wrapper.get('[data-testid="project-group"]').element
     const looseGroup = wrapper.get('[data-testid="all-sessions-group"]').element
     expect(getComputedStyle(pinnedGroup).order).toBe('1')
-    expect(getComputedStyle(looseGroup).order).toBe('2')
-    expect(getComputedStyle(projectGroup).order).toBe('3')
+    expect(getComputedStyle(projectGroup).order).toBe('2')
+    expect(getComputedStyle(looseGroup).order).toBe('3')
   })
 
-  it('项目卡片「更多」菜单承载重命名与删除，删除弹窗使用权威文案并带动态计数', async () => {
+  it('项目「更多」菜单承载重命名/移动/删除，删除弹窗使用权威文案并带任务计数', async () => {
     const store = useProjectsStore()
     const { wrapper } = await mountAt('/chat?sidebar=1')
     const renameDialog = () => wrapper.get('[role="dialog"][aria-label="重命名项目"]')
     const nameInput = () => renameDialog().get('input[aria-label="项目名称"]')
     const confirmDialog = () => wrapper.get('[role="alertdialog"][aria-label="删除项目确认"]')
 
-    await wrapper.get('[data-testid="project-group"] [aria-label="展开项目"]').trigger('click')
+    // 项目区默认收起，展开后才展示项目行
+    const heading = () => wrapper.get('[data-testid="project-group"] .group-toggle')
+    expect(heading().attributes('aria-label')).toBe('展开项目')
+    await openProjectGroup(wrapper)
+    expect(heading().attributes('aria-label')).toBe('收起项目')
+    expect(wrapper.get('[data-testid="project-project-a"] [data-testid="project-card-toggle"]').attributes('title')).toBe('经营分析')
+
     await wrapper.get('[data-testid="project-menu-trigger-project-a"]').trigger('click')
     const menu = wrapper.get('[data-testid="project-menu-project-a"]')
     expect(menu.text()).toContain('重命名')
+    expect(menu.text()).toContain('移动')
     expect(menu.text()).toContain('删除')
 
     await menuItem(menu, '重命名').trigger('click')
     // Teleport 被 stub 后弹窗子树会在每次重渲染时重建，因此每步都重新取节点。
-    expect(renameDialog().get('input[aria-label="项目名称"]').attributes('maxlength')).toBe('20')
+    expect(nameInput().attributes('maxlength')).toBe('20')
 
     await nameInput().setValue('')
     expect(renameDialog().get('[data-testid="project-name-count"]').text()).toBe('0 / 20')
-    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toBe('项目名称不能为空')
+    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toBe('请输入项目名称。')
     expect(renameDialog().get('[data-testid="project-form-submit"]').attributes('disabled')).toBeDefined()
 
     await nameInput().setValue('一二三四五六七八九十一二三四五六七八九十一二三四五六')
-    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toBe(`项目名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符`)
+    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toBe(`项目名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符。`)
 
     await nameInput().setValue('供应链协同')
-    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toContain('已有同名项目')
+    expect(renameDialog().get('[data-testid="project-name-error"]').text()).toBe('已有同名项目，请更换名称。')
     expect(renameDialog().get('[data-testid="project-form-submit"]').attributes('disabled')).toBeDefined()
 
     await nameInput().setValue('重点货号复盘')
@@ -262,8 +277,11 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     await wrapper.get('[data-testid="project-menu-trigger-project-a"]').trigger('click')
     await menuItem(wrapper.get('[data-testid="project-menu-project-a"]'), '删除').trigger('click')
     expect(confirmDialog().get('[data-testid="delete-project-desc"]').text())
-      .toBe('删除后项目分组、项目提示词和项目资源池中的文件将被清除，项目内的对话将保留并变为未分组对话。此操作不可撤销。')
-    expect(confirmDialog().get('[data-testid="delete-project-count"]').text()).toBe('本项目包含 2 个对话、3 个资源池文件')
+      .toBe('删除后该项目将被删除，项目内的任务将保留并移入最近。此操作不可撤销。')
+    expect(confirmDialog().get('[data-testid="delete-project-count"]').text()).toBe('本项目包含 2 个任务')
+    expect(confirmDialog().text()).not.toContain('资源池')
+    expect(confirmDialog().text()).not.toContain('项目提示词')
+    expect(confirmDialog().get('[data-testid="delete-project-confirm"]').text()).toBe('删除项目')
     await confirmDialog().get('[data-testid="delete-project-confirm"]').trigger('click')
     await flushPromises()
 
@@ -277,7 +295,7 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
   it('重命名不存在的项目返回 not_found，其余三态语义不变', () => {
     const store = useProjectsStore()
     expect(store.renameProject('project-missing', '任意名称')).toEqual({ ok: false, reason: 'not_found' })
-    expect(PROJECT_NAME_ISSUE_LABEL.not_found).toBe('项目不存在或已被删除，请刷新后重试')
+    expect(PROJECT_NAME_ISSUE_LABEL.not_found).toBe('项目不存在或已被删除，请刷新后重试。')
 
     // 其余校验语义保持原样：空值 / 超长 / 同层重名
     expect(store.validateName('  ').reason).toBe('empty')
@@ -286,20 +304,156 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(store.validateName('重点货号复盘').reason).toBeUndefined()
   })
 
-  it('会话移入弹窗只改归属，不提示会把文件带入资源池', async () => {
+  it('任务「更多 › 移动」级联子菜单移入项目：只改归属，不提示共享文件', async () => {
     const store = useProjectsStore()
     const { wrapper } = await mountAt('/chat?sidebar=1')
-    await wrapper.get('[data-testid="session-daily-document"] [aria-label="更多操作"]').trigger('click')
-    await menuItem(wrapper.get('[data-testid="session-daily-document"]'), '移入项目').trigger('click')
-    const dialog = wrapper.get('[role="dialog"][aria-label="设置会话归属"]')
-    expect(dialog.text()).toContain('移入后，这个会话能看到并使用该项目下的共享文件；移出后不再共享。')
-    await dialog.get('select[aria-label="选择归属项目"]').setValue('project-a')
-    await dialog.findAll('button').find(button => button.text() === '确定')!.trigger('click')
+    const looseGroup = wrapper.get('[data-testid="all-sessions-group"]')
+    // 最近默认只展示 5 条，目标任务落在首页之外时先「查看更多」补齐
+    if (looseGroup.find('.group-pagination button').exists()) await looseGroup.get('.group-pagination button').trigger('click')
+    const row = wrapper.get('[data-testid="session-daily-document"]')
+    await row.get('[aria-label="更多操作"]').trigger('click')
+    const menu = wrapper.get('[data-testid="session-row-menu"]')
+    expect(menu.text()).toContain('移动')
+    // Teleport 被 stub 后菜单子树在每次重渲染时重建，因此每步都从 wrapper 重新取节点。
+    await wrapper.get('[data-testid="session-move-entry"]').trigger('click')
+
+    const submenu = wrapper.get('[data-testid="session-move-submenu"]')
+    expect(submenu.find('[data-testid="move-folder-project-a"]').exists()).toBe(true)
+    expect(submenu.find('[data-testid="move-folder-project-b"]').exists()).toBe(true)
+    expect(submenu.text()).not.toContain('共享文件')
+    await wrapper.get('[data-testid="move-folder-project-a"]').trigger('click')
     await flushPromises()
 
     expect(store.projectOfSession('daily-document')?.id).toBe('project-a')
     expect(store.sessionPromptSnapshot('daily-document')).toBeUndefined()
     expect(store.projectSharedFiles('project-a')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="all-sessions-group"]').find('[data-testid="session-daily-document"]').exists()).toBe(false)
+    await openProjectGroup(wrapper)
+    expect(store.projects.find(project => project.id === 'project-a')?.sessionIds).toContain('daily-document')
+  })
+
+  it('点项目行只展开收起：可同时展开多个，不进项目主页', async () => {
+    const { wrapper, router } = await mountAt('/chat?sidebar=1')
+    await openProjectGroup(wrapper)
+    const cardA = wrapper.get('[data-testid="project-project-a"]')
+    const cardB = wrapper.get('[data-testid="project-project-b"]')
+    const toggle = (card: typeof cardA) => card.get('[data-testid="project-card-toggle"]')
+    const rows = (card: typeof cardA) => card.findAll('.project-card__session-row')
+
+    // 项目区展开后项目行仍默认收起，只暴露名称
+    expect(rows(cardA)).toHaveLength(0)
+    expect(toggle(cardA).attributes('aria-expanded')).toBe('false')
+
+    await toggle(cardA).trigger('click')
+    expect(rows(cardA)).toHaveLength(2)
+    expect(toggle(cardA).attributes('aria-expanded')).toBe('true')
+
+    await toggle(cardB).trigger('click')
+    // 空项目展开后显示空态文案，且不影响已展开的项目
+    expect(cardB.get('[data-testid="project-empty-folder"]').text()).toBe('暂无任务')
+    expect(toggle(cardB).attributes('aria-expanded')).toBe('true')
+    await toggle(cardA).trigger('click')
+    expect(rows(cardA)).toHaveLength(0)
+    expect(toggle(cardB).attributes('aria-expanded')).toBe('true')
+
+    // 空项目同样可以收起
+    await toggle(cardB).trigger('click')
+    expect(cardB.find('[data-testid="project-empty-folder"]').exists()).toBe(false)
+    expect(toggle(cardB).attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="project-detail"]').exists()).toBe(false)
+    expect(router.currentRoute.value.query.project).toBeUndefined()
+  })
+
+  it('项目「移动」调整项目区顺序：手动顺序优先，到边界即禁用', async () => {
+    const store = useProjectsStore()
+    store.projects = [
+      { id: 'project-late', name: '早建立·最近活跃', sessionIds: [], createdAt: '2026-01-01 09:00', updatedAt: '2026-11-30 09:00' },
+      { id: 'project-fresh', name: '新建立·久未活跃', sessionIds: [], createdAt: '2026-11-20 09:00', updatedAt: '2026-11-21 09:00' },
+    ]
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+    await openProjectGroup(wrapper)
+    const cardIds = () => wrapper.findAll('[data-testid^="project-project-"]').map(el => el.attributes('data-testid')!.replace('project-', ''))
+    // 未手动排过序时按更新时间倒序
+    expect(store.projectList.map(item => item.id)).toEqual(['project-late', 'project-fresh'])
+    expect(cardIds()).toEqual(['project-late', 'project-fresh'])
+
+    await wrapper.get('[data-testid="project-menu-trigger-project-late"]').trigger('click')
+    await wrapper.get('[data-testid="project-move-entry"]').trigger('click')
+    const submenu = wrapper.get('[data-testid="project-move-submenu"]')
+    // 已在顶部：上移与移至顶部不可用
+    expect(submenu.get('[data-testid="project-move-up"]').attributes('disabled')).toBeDefined()
+    expect(submenu.get('[data-testid="project-move-top"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="project-move-down"]').trigger('click')
+    await flushPromises()
+
+    expect(store.projectList.map(item => item.id)).toEqual(['project-fresh', 'project-late'])
+    expect(cardIds()).toEqual(['project-fresh', 'project-late'])
+    // 移动不算活跃信号：updatedAt 不被刷新
+    expect(store.projects.find(project => project.id === 'project-late')?.updatedAt).toBe('2026-11-30 09:00')
+  })
+
+  it('新建项目：空态提示、创建后自动展开并给出任务空态', async () => {
+    const store = useProjectsStore()
+    store.projects = []
+    const { wrapper, router } = await mountAt('/chat?sidebar=1')
+    await openProjectGroup(wrapper)
+    expect(wrapper.get('[data-testid="project-empty-group"]').text()).toBe('还没有项目，点「新建项目」创建')
+    expect(wrapper.get('[data-testid="new-project-entry"]').attributes('aria-label')).toBe('新建项目')
+
+    await wrapper.get('[data-testid="new-project-entry"]').trigger('click')
+    const createDialog = () => wrapper.get('[role="dialog"][aria-label="新建项目"]')
+    expect(createDialog().get('[data-testid="project-name-count"]').text()).toBe('0 / 20')
+    await createDialog().get('input[aria-label="项目名称"]').setValue('双十一大促')
+    await createDialog().get('[data-testid="project-form-submit"]').trigger('click')
+    await flushPromises()
+
+    const created = store.projects.find(project => project.name === '双十一大促')
+    expect(created).toBeTruthy()
+    expect(router.currentRoute.value.query.project).toBeUndefined()
+    expect(wrapper.find('[data-testid="project-detail"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-empty-folder"]').text()).toBe('暂无任务')
+  })
+
+  it('无项目时「移动」子菜单只留「新建项目」，建好即把该任务移入', async () => {
+    const store = useProjectsStore()
+    store.projects = []
+    const { wrapper } = await mountAt('/chat?sidebar=1')
+    const looseGroup = wrapper.get('[data-testid="all-sessions-group"]')
+    if (looseGroup.find('.group-pagination button').exists()) await looseGroup.get('.group-pagination button').trigger('click')
+    const row = wrapper.get('[data-testid="session-daily-document"]')
+    await row.get('[aria-label="更多操作"]').trigger('click')
+    await wrapper.get('[data-testid="session-move-entry"]').trigger('click')
+
+    const submenu = wrapper.get('[data-testid="session-move-submenu"]')
+    expect(submenu.findAll('[data-testid^="move-folder-"]')).toHaveLength(0)
+    expect(submenu.get('[data-testid="move-create-project"]').text()).toContain('新建项目')
+
+    await wrapper.get('[data-testid="move-create-project"]').trigger('click')
+    await flushPromises()
+    const createDialog = () => wrapper.get('[role="dialog"][aria-label="新建项目"]')
+    expect(createDialog().text()).toContain('创建后会把所选任务移入该项目。')
+    await createDialog().get('input[aria-label="项目名称"]').setValue('会议纪要归档')
+    await createDialog().get('[data-testid="project-form-submit"]').trigger('click')
+    await flushPromises()
+
+    const created = store.projects.find(project => project.name === '会议纪要归档')
+    expect(created?.sessionIds).toEqual(['daily-document'])
+    expect(store.projectOfSession('daily-document')?.id).toBe(created?.id)
+  })
+
+  it('项目行「＋」常显，点击即在该项目内新建任务', async () => {
+    const store = useProjectsStore()
+    const { wrapper, router } = await mountAt('/chat?sidebar=1')
+    await openProjectGroup(wrapper)
+
+    const add = wrapper.get('[data-testid="project-new-session-project-a"]')
+    expect(add.attributes('aria-label')).toBe('在「经营分析」中新建任务')
+    await add.trigger('click')
+    await flushPromises()
+
+    const sessionId = router.currentRoute.value.params.sessionId as string
+    expect(sessionId).toMatch(/^project-chat-/)
+    expect(store.projects.find(project => project.id === 'project-a')?.sessionIds).toContain(sessionId)
   })
 
   it('会话级请求装配只对项目内新建会话追加项目提示词，不写回全局配置', async () => {

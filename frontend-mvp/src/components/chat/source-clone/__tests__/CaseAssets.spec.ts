@@ -4,7 +4,14 @@ import CaseCard from '../CaseCard.vue'
 import CaseTemplateDialogs from '../CaseTemplateDialogs.vue'
 import type { PrototypeCase } from '@/utils/casePrototypeStore'
 import { prototypeCases } from '@/utils/casePrototypeStore'
-import { readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
+import { formatCaseAssetSize, MAX_CASE_ARTIFACTS, MAX_CASE_ARTIFACT_BYTES, MAX_CASE_IMAGE_BYTES, readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
+
+/** 构造一个仅用于校验超限的文件，避免为测试真实分配几十 MB 内容。 */
+function oversized(name: string, type: string, bytes: number) {
+  const file = new File(['x'], name, { type })
+  Object.defineProperty(file, 'size', { value: bytes + 1 })
+  return file
+}
 
 const item: PrototypeCase = {
   id: 'case-image', agent: '耶虎', tag: '办公', subcategory: '文案创作', title: '周会纪要', value: '10 分钟完成',
@@ -18,19 +25,34 @@ describe('case asset validation', () => {
     await expect(readCaseImage(new File(['<svg/>'], 'cover.svg', { type: 'image/svg+xml' }))).rejects.toThrow('JPG、PNG、WebP 或 GIF')
   })
 
+  it('rejects case images larger than 10MB', async () => {
+    await expect(readCaseImage(oversized('cover.png', 'image/png', MAX_CASE_IMAGE_BYTES))).rejects.toThrow('案例图片不能超过 10MB')
+  })
+
   it('rejects oversized artifact files before reading them', async () => {
-    const file = new File([new Uint8Array(1024 * 1024 + 1)], 'large.pdf', { type: 'application/pdf' })
-    await expect(readCaseArtifacts([file])).rejects.toThrow('不能超过 1MB')
+    await expect(readCaseArtifacts([oversized('large.pdf', 'application/pdf', MAX_CASE_ARTIFACT_BYTES)])).rejects.toThrow('产物文件「large.pdf」不能超过 50MB')
+  })
+
+  it('rejects more than ten artifact files for one case', async () => {
+    const files = Array.from({ length: MAX_CASE_ARTIFACTS + 1 }, (_, i) => new File(['x'], `file-${i}.txt`, { type: 'text/plain' }))
+    await expect(readCaseArtifacts(files)).rejects.toThrow('每个案例最多上传 10 个产物文件')
+  })
+
+  it('switches size labels from KB to MB once a file exceeds 1MB', () => {
+    expect(formatCaseAssetSize(43 * 1024)).toBe('43 KB')
+    expect(formatCaseAssetSize(50 * 1024 * 1024)).toBe('50.0 MB')
   })
 })
 
 describe('case image and artifact display', () => {
-  it('gives every seed case a visual report as its first artifact', () => {
-    const seeded = prototypeCases.filter(entry => /^c\d+$/.test(entry.id))
-    expect(seeded).toHaveLength(24)
-    for (const entry of seeded) {
-      expect(entry.artifacts?.[0]?.name).toMatch(/可视化报告\.svg$/)
-      expect(entry.artifacts?.[0]?.dataUrl.startsWith('data:image/svg+xml')).toBe(true)
+  it('loads the real case library with local covers and artifacts', () => {
+    expect(prototypeCases).toHaveLength(46)
+    const withCover = prototypeCases.filter(entry => entry.image)
+    expect(withCover).toHaveLength(43)
+    for (const entry of withCover) {
+      expect(entry.image!.dataUrl).toContain('/cases/')
+      expect(entry.artifacts?.[0]?.name).toMatch(/\.jpg$/)
+      expect(entry.artifacts?.[0]?.dataUrl).toBe(entry.image!.dataUrl)
     }
   })
 
@@ -45,19 +67,59 @@ describe('case image and artifact display', () => {
     expect(wrapper.text()).toContain('文案创作')
     expect(wrapper.get('[data-testid="case-detail-intro"]').text()).toContain('结构化纪要')
     expect(wrapper.get('[data-testid="case-clone-count"]').text()).toBe('128 人做同款')
-    expect(wrapper.text()).toContain('落地人 · 朝暮')
+    expect(wrapper.text()).toContain('落地人')
+    expect(wrapper.get('[data-testid="case-detail-owner"]').text()).toBe('朝暮')
     expect(wrapper.get('[data-testid="case-preview"]').text()).toContain('周会纪要.docx')
     const download = wrapper.get('[data-testid="case-artifact-download"]')
     expect(download.attributes('download')).toBe('周会纪要.docx')
     expect(download.attributes('href')).toBe(item.artifacts![0]!.dataUrl)
   })
 
-  it('falls back to the uploaded poster when the case has no artifacts', () => {
+  it('hides the preview column when the case has no artifacts', () => {
     const posterCase: PrototypeCase = { ...item, artifacts: [] }
     const wrapper = mount(CaseTemplateDialogs, { props: { detail: posterCase, allOpen: false, cases: [posterCase] }, global: { stubs: { Teleport: true } } })
-    expect(wrapper.get('img.case-hero__image').attributes('src')).toBe(item.image!.dataUrl)
-    expect(wrapper.get('[data-testid="case-preview"]').text()).toContain('案例海报')
+    expect(wrapper.find('[data-testid="case-preview"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('案例海报')
     expect(wrapper.find('[data-testid="case-detail-artifacts"]').exists()).toBe(false)
+  })
+
+  it('switches the left preview through artifact tabs', async () => {
+    const multiCase: PrototypeCase = {
+      ...item,
+      artifacts: [
+        { id: 't-1', name: '周报.txt', size: 128, dataUrl: `data:text/plain,${encodeURIComponent('第一份内容')}` },
+        { id: 't-2', name: '纪要.txt', size: 128, dataUrl: `data:text/plain,${encodeURIComponent('第二份内容')}` },
+      ],
+    }
+    const wrapper = mount(CaseTemplateDialogs, { props: { detail: multiCase, allOpen: false, cases: [multiCase] }, global: { stubs: { Teleport: true } } })
+    const tabs = wrapper.findAll('[data-testid="case-preview-tab"]')
+    expect(tabs.map(tab => tab.text())).toEqual(['周报.txt', '纪要.txt'])
+    expect(wrapper.get('[data-testid="case-preview-text"]').text()).toBe('第一份内容')
+    expect(tabs[0]!.classes()).toContain('is-active')
+    await tabs[1]!.trigger('click')
+    expect(wrapper.get('[data-testid="case-preview-text"]').text()).toBe('第二份内容')
+    expect(wrapper.findAll('[data-testid="case-preview-tab"]')[1]!.classes()).toContain('is-active')
+  })
+
+  it('closes preview tabs and falls back to the case cover', async () => {
+    const multiCase: PrototypeCase = {
+      ...item,
+      artifacts: [
+        { id: 't-1', name: '周报.txt', size: 128, dataUrl: `data:text/plain,${encodeURIComponent('第一份内容')}` },
+        { id: 't-2', name: '纪要.txt', size: 128, dataUrl: `data:text/plain,${encodeURIComponent('第二份内容')}` },
+      ],
+    }
+    const wrapper = mount(CaseTemplateDialogs, { props: { detail: multiCase, allOpen: false, cases: [multiCase] }, global: { stubs: { Teleport: true } } })
+    await wrapper.findAll('[data-testid="case-preview-tab-close"]')[0]!.trigger('click')
+    expect(wrapper.findAll('[data-testid="case-preview-tab"]').map(tab => tab.text())).toEqual(['纪要.txt'])
+    expect(wrapper.get('[data-testid="case-preview-text"]').text()).toBe('第二份内容')
+
+    await wrapper.findAll('[data-testid="case-preview-tab-close"]')[0]!.trigger('click')
+    expect(wrapper.find('[data-testid="case-preview-tabs"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="case-preview-cover"] img').attributes('src')).toBe(item.image!.dataUrl)
+
+    await wrapper.findAll('.case-artifact__pick')[0]!.trigger('click')
+    expect(wrapper.findAll('[data-testid="case-preview-tab"]').map(tab => tab.text())).toEqual(['周报.txt'])
   })
 
   it('previews a text artifact in the left panel', () => {
@@ -100,9 +162,14 @@ describe('case image and artifact display', () => {
     expect(report.findAll('table td').map(cell => cell.text())).toEqual(['店铺', '状态', '一店', '正常'])
   })
 
-  it('shows the artifact count on the case card', () => {
+  it('keeps the case card poster-style with tag only, moving value and artifact count to the detail', () => {
     const wrapper = mount(CaseCard, { props: { item }, global: { stubs: { Teleport: true } } })
-    expect(wrapper.get('.case-card__artifact').text()).toContain('1 个产物')
+    expect(wrapper.get('.case-card__badge').text()).toBe(item.tag)
+    expect(wrapper.get('.case-card__title').text()).toBe(item.title)
+    expect(wrapper.find('.case-card__artifact').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(item.value)
+    const dialog = mount(CaseTemplateDialogs, { props: { detail: item, allOpen: false, cases: [item] }, global: { stubs: { Teleport: true } } })
+    expect(dialog.get('[data-testid="case-detail-value"]').text()).toBe(item.value)
   })
 
   it('closes the detail with Escape', () => {

@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
 
     <div class="knowledge-table__body">
       <template v-if="!detail">
-        <div v-if="!visibleItems.length" class="knowledge-table__empty"><img :src="emptyIllustration" alt="" /><strong>{{ filtered ? '没有符合筛选条件的内容' : '暂无知识库' }}</strong></div>
+        <div v-if="!visibleItems.length" class="knowledge-table__empty"><img :src="emptyIllustration" alt="" /><strong>{{ filtered ? '没有符合筛选条件的内容' : '暂无知识库' }}</strong><p>{{ filtered ? '试试调整搜索关键词或重置筛选条件' : '点击「新建知识库」，开始沉淀团队知识' }}</p></div>
         <div
           v-for="item in visibleItems"
           :key="item.id"
@@ -312,6 +312,7 @@ onBeforeUnmount(() => {
         <div v-if="!nodes.length" class="knowledge-table__empty">
           <img :src="emptyIllustration" alt="" />
           <strong>{{ filtered ? '没有符合筛选条件的内容' : '暂无文件' }}</strong>
+          <p>{{ filtered ? '试试调整搜索关键词或重置筛选条件' : '上传文件或从钉钉导入文档，丰富当前目录' }}</p>
         </div>
       </template>
     </div>
@@ -328,8 +329,7 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   overflow: hidden;
   color: #111;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', sans-serif;
+  font-family: var(--figma-font-family);
 }
 
 .knowledge-table__grid {
@@ -576,8 +576,8 @@ onBeforeUnmount(() => {
 }
 
 .knowledge-table__empty img {
-  width: 120px;
-  height: 120px;
+  width: 80px;
+  height: 80px;
   object-fit: contain;
 }
 
@@ -598,18 +598,24 @@ onBeforeUnmount(() => {
 
 /* ─── 多选与批量工具栏 ─── */
 .knowledge-table__batch {
+  position: fixed;
+  z-index: 120;
+  bottom: 28px;
+  left: 50%;
   display: flex;
-  flex: 0 0 auto;
-  min-height: 44px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  min-height: 56px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 8px;
-  padding: 0 12px;
-  border: 1px solid #dbe6ff;
-  border-radius: 10px;
-  background: #f3f7ff;
-  font-size: 13px;
+  gap: 24px;
+  transform: translateX(-50%);
+  padding: 0 16px;
+  border: 1px solid #eaeaea;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .12);
+  font-size: 14px;
 }
 .knowledge-table__batch-count {
   color: #333;
@@ -631,7 +637,7 @@ onBeforeUnmount(() => {
   height: 30px;
   padding: 0 12px;
   border: 1px solid #1677ff;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #1677ff;
   color: #fff;
   font-size: 13px;

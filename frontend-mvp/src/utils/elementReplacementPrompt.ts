@@ -9,7 +9,7 @@ const structureClauses: Record<'surface' | 'spatial' | 'motion', string> = {
 const redundantDefaults = ['保持原视频的动作、镜头和背景', '保持原视频的人物、动作和镜头']
 
 export function composeReplacementPrompt(type: ReplacementType, descriptions: string[], instructions: string, referenceCounts: number[] = [], structure?: 'surface' | 'spatial' | 'motion'): string {
-  const target = type === 'person' ? '人物' : type === 'background' ? '背景' : '产品'
+  const target = type === 'person' ? '人物' : type === 'background' ? '背景' : '商品'
   let referenceIndex = 1
   const requirements = descriptions.map((description, index) => {
     const count = Math.max(1, referenceCounts[index] ?? 1)

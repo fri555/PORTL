@@ -9,7 +9,7 @@ export interface Project {
   updatedAt: string
   /** 项目提示词：仅对项目内新建会话生效，拼接在智能体系统提示词之后。本期不设前端长度上限，只展示字符计数。 */
   systemPrompt?: string
-  /** 一期占位：预留分组内排序位，本期不做拖拽排序。 */
+  /** 手动顺序位：用户移动过项目后写入，项目区按该值升序；未移动过的项目没有该字段。 */
   sortOrder?: number
 }
 
@@ -54,7 +54,7 @@ export interface SessionPromptSnapshot {
 
 const STORAGE_KEY = 'tianma.prototype.projects.v1'
 
-/** R1：项目名称 trim 后非空、不超过 20 字符、同层级不重名。 */
+/** R1：项目文件夹名称 trim 后非空、不超过 20 字符、同层级不重名。 */
 export const PROJECT_NAME_MAX_LENGTH = 20
 export type ProjectNameIssue = 'empty' | 'too_long' | 'duplicate' | 'not_found'
 export interface ProjectNameValidation {
@@ -67,10 +67,10 @@ export interface ProjectCreateResult extends ProjectNameValidation {
 
 /** 错误提示的唯一来源：视图层不再各自拼一套文案。 */
 export const PROJECT_NAME_ISSUE_LABEL: Record<ProjectNameIssue, string> = {
-  empty: '项目名称不能为空',
-  too_long: `项目名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符`,
-  duplicate: '已有同名项目，请换一个名称',
-  not_found: '项目不存在或已被删除，请刷新后重试',
+  empty: '请输入项目名称。',
+  too_long: `项目名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符。`,
+  duplicate: '已有同名项目，请更换名称。',
+  not_found: '项目不存在或已被删除，请刷新后重试。',
 }
 
 /** 按码点计数，避免 emoji 被算成 2 个字符。 */
@@ -90,8 +90,10 @@ export function validateProjectName(rawName: string, siblingNames: string[]): Pr
   return { ok: true }
 }
 
-/** R7：拼接顺序固定＝智能体原系统提示词 → 项目提示词，带清晰分隔、互不覆盖。 */
-export const PROJECT_PROMPT_SECTION_TITLE = '项目补充提示词'
+/** 项目区顺序：用户手动移动过就按手动顺序（sortOrder 升序），否则按更新时间倒序。 */
+export type ProjectMoveDirection = 'up' | 'down' | 'top' | 'bottom'
+
+/** R7：拼接顺序固定＝智能体原系统提示词 → 项目提示词，带清晰分隔、互不覆盖。 */export const PROJECT_PROMPT_SECTION_TITLE = '项目补充提示词'
 export function composeSessionSystemPrompt(agentSystemPrompt: string | undefined, projectSystemPrompt: string | undefined): string {
   const base = (agentSystemPrompt ?? '').trim()
   const project = (projectSystemPrompt ?? '').trim()
@@ -114,6 +116,18 @@ function nextArtifactFileId(existing: readonly ArtifactFile[]): string {
     artifactFileIdSequence += 1
     id = `file-${Date.now().toString(36)}-${artifactFileIdSequence.toString(36)}`
   } while (existing.some(file => file.id === id))
+  return id
+}
+
+let projectIdSequence = 0
+
+/** 与 nextArtifactFileId 同理：连续快速新建会落进同一毫秒，纯时间基 id 会撞车。 */
+function nextProjectId(existing: readonly Project[]): string {
+  let id: string
+  do {
+    projectIdSequence += 1
+    id = `project-${Date.now().toString(36)}-${projectIdSequence.toString(36)}`
+  } while (existing.some(project => project.id === id))
   return id
 }
 
@@ -235,7 +249,33 @@ function createProjectsStore() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ projects: projects.value, files: files.value, promptSnapshots: promptSnapshots.value })) } catch { /* 原型内存态 */ }
   }, { deep: true })
 
-  const projectList = computed(() => [...projects.value].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
+  const projectList = computed(() => {
+    const manual = projects.value.some(project => typeof project.sortOrder === 'number')
+    if (manual) {
+      return [...projects.value].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || b.id.localeCompare(a.id))
+    }
+    return [...projects.value].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+  })
+
+  /**
+   * 手动移动项目：先把当前展示顺序固化成 sortOrder，再把目标项目挪到新位置。
+   * 移动不算项目活跃信号，不刷新 updatedAt；一旦手动排过序，项目区就以手动顺序为准。
+   */
+  function moveProject(id: string, direction: ProjectMoveDirection) {
+    const ordered = projectList.value
+      .map(project => projects.value.find(item => item.id === project.id))
+      .filter((item): item is Project => !!item)
+    const index = ordered.findIndex(project => project.id === id)
+    if (index < 0) return
+    const [moved] = ordered.splice(index, 1)
+    if (!moved) return
+    const target = direction === 'up' ? Math.max(0, index - 1)
+      : direction === 'down' ? Math.min(ordered.length, index + 1)
+      : direction === 'top' ? 0
+      : ordered.length
+    ordered.splice(target, 0, moved)
+    ordered.forEach((project, position) => { project.sortOrder = position })
+  }
 
   function projectOfSession(sessionId: string): Project | undefined {
     return projects.value.find(project => project.sessionIds.includes(sessionId))
@@ -269,7 +309,7 @@ function createProjectsStore() {
     const check = validateName(name)
     if (!check.ok) return check
     const project: Project = {
-      id: 'project-' + Date.now().toString(36),
+      id: nextProjectId(projects.value),
       name: name.trim(),
       sessionIds: [],
       createdAt: nowText(),
@@ -304,7 +344,7 @@ function createProjectsStore() {
 
   /**
    * R4：删除项目 = 项目分组、项目提示词（含已固化的会话提示词快照）与资源池文件一并清除；
-   * 项目内会话保留，归属随项目分组消失而清空，即变为未分组会话。不设回收站。
+   * 项目内会话保留，归属随项目分组消失而清空，即移回侧栏「最近会话」。不设回收站、不提供撤销。
    */
   function removeProject(id: string) {
     projects.value = projects.value.filter(item => item.id !== id)
@@ -376,7 +416,7 @@ function createProjectsStore() {
   return {
     projects, files, activeProjectId, projectList, promptSnapshots,
     projectOfSession, sessionFiles, projectSharedFiles, artifactsForSession,
-    validateName, createProject, renameProject, removeProject, setProjectSystemPrompt,
+    validateName, createProject, renameProject, removeProject, setProjectSystemPrompt, moveProject,
     addSessionToProject, removeSessionFromProject, addFileToProject, removeProjectFile,
     putSessionPromptSnapshot, sessionPromptSnapshot, defaultSessionArtifacts,
   }

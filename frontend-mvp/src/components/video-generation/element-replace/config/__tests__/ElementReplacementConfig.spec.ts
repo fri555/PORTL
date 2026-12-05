@@ -3,11 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ElementReplacementInput } from '@/types/element-replacement'
 import { listReplacementMedia } from '@/composables/useElementReplacement'
 import ElementReplacementConfig from '../ElementReplacementConfig.vue'
+import { buildReplacementTemplate } from '@/utils/elementReplacementTemplate'
 import { releaseLocalVideo } from '@/components/video-generation/storyboard/local-preview'
 
 const wrappers: VueWrapper[] = []
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB'
-function input(): ElementReplacementInput {
+const personPrompt = (source: string) => buildReplacementTemplate('person', source, '', '@图片1')
+function input(): Record<string, any> {
   return {
     replacementType: 'person',
     sourceVideo: { id: 'source', kind: 'video', source: 'url', name: 'runway.mp4', url: 'https://example.com/runway.mp4' },
@@ -139,10 +141,10 @@ describe('元素替换配置', () => {
     expect(wrapper.get('[data-testid="remove-group"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-testid="add-group"]').trigger('click')
     await wrapper.get('[data-testid="add-group"]').trigger('click')
-    await wrapper.get('[aria-label="替换 3 原元素说明"]').setValue('第三组描述')
+    await wrapper.get('[aria-label="替换 3 提示词"]').setValue('第三组描述')
     await wrapper.findAll('[data-testid="remove-group"]')[1]!.trigger('click')
     expect(wrapper.findAll('[data-testid="group-title"]').map((node) => node.text())).toEqual(['替换 1', '替换 2'])
-    expect(wrapper.get('[aria-label="替换 2 原元素说明"]').element).toHaveProperty('value', '第三组描述')
+    expect(wrapper.get('[aria-label="替换 2 提示词"]').element).toHaveProperty('value', '第三组描述')
     await wrapper.findAll('[data-testid="remove-group"]')[0]!.trigger('click')
     expect(wrapper.findAll('[data-testid="replacement-group"]')).toHaveLength(1)
     expect(wrapper.get('[data-testid="remove-group"]').attributes('disabled')).toBeDefined()
@@ -201,7 +203,7 @@ describe('元素替换配置', () => {
     await wrapper.findAll('[data-testid="material-choice"]')[0]!.trigger('click')
     await wrapper.get('[data-testid="confirm-material"]').trigger('click')
     expect(wrapper.get('[data-testid="reference-preview"]').attributes('src')).toBeTruthy()
-    await wrapper.get('[aria-label="替换 1 原元素说明"]').setValue('左侧原模特')
+    await wrapper.get('[aria-label="替换 1 提示词"]').setValue(personPrompt('左侧原模特'))
     await wrapper.get('[data-testid="generate-replacement"]').trigger('click')
     const payload = wrapper.emitted('submit')?.[0]?.[0] as ElementReplacementInput
     expect(payload.sourceVideo?.source).toMatch(/material|demo/)
@@ -215,11 +217,12 @@ describe('元素替换配置', () => {
     await wrapper.get('[aria-label="画面比例"]').setValue('9:16')
     await wrapper.get('[aria-label="生成同步音频"]').setValue('true')
     await wrapper.get('[data-type="product"]').trigger('click')
-    expect(wrapper.get('[aria-label="替换 1 原元素说明"]').element).toHaveProperty('value', '左侧黑衣模特')
+    expect(wrapper.get('[aria-label="替换 1 提示词"]').element).toHaveProperty('value', buildReplacementTemplate('product', '左侧黑衣模特', '', '@图片1'))
     expect(wrapper.get('[aria-label="输出分辨率"]').element).toHaveProperty('value', '480p')
     expect(wrapper.get('[aria-label="视频模型"]').findAll('option').map(option => option.attributes('value'))).toEqual(['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5'])
     await wrapper.get('[aria-label="视频模型"]').setValue('seedance-2.0-fast')
     expect(wrapper.get('[aria-label="输出分辨率"]').findAll('option').map(option => option.attributes('value'))).toEqual(['480p', '720p'])
+    await wrapper.get('[aria-label="替换 1 提示词"]').setValue(buildReplacementTemplate('product', '左侧黑衣模特', '蓝色玻璃杯', '@图片1'))
     await wrapper.get('[data-testid="generate-replacement"]').trigger('click')
     const payload = wrapper.emitted('submit')?.[0]?.[0] as ElementReplacementInput
     expect(payload.replacementType).toBe('product')
@@ -450,15 +453,17 @@ describe('元素替换配置', () => {
     expect(wrapper.text()).toContain('当前视频暂时无法播放，可更换视频或检查链接')
   })
 
-  it('updates system preservation defaults for background replacement and keeps custom instructions', async () => {
+  it('appends per-group supplement presets and keeps them when the type changes', async () => {
     const wrapper = mountConfig(input())
+    const field = wrapper.get('[aria-label="替换 1 补充要求"]')
+    await field.setValue('保留品牌 Logo，不添加字幕')
+    expect(wrapper.findAll('.supplement-chips button').map((node) => node.text())).toEqual(['保持人物面部特征一致', '保持人物发型与妆容', '保持人物服装与配饰细节'])
+    await wrapper.findAll('.supplement-chips button')[0]!.trigger('click')
+    expect(field.element).toHaveProperty('value', '保留品牌 Logo，不添加字幕；保持人物面部特征一致')
     await wrapper.get('[data-type="background"]').trigger('click')
-    expect(wrapper.get('[aria-label="补充要求"]').element).toHaveProperty('value', '保持原视频的人物、动作和镜头')
-    await wrapper.get('[data-type="person"]').trigger('click')
-    expect(wrapper.get('[aria-label="补充要求"]').element).toHaveProperty('value', '保持原视频的动作、镜头和背景')
-    await wrapper.get('[aria-label="补充要求"]').setValue('保持运动轨迹和画面字幕')
-    await wrapper.get('[data-type="background"]').trigger('click')
-    expect(wrapper.get('[aria-label="补充要求"]').element).toHaveProperty('value', '保持运动轨迹和画面字幕')
+    expect(wrapper.findAll('.supplement-chips button').map((node) => node.text())).toEqual(['保持原视频镜头运动', '保持光影与色调一致', '保持背景元素不变'])
+    expect(wrapper.get('[aria-label="替换 1 补充要求"]').element).toHaveProperty('value', '保留品牌 Logo，不添加字幕；保持人物面部特征一致')
+    expect(wrapper.get('[data-testid="final-prompt-readonly"]').text()).toContain('保持人物面部特征一致')
   })
 
   it('prioritizes the material library and requires explicit media selection', async () => {
@@ -474,47 +479,86 @@ describe('元素替换配置', () => {
     expect(wrapper.find('video').exists()).toBe(false)
   })
 
-  it('shows a read-only full prompt that follows the description and replacement type', async () => {
+  it('keeps the whole prompt editable with highlighted slots and a read-only composed prompt', async () => {
     const wrapper = mountConfig(input())
-    const description = wrapper.get('[aria-label="替换 1 原元素说明"]')
     const prompt = wrapper.get('[data-testid="final-prompt-readonly"]')
-    expect(description.attributes('placeholder')).toContain('描述原视频中需要替换的人物')
-    expect(prompt.text()).toContain('将@视频1中的左侧黑衣模特完整替换为@图片1中的人物')
+    const editor = wrapper.get('[aria-label="替换 1 提示词"]')
+    expect(editor.element).toHaveProperty('value', buildReplacementTemplate('person', '左侧黑衣模特', '', '@图片1'))
+    expect(wrapper.findAll('.prompt-editor__mirror mark').map((node) => node.text())).toEqual(['左侧黑衣模特'])
+    expect(prompt.text()).toContain('将@视频1 中 左侧黑衣模特 的人物替换为 @图片1 中的人物')
     expect(prompt.text()).toContain('保持原视频时长和时间线')
-    await description.setValue('左侧黑衣模特')
-    await wrapper.get('[aria-label="补充要求"]').setValue('保留品牌 Logo')
-    expect(wrapper.get('[aria-label="替换 1 原元素说明"]').attributes('placeholder')).toBe(description.attributes('placeholder'))
-    expect(wrapper.get('[data-testid="final-prompt-readonly"]').text()).toContain('保留品牌 Logo')
+    await editor.setValue(personPrompt('右侧白衣模特'))
+    expect(wrapper.findAll('.prompt-editor__mirror mark').map((node) => node.text())).toEqual(['右侧白衣模特'])
+    expect(prompt.text()).toContain('右侧白衣模特')
     await wrapper.get('[data-type="background"]').trigger('click')
-    expect(wrapper.get('[aria-label="替换 1 原元素说明"]').attributes('placeholder')).toContain('描述原视频中需要替换的背景')
-    expect(wrapper.get('[data-testid="final-prompt-readonly"]').text()).toContain('中的背景')
+    expect(wrapper.get('[aria-label="替换 1 提示词"]').element).toHaveProperty('value', buildReplacementTemplate('background', '右侧白衣模特', '', '@图片1'))
+    expect(wrapper.findAll('.prompt-editor__mirror mark').map((node) => node.text())).toEqual(['右侧白衣模特', '洒满金光的舞蹈室'])
+    expect(prompt.text()).toContain('的背景替换为')
     expect(wrapper.findAll('[data-testid="replacement-group"]')).toHaveLength(1)
     await wrapper.get('[data-testid="add-group"]').trigger('click')
     expect(wrapper.findAll('[data-testid="replacement-group"]')).toHaveLength(2)
   })
 
-  it('appends the selected person and scene instruction presets without dropping custom text', async () => {
+  it('puts reference images above a multi-line prompt and renders inline reference chips', async () => {
     const wrapper = mountConfig(input())
-    const field = wrapper.get('[aria-label="补充要求"]')
-    await field.setValue('保留品牌 Logo，不添加字幕')
-    const personPreset = wrapper.get('[aria-label="人物推荐指令"]')
-    const scenePreset = wrapper.get('[aria-label="画面推荐指令"]')
-    expect((personPreset.element as HTMLSelectElement).value).toBe('')
-    await personPreset.setValue('保持人物面部特征一致')
-    expect(field.element).toHaveProperty('value', '保留品牌 Logo，不添加字幕；保持人物面部特征一致')
-    expect((personPreset.element as HTMLSelectElement).value).toBe('')
-    await scenePreset.setValue('保持原视频镜头运动')
-    expect(field.element).toHaveProperty('value', '保留品牌 Logo，不添加字幕；保持人物面部特征一致；保持原视频镜头运动')
-    expect(wrapper.find('[data-testid="final-prompt-preview"]').exists()).toBe(false)
+    const group = wrapper.get('[data-testid="replacement-group"]')
+    const refs = group.get('.group-refs').element
+    const editor = group.get('[data-testid="prompt-editor"]').element
+    expect(refs.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect((group.get('[aria-label="替换 1 提示词"]').element as HTMLTextAreaElement).value.split('\n')).toHaveLength(3)
+    const token = group.get('.ref-token')
+    expect(token.text()).toBe('@图片1')
+    expect(token.get('img').attributes('src')).toBe(image)
+    await group.get('[aria-label="替换 1 提示词"]').trigger('focus')
+    expect(group.find('.ref-token').exists()).toBe(false)
+    await group.get('[aria-label="替换 1 提示词"]').trigger('blur')
+    expect(group.find('.ref-token').exists()).toBe(true)
   })
 
-  it('updates the system preservation default for scene replacement without changing custom text', async () => {
+  it('opens the benchmark cases in a right-side drawer', async () => {
+    const wrapper = mountConfig()
+    await wrapper.get('[data-testid="element-replace-cases"]').trigger('click')
+    const drawer = wrapper.get('.cases-drawer')
+    expect(drawer.attributes('aria-label')).toBe('标杆案例')
+    expect(drawer.findAll('.cases-drawer__item')).toHaveLength(3)
+    await wrapper.get('[aria-label="关闭标杆案例"]').trigger('click')
+    expect(wrapper.find('.cases-drawer').exists()).toBe(false)
+  })
+
+  it('opens the right-column media manager and deletes a reference', async () => {
     const wrapper = mountConfig(input())
-    await wrapper.get('[aria-label="补充要求"]').setValue('保持原视频的动作、镜头和背景； 保留品牌 Logo ')
-    await wrapper.get('[data-type="background"]').trigger('click')
-    expect(wrapper.get('[aria-label="补充要求"]').element).toHaveProperty('value', '保持原视频的人物、动作和镜头； 保留品牌 Logo ')
-    expect(wrapper.get('[aria-label="人物推荐指令"]').findAll('option')).toHaveLength(4)
-    expect(wrapper.get('[aria-label="画面推荐指令"]').findAll('option')).toHaveLength(4)
+    expect(wrapper.get('[data-testid="open-media-manager"]').text()).toContain('素材管理')
+    expect(wrapper.get('[data-testid="open-media-manager"]').text()).toContain('1')
+    await wrapper.get('[data-testid="open-media-manager"]').trigger('click')
+    const manager = wrapper.get('.media-manager')
+    expect(manager.text()).toContain('reference.png')
+    expect(manager.text()).toContain('替换 1 · @图片1')
+    await manager.get('[aria-label="删除素材 reference.png"]').trigger('click')
+    expect(wrapper.find('.media-manager__list').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="open-media-manager"]').text()).toContain('0')
+  })
+
+  it('appends a supplement chip into the read-only prompt and dedupes repeated clicks', async () => {
+    const wrapper = mountConfig(input())
+    const chip = wrapper.findAll('.supplement-chips button')[1]!
+    await chip.trigger('click')
+    await chip.trigger('click')
+    expect(wrapper.get('[aria-label="替换 1 补充要求"]').element).toHaveProperty('value', '保持人物发型与妆容')
+    expect(wrapper.get('[data-testid="final-prompt-readonly"]').text()).toContain('保持人物发型与妆容')
+    await wrapper.get('[aria-label="替换 1 补充要求"]').setValue('保持人物发型与妆容；保留字幕')
+    expect(wrapper.get('[data-testid="final-prompt-readonly"]').text()).toContain('保留字幕')
+  })
+
+  it('keeps supplements independent per group', async () => {
+    const wrapper = mountConfig(input())
+    await wrapper.get('[data-testid="add-group"]').trigger('click')
+    await wrapper.get('[aria-label="替换 1 补充要求"]').setValue('保留品牌 Logo')
+    await wrapper.get('[aria-label="替换 2 补充要求"]').setValue('不添加字幕')
+    expect(wrapper.get('[aria-label="替换 1 补充要求"]').element).toHaveProperty('value', '保留品牌 Logo')
+    expect(wrapper.get('[aria-label="替换 2 补充要求"]').element).toHaveProperty('value', '不添加字幕')
+    const prompt = wrapper.get('[data-testid="final-prompt-readonly"]').text()
+    expect(prompt).toContain('保留品牌 Logo')
+    expect(prompt).toContain('不添加字幕')
   })
 
   it('does not submit again while uploading or submitting and shows the current stage', async () => {

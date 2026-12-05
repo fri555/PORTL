@@ -232,7 +232,7 @@ describe('element replacement result', () => {
     expect(details.get('[data-testid="replacement-detail-final-prompt"]').text()).toContain('完整提示词')
     const finalPromptText = details.get('[data-testid="replacement-detail-final-prompt"]').text()
     expect(finalPromptText).toContain('将@视频1中的左侧穿黑色外套的模特完整替换为@图片1中的人物')
-    expect(finalPromptText).toContain('保持原视频动作、镜头和背景')
+    expect(finalPromptText).toContain('保持原视频的动作、表情、镜头和背景不变')
     expect(finalPromptText).toContain('保持原视频时长和时间线')
     const config = details.get('[data-testid="replacement-detail-config"]')
     expect(config.get('[data-testid="replacement-detail-row"]').text()).toContain('替换类型')

@@ -355,6 +355,8 @@ watch(canManageKnowledgeAccess, allowed => {
 const selected = ref<SourceKnowledgeBase | null>(null)
 const nodePath = ref<SourceKnowledgeNode[]>([])
 const previewNode = ref<SourceKnowledgeNode | null>(null)
+const previewMode = ref<'pdf' | 'markdown'>('markdown')
+watch(previewNode, node => { previewMode.value = node?.content !== undefined ? 'markdown' : 'pdf' })
 const dialog = ref<KnowledgeDialogKind>(null)
 const dialogTarget = ref<SourceKnowledgeBase | SourceKnowledgeNode | null>(null)
 const currentResourceRole = computed(() => {
@@ -1255,10 +1257,15 @@ defineExpose({ importTasks })
           <button v-if="previewNode.content !== undefined && canResourceAction('edit-document', previewNode)" type="button" class="preview-edit" aria-label="编辑文档" @click="openDialog('edit-document', previewNode)">编辑文档</button>
           <KnowledgeDownloadAction v-else-if="previewNode.content === undefined" :role="currentResourceRole" :download-url="previewNode.downloadUrl" :file-name="previewNode.name" />
         </div>
+        <div class="preview-viewer-toolbar" aria-label="预览方式">
+          <button type="button" :class="{ active: previewMode === 'pdf' }" :aria-pressed="previewMode === 'pdf'" @click="previewMode = 'pdf'">PDF</button>
+          <button type="button" :class="{ active: previewMode === 'markdown' }" :aria-pressed="previewMode === 'markdown'" :disabled="previewNode.content === undefined" @click="previewMode = 'markdown'">Markdown</button>
+        </div>
         <div class="preview-paper">
           <small>{{ selected?.name }}</small>
           <h2>{{ previewNode.content !== undefined ? previewNode.name : previewNode.name.replace(/\.[^.]+$/, '') }}</h2>
-          <div v-if="previewNode.content !== undefined" class="document-preview-content" data-testid="knowledge-document-content">{{ previewNode.content }}</div>
+          <div v-if="previewMode === 'pdf'" class="pdf-preview-placeholder" data-testid="knowledge-pdf-preview"><FileText :size="40" /><strong>PDF 文档预览</strong><span>{{ previewNode.name }}</span><small>本地原型展示文档信息，下载请使用上方下载操作</small></div>
+          <div v-else-if="previewNode.content !== undefined" class="document-preview-content" data-testid="knowledge-document-content">{{ previewNode.content }}</div>
           <section>
             <h3>文件信息</h3>
             <dl><dt>创建者</dt><dd>{{ previewNode.owner }}</dd><dt>更新时间</dt><dd>{{ previewNode.updatedAt }}</dd><dt>文件大小</dt><dd>{{ previewNode.size }}</dd></dl>
@@ -1324,7 +1331,7 @@ defineExpose({ importTasks })
 </template>
 
 <style scoped>
-.knowledge-query-bar{display:flex;align-items:center;flex-wrap:nowrap;gap:12px;min-height:56px;padding:12px 0}.knowledge-query-input{display:flex;align-items:center;gap:7px;width:240px;max-width:100%;height:32px;padding:0 12px;box-sizing:border-box;border:1px solid #dfe2e6;border-radius:8px;color:#999;background:#fff;flex-shrink:0}.knowledge-query-input input{width:100%;min-width:0;border:0;outline:0;font:inherit;font-size:13px;color:#111}.knowledge-query-input input::placeholder{color:#999}.knowledge-query-input:focus-within{border-color:#111;outline:none}.knowledge-query-count{margin-left:auto;font-size:12px;color:#666;white-space:nowrap}.knowledge-query-bar>button{border:0;background:transparent;color:#1677ff;font-size:12px;cursor:pointer}.knowledge-query-bar>button:focus-visible{outline:2px solid #85b4f6;outline-offset:2px}
+.knowledge-query-bar{display:flex;align-items:center;flex-wrap:nowrap;gap:12px;min-height:56px;padding:12px 0}.knowledge-query-input{display:flex;align-items:center;gap:7px;width:240px;max-width:100%;height:32px;padding:0 12px;box-sizing:border-box;border:1px solid #eaeaea;border-radius:8px;color:#999;background:#fff;flex-shrink:0}.knowledge-query-input input{width:100%;min-width:0;border:0;outline:0;font:inherit;font-size:13px;color:#111}.knowledge-query-input input::placeholder{color:#999}.knowledge-query-input:focus-within{border-color:#111;outline:none}.knowledge-query-count{margin-left:auto;font-size:12px;color:#666;white-space:nowrap}.knowledge-query-bar>button{border:0;background:transparent;color:#1677ff;font-size:12px;cursor:pointer}.knowledge-query-bar>button:focus-visible{outline:2px solid #85b4f6;outline-offset:2px}
 .knowledge-page {
   position: relative;
   box-sizing: border-box;
@@ -1334,14 +1341,7 @@ defineExpose({ importTasks })
   padding: 0 8px 8px 0;
   background: #f9fafb;
   color: #111;
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  font-family: var(--figma-font-family);
 }
 .knowledge-shell {
   display: grid;
@@ -1438,7 +1438,7 @@ defineExpose({ importTasks })
   white-space: nowrap;
   font-weight: 600;
 }
-.create-menu{position:relative}.create-menu .create-trigger{border-radius:8px;padding:0 16px}.create-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;width:204px;border:1px solid #e2e4e8;border-radius:12px;background:#fff;padding:7px;box-shadow:0 10px 28px rgba(0,0,0,.12)}.create-options button{display:flex;width:100%;min-height:40px;align-items:center;gap:11px;border:0;border-radius:7px;background:#fff;padding:9px 12px;color:#30343a;font-size:13px;text-align:left;cursor:pointer}.create-options button:hover,.create-options button:focus-visible{background:#f5f6f8}.create-options button:disabled{opacity:.45;cursor:not-allowed}.create-options button>svg{color:#707b89}.create-divider{height:1px;margin:5px 5px;background:#eceef1}.dingtalk-menu-icon{display:grid;width:18px;height:18px;flex:none;place-items:center;border-radius:4px;background:#e9f3ff;color:#1677ff;font-size:11px;font-weight:700}
+.create-menu{position:relative}.create-menu .create-trigger{border-radius:8px;padding:0 16px}.create-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;width:204px;border:1px solid #e2e4e8;border-radius:12px;background:#fff;padding:7px;box-shadow:0 10px 28px rgba(0,0,0,.12)}.create-options button{display:flex;width:100%;min-height:40px;align-items:center;gap:11px;border:0;border-radius: 8px;background:#fff;padding:9px 12px;color:#30343a;font-size:13px;text-align:left;cursor:pointer}.create-options button:hover,.create-options button:focus-visible{background:#f5f6f8}.create-options button:disabled{opacity:.45;cursor:not-allowed}.create-options button>svg{color:#707b89}.create-divider{height:1px;margin:5px 5px;background:#eceef1}.dingtalk-menu-icon{display:grid;width:18px;height:18px;flex:none;place-items:center;border-radius:4px;background:#e9f3ff;color:#1677ff;font-size:11px;font-weight:700}
 .source-button {
   display: flex;
   box-sizing: border-box;
@@ -1487,7 +1487,7 @@ defineExpose({ importTasks })
 .source-button.qa {
   min-width: 112px;
 }
-.knowledge-preview{width:376px;min-width:376px;border-left:1px solid #e8e8e8;background:#f6f7f8;box-shadow:-2px 0 10px rgba(0,0,0,.025);overflow:auto}.knowledge-preview>header{display:grid;height:70px;grid-template-columns:32px minmax(0,1fr) 30px;align-items:center;gap:8px;border-bottom:1px solid #eee;background:#fff;padding:0 18px}.knowledge-preview>header>div{min-width:0}.knowledge-preview strong,.knowledge-preview small{display:block}.knowledge-preview>header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.knowledge-preview>header small{margin-top:3px;color:#999;font-size:11px}.knowledge-preview>header button{display:grid;width:30px;height:30px;place-items:center;border:0;border-radius:7px;background:transparent;color:#777}.knowledge-preview>header button:hover{background:#f3f3f3}.preview-file-icon{display:grid;width:30px;height:30px;place-items:center;border-radius:7px;background:#edf4ff;color:#4b82d0}.preview-paper{margin:20px;border-radius:4px;background:#fff;padding:28px 24px;box-shadow:0 3px 18px rgba(0,0,0,.08);color:#303846}.preview-paper>small{color:#8090a0;font-size:10px;letter-spacing:.8px}.preview-paper h2{margin:8px 0 16px;font-size:20px}.preview-paper>p{margin:0;color:#6b7581;font-size:12px;line-height:1.8}.preview-paper section{margin-top:24px;border-top:1px solid #edf0f3;padding-top:18px}.preview-paper h3{margin:0 0 12px;font-size:13px}.preview-paper dl{display:grid;grid-template-columns:70px 1fr;gap:9px;margin:0;font-size:11px}.preview-paper dt{color:#929ba7}.preview-paper dd{margin:0;color:#4d5662}
+.knowledge-preview{width:376px;min-width:376px;border-left:1px solid #e8e8e8;background:#f6f7f8;box-shadow:-2px 0 10px rgba(0,0,0,.025);overflow:auto}.knowledge-preview>header{display:grid;height:64px;grid-template-columns:32px minmax(0,1fr) 30px;align-items:center;gap:8px;border-bottom:1px solid #eee;background:#fff;padding:0 18px}.knowledge-preview>header>div{min-width:0}.knowledge-preview strong,.knowledge-preview small{display:block}.knowledge-preview>header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.knowledge-preview>header small{margin-top:3px;color:#999;font-size:11px}.knowledge-preview>header button{display:grid;width:30px;height:30px;place-items:center;border:0;border-radius: 8px;background:transparent;color:#777}.knowledge-preview>header button:hover{background:#f3f3f3}.preview-file-icon{display:grid;width:30px;height:30px;place-items:center;border-radius: 8px;background:#edf4ff;color:#4b82d0}.preview-paper{margin:20px;border-radius:4px;background:#fff;padding:28px 24px;box-shadow:0 3px 18px rgba(0,0,0,.08);color:#303846}.preview-paper>small{color:#8090a0;font-size:10px;letter-spacing:.8px}.preview-paper h2{margin:8px 0 16px;font-size:20px}.preview-paper>p{margin:0;color:#6b7581;font-size:12px;line-height:1.8}.preview-paper section{margin-top:24px;border-top:1px solid #edf0f3;padding-top:18px}.preview-paper h3{margin:0 0 12px;font-size:13px}.preview-paper dl{display:grid;grid-template-columns:70px 1fr;gap:9px;margin:0;font-size:11px}.preview-paper dt{color:#929ba7}.preview-paper dd{margin:0;color:#4d5662}
 @media (min-width: 721px) and (max-width: 1200px) {
   .toolbar-actions {
     gap: 8px;
@@ -1593,8 +1593,8 @@ defineExpose({ importTasks })
     transition: none;
   }
 }
-.preview-actions{display:flex;justify-content:flex-end;padding:12px 18px 0}.preview-actions:empty{display:none}
-.preview-edit{border:1px solid #e3e5e8;border-radius:7px;background:#fff;padding:6px 10px;color:#444;font:12px/18px inherit;cursor:pointer}.preview-edit:hover{background:#f7f8fa}.document-preview-content{min-height:80px;white-space:pre-wrap;overflow-wrap:anywhere;color:#394250;font-size:13px;line-height:1.85}
+.preview-viewer-toolbar{display:flex;gap:4px;padding:8px 16px;border-bottom:1px solid #eaeaea;background:#fff}.preview-viewer-toolbar button{height:28px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:#777;font-size:14px}.preview-viewer-toolbar button.active{background:#f7f7f9;color:#111;font-weight:500}.preview-viewer-toolbar button:disabled{opacity:.4;cursor:not-allowed}.preview-paper{margin:0;border-radius:0;padding:24px;box-shadow:none;background:#fff}.pdf-preview-placeholder{display:flex;min-height:320px;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#999;text-align:center}.pdf-preview-placeholder strong{color:#111;font-size:16px}.pdf-preview-placeholder span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pdf-preview-placeholder small{font-size:12px}.preview-actions{display:flex;justify-content:flex-end;padding:12px 18px 0}.preview-actions:empty{display:none}
+.preview-edit{border:1px solid #e3e5e8;border-radius: 8px;background:#fff;padding:6px 10px;color:#444;font:12px/18px inherit;cursor:pointer}.preview-edit:hover{background:#f7f8fa}.document-preview-content{min-height:80px;white-space:pre-wrap;overflow-wrap:anywhere;color:#394250;font-size:13px;line-height:1.85}
 
 
 /* ─── PRD M4：批量删除二次确认 ─── */
@@ -1631,7 +1631,7 @@ defineExpose({ importTasks })
   height: 30px;
   place-items: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #777;
   cursor: pointer;
@@ -1654,7 +1654,7 @@ defineExpose({ importTasks })
 }
 .batch-delete-body .batch-delete-note {
   margin-top: 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #fff5f5;
   padding: 9px 12px;
   color: #b42318;
@@ -1669,7 +1669,7 @@ defineExpose({ importTasks })
 .batch-btn {
   height: 34px;
   min-width: 80px;
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 0 16px;
   font-size: 14px;
   cursor: pointer;

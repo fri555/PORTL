@@ -36,7 +36,6 @@ const submitImport = async (wrapper: ReturnType<typeof mount>) => {
 }
 async function choose(wrapper: ReturnType<typeof mount>) {
   await openPicker(wrapper)
-  await wrapper.get('[aria-label="进入知识库"]').trigger('click')
   await wrapper.get('[aria-label="选择集团制度知识库"]').setValue(true)
   await confirmPicker(wrapper)
 }
@@ -57,12 +56,19 @@ describe('DingTalk document import and task editing', () => {
     expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ destinationId: 'kb-public-1', platformUserId: 'u_001', documents: [expect.objectContaining({ id: 'onboarding' })], frequency: '每天', schedule: '00:00' })
   })
 
-  it('shows knowledge base and my documents before the document tree', async () => {
+  it('shows knowledge base and my documents as roots of one tree', async () => {
     const wrapper = open({ ...doc, initialPermissions: { complete: true, grants: [] } })
+    vi.spyOn(prototype, 'personalDingTalkDocuments').mockReturnValue([
+      { ...doc, initialPermissions: { complete: true, grants: [] } },
+      { id: 'mydoc-u001-weekly', name: '项目周会纪要', format: 'DOCX', updatedAt: '2026-10-20 11:00', exportable: true, sourceRole: 'DOWNLOADER' },
+    ] as unknown as prototype.ImportableDocument[])
+    await flushPromises()
     await openPicker(wrapper)
-    expect(wrapper.get('[aria-label="钉钉文档来源"]').text()).toContain('知识库')
-    expect(wrapper.get('[aria-label="钉钉文档来源"]').text()).toContain('我的文档')
-    expect(wrapper.find('[aria-label="钉钉文档目录"]').exists()).toBe(false)
+    expect(wrapper.findAll('[role="treeitem"][aria-level="1"]').map(row => row.text())).toEqual(['我的文档', '知识库'])
+    expect(wrapper.find('[aria-label="进入知识库"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="钉钉文档来源"]').exists()).toBe(false)
+    expect(wrapper.get('[aria-label="钉钉文档目录"]').text()).toContain('集团制度知识库')
+    expect(wrapper.find('[aria-label="全选钉钉文档"]').exists()).toBe(true)
   })
 
   it('prefills and returns a historical task when editing', async () => {
@@ -102,7 +108,6 @@ describe('DingTalk document import and task editing', () => {
     })
     wrappers.push(wrapper)
     await openPicker(wrapper)
-    await wrapper.get('[aria-label="进入知识库"]').trigger('click')
     await wrapper.get('[aria-label="选择集团制度知识库"]').setValue(true)
     await wrapper.get('[aria-label="选择集团制度知识库"]').setValue(true)
     await confirmPicker(wrapper)
@@ -117,7 +122,6 @@ describe('DingTalk document import and task editing', () => {
   it('excludes source documents with preview-only permission', async () => {
     const wrapper = open({ ...doc, sourceRole: 'READER' })
     await openPicker(wrapper)
-    await wrapper.get('[aria-label="进入知识库"]').trigger('click')
     expect(wrapper.find('[aria-label="选择集团制度知识库"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('暂无可导入文档')
   })

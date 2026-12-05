@@ -45,6 +45,8 @@ const projectsStore = useProjectsStore()
 const projectFormOpen = ref(false)
 const projectFormMode = ref<'create' | 'rename'>('create')
 const projectFormId = ref('')
+/** 从任务「移动 › 新建项目」进来时记下任务 id，项目建好后要把它一并移入。 */
+const pendingMoveSessionId = ref('')
 const projectNameDraft = ref('')
 const projectNameTouched = ref(false)
 const projectNameChars = computed(() => projectNameLength(projectNameDraft.value))
@@ -54,15 +56,12 @@ const projectNameIssue = computed<ProjectNameIssue | ''>(() => {
 })
 const projectNameError = computed(() => (projectNameIssue.value ? PROJECT_NAME_ISSUE_LABEL[projectNameIssue.value] : ''))
 const projectFormValid = computed(() => !projectNameIssue.value)
-const assignSessionId = ref('')
-const assignProjectId = ref('')
 const deleteProjectTarget = ref('')
-/** R5 第二行的动态计数：N 或 M 为 0 时该行仍显示。 */
+/** 删除确认弹窗只需会话数量；N 为 0 时该行仍显示。 */
 const deleteProjectStats = computed(() => {
   const project = projectsStore.projects.find(item => item.id === deleteProjectTarget.value)
   return {
     sessions: project?.sessionIds.length ?? 0,
-    files: deleteProjectTarget.value ? projectsStore.projectSharedFiles(deleteProjectTarget.value).length : 0,
   }
 })
 const currentSession = ref<PrototypeChatSession | null>(null)
@@ -136,9 +135,10 @@ function newChat() {
 function openFiles() {
   router.push('/files')
 }
-function openNewProject() {
+function openNewProject(pendingSessionId = '') {
   projectFormMode.value = 'create'
   projectFormId.value = ''
+  pendingMoveSessionId.value = pendingSessionId
   projectNameDraft.value = ''
   projectNameTouched.value = false
   projectFormOpen.value = true
@@ -155,6 +155,7 @@ function openRenameProject(id: string) {
 function closeProjectForm() {
   projectFormOpen.value = false
   projectFormId.value = ''
+  pendingMoveSessionId.value = ''
   projectNameDraft.value = ''
   projectNameTouched.value = false
 }
@@ -170,24 +171,13 @@ function submitProjectForm() {
   const result = projectsStore.createProject(name)
   if (!result.ok || !result.project) return
   const project = result.project
+  const pendingSessionId = pendingMoveSessionId.value
   closeProjectForm()
-  router.push({ path: '/chat', query: { project: project.id } })
-}
-function openProject(id: string) {
-  shareOpen.value = false
-  router.push({ path: '/chat', query: { project: id } })
+  if (pendingSessionId) projectsStore.addSessionToProject(pendingSessionId, project.id)
+  // M3：新建后只在侧栏展开这个项目，不跳转项目主页。
+  sidebar.value?.expandProject(project.id)
 }
 function closeProject() { router.push('/chat') }
-function openAssign(id: string) {
-  assignSessionId.value = id
-  assignProjectId.value = projectsStore.projectOfSession(id)?.id ?? projectsStore.projectList[0]?.id ?? ''
-}
-function applyAssign() {
-  if (!assignSessionId.value) return
-  if (assignProjectId.value) projectsStore.addSessionToProject(assignSessionId.value, assignProjectId.value)
-  else projectsStore.removeSessionFromProject(assignSessionId.value)
-  assignSessionId.value = ''
-}
 /** R7：智能体原系统提示词的实际装配点——会话选了专家时取该专家已发布的 systemPrompt，否则回落到聊天配置里的默认系统提示词。 */
 function resolveAgentSystemPrompt(agentId: string): string {
   const expert = agentId ? getHistoricalExpert(agentId) : null
@@ -323,18 +313,11 @@ onBeforeUnmount(() => {
       @search="searchOpen = true"
       @new-chat="newChat"
       @new-project="openNewProject"
-      @open-project="openProject"
+      @new-session-in-project="newSessionInProject"
       @rename-project="openRenameProject"
       @delete-project="askDeleteProject"
-      @assign-session="openAssign"
       @open-session="openSession"
       @open-files="openFiles"
-      @share-session="
-        (id) => {
-          openSession(id)
-          shareOpen = true
-        }
-      "
       @rename-session="openRename"
       @delete-session="(id) => (deleteSessionId = id)"
     />
@@ -407,26 +390,18 @@ onBeforeUnmount(() => {
             />
           </label>
           <p v-if="projectNameTouched && projectNameError" class="dialog-error" role="alert" data-testid="project-name-error">{{ projectNameError }}</p>
-          <p v-else class="dialog-hint">{{ projectFormMode === 'rename' ? '名称在本人的项目分组内不能重复，最多 20 个字符。' : '一个项目可以放多个对话，这些对话共用同一批资源池文件。' }}</p>
+          <p v-else class="dialog-hint">{{ projectFormMode === 'rename' ? `名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符，不能与已有项目重名。` : pendingMoveSessionId ? '创建后会把所选任务移入该项目。' : '把相关任务归到同一个项目，方便找回和继续。' }}</p>
           <footer>
             <button type="button" @click="closeProjectForm">取消</button>
             <button class="primary" type="button" :disabled="!projectFormValid" data-testid="project-form-submit" @click="submitProjectForm">{{ projectFormMode === 'rename' ? '保存' : '创建' }}</button>
           </footer>
         </section>
       </div>
-      <div v-if="assignSessionId" class="chat-dialog-overlay" @mousedown.self="assignSessionId = ''">
-        <section class="action-dialog" role="dialog" aria-modal="true" aria-label="设置会话归属">
-          <header><strong>移入项目</strong><button type="button" aria-label="关闭" @click="assignSessionId = ''"><X :size="18" /></button></header>
-          <p class="dialog-hint">移入后，这个会话能看到并使用该项目下的共享文件；移出后不再共享。</p>
-          <label class="dialog-field"><span>归属项目</span><select v-model="assignProjectId" aria-label="选择归属项目"><option value="">不归属任何项目（移出）</option><option v-for="item in projectsStore.projectList" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-          <footer><button type="button" @click="assignSessionId = ''">取消</button><button class="primary" type="button" @click="applyAssign">确定</button></footer>
-        </section>
-      </div>
       <div v-if="deleteProjectTarget" class="chat-dialog-overlay" @mousedown.self="deleteProjectTarget = ''">
         <section class="action-dialog" role="alertdialog" aria-modal="true" aria-label="删除项目确认">
           <header><strong>删除项目</strong><button type="button" aria-label="关闭" @click="deleteProjectTarget = ''"><X :size="18" /></button></header>
-          <p class="dialog-danger" data-testid="delete-project-desc">删除后项目分组、项目提示词和项目资源池中的文件将被清除，项目内的对话将保留并变为未分组对话。此操作不可撤销。</p>
-          <p class="dialog-hint" data-testid="delete-project-count">本项目包含 {{ deleteProjectStats.sessions }} 个对话、{{ deleteProjectStats.files }} 个资源池文件</p>
+          <p class="dialog-danger" data-testid="delete-project-desc">删除后该项目将被删除，项目内的任务将保留并移入最近。此操作不可撤销。</p>
+          <p class="dialog-hint" data-testid="delete-project-count">本项目包含 {{ deleteProjectStats.sessions }} 个任务</p>
           <footer><button type="button" @click="deleteProjectTarget = ''">取消</button><button class="danger" type="button" data-testid="delete-project-confirm" @click="confirmDeleteProject">删除项目</button></footer>
         </section>
       </div>
@@ -468,7 +443,7 @@ onBeforeUnmount(() => {
         class="chat-dialog-overlay"
         @mousedown.self="renameSessionId = ''"
       >
-        <section class="action-dialog" role="dialog" aria-modal="true" aria-label="重命名会话">
+        <section class="action-dialog" role="dialog" aria-modal="true" aria-label="重命名任务">
           <header>
             <strong>重命名</strong
             ><button
@@ -480,7 +455,7 @@ onBeforeUnmount(() => {
               <X :size="18" />
             </button>
           </header>
-          <input v-model="renameValue" autofocus aria-label="会话名称" />
+          <input v-model="renameValue" autofocus aria-label="任务名称" />
           <footer>
             <button type="button" @click="renameSessionId = ''">取消</button
             ><button
@@ -499,9 +474,9 @@ onBeforeUnmount(() => {
         class="chat-dialog-overlay"
         @mousedown.self="deleteSessionId = ''"
       >
-        <section class="action-dialog" role="alertdialog" aria-modal="true" aria-label="删除会话">
+        <section class="action-dialog" role="alertdialog" aria-modal="true" aria-label="删除任务">
           <header>
-            <strong>删除会话</strong
+            <strong>删除任务</strong
             ><button
               type="button"
               aria-label="关闭删除确认"
@@ -511,7 +486,7 @@ onBeforeUnmount(() => {
               <X :size="18" />
             </button>
           </header>
-          <p>删除后将无法恢复，确定删除该会话吗？</p>
+          <p>删除后将无法恢复，确定删除该任务吗？</p>
           <footer>
             <button type="button" @click="deleteSessionId = ''">取消</button
             ><button class="danger" type="button" @click="confirmDelete">删除</button>
@@ -606,13 +581,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding-top: 14vh;
   background: rgba(0, 0, 0, 0.28);
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  font-family: var(--figma-font-family);
 }
 .search-dialog,
 .action-dialog {
@@ -645,7 +614,7 @@ onBeforeUnmount(() => {
   height: 30px;
   place-items: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
 }
 .search-dialog p {
@@ -658,7 +627,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 42px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #fff;
   padding: 0 10px;
   text-align: left;
@@ -681,7 +650,7 @@ onBeforeUnmount(() => {
   height: 40px;
   margin-top: 18px;
   border: 1px solid #ddd;
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 0 11px;
 }
 .action-dialog p {
@@ -699,7 +668,7 @@ onBeforeUnmount(() => {
   height: 32px;
   min-width: 68px;
   border: 1px solid #ddd;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #fff;
 }
 .action-dialog footer .primary {

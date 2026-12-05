@@ -31,7 +31,7 @@ async function render(query = '') {
   await settle()
   return wrapper
 }
-async function tab(wrapper: VueWrapper, type: 'PRODUCT' | 'MODEL' | 'SCENE') {
+async function tab(wrapper: VueWrapper, type: 'PRODUCT' | 'MODEL' | 'SCENE' | 'BGM') {
   await wrapper.get(`[data-testid="material-tab-${type}"]`).trigger('click')
   await settle()
 }
@@ -51,6 +51,7 @@ async function triggerIntersection() {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   vi.useFakeTimers()
   vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:local-material') })
@@ -66,7 +67,7 @@ afterEach(() => {
 
 describe('MaterialLibrary', () => {
   it.each([
-    ['', 'PRODUCT'], ['?tab=model', 'MODEL'], ['?tab=scene', 'SCENE'], ['?tab=unknown', 'PRODUCT'],
+    ['', 'PRODUCT'], ['?tab=model', 'MODEL'], ['?tab=scene', 'SCENE'], ['?tab=bgm', 'BGM'], ['?tab=unknown', 'PRODUCT'],
   ])('maps initial route tab %s without changing the URL', async (query, expected) => {
     const wrapper = await render(query)
     expect(wrapper.get(`[data-testid="material-tab-${expected}"]`).attributes('aria-selected')).toBe('true')
@@ -171,6 +172,7 @@ describe('MaterialLibrary', () => {
     expect(docTest('material-detail-attr')?.textContent).toContain('模特类型')
     expect(docTest('material-detail-certify')).not.toBeNull()
     docTest('material-detail-enabled-switch')?.click()
+    await flushPromises()
     docTest('material-detail-certify')?.click()
     await settle()
     expect(docTest('material-detail-certify')?.textContent).toContain('真人校验')
@@ -253,6 +255,54 @@ describe('MaterialLibrary', () => {
     await settle()
     expect(docTest('material-upload-dialog')).toBeNull()
     expect(cards(wrapper)[0]!.text()).toContain('LOCAL001 · 本地新品')
+  })
+
+  it('renders BGM cards, plays audio without opening detail, and exposes an audio detail player', async () => {
+    const wrapper = await render('?tab=bgm')
+    expect(cards(wrapper)).toHaveLength(20)
+    expect(cards(wrapper)[0]!.find('img').exists()).toBe(false)
+    expect(cards(wrapper)[0]!.text()).toContain('BPM')
+    expect(wrapper.get('[data-testid="material-upload-btn"]').text()).toContain('上传 BGM')
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    await wrapper.get('[data-testid^="material-bgm-play-"]').trigger('click')
+    expect(play).toHaveBeenCalledOnce()
+    expect(docTest('material-detail-drawer')).toBeNull()
+    await cards(wrapper)[0]!.trigger('click')
+    await flushPromises()
+    expect(docTest('material-detail-audio')?.querySelector('audio')?.getAttribute('src')).toContain('demo.mp3')
+    expect(docTest('material-detail-attr')?.textContent).toContain('BGM 属性')
+    expect(docTest('material-detail-preview')).toBeNull()
+  })
+
+  it('validates BGM uploads and restores locally uploaded music after remount', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ blob: async () => new File(['audio-data'], 'test.mp3', { type: 'audio/mpeg' }) }))
+    const wrapper = await render('?tab=bgm')
+    await wrapper.get('[data-testid="material-upload-btn"]').trigger('click')
+    docTest('material-upload-submit')?.click()
+    await flushPromises()
+    expect(docTest('material-upload-dialog')?.textContent).toContain('请上传音频')
+    expect(docTest('material-upload-dialog')?.textContent).toContain('请输入音乐名称')
+    const input = document.querySelector<HTMLInputElement>('[data-testid="material-upload-file"]')!
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['bad'], 'bad.txt', { type: 'text/plain' })] })
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(docTest('material-upload-dialog')?.textContent).toContain('音频格式不支持')
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['audio-data'], 'test.mp3', { type: 'audio/mpeg' })] })
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    setNativeValue(document.querySelector<HTMLInputElement>('[data-testid="material-bgm-name"]')!, '本地测试音乐')
+    await flushPromises()
+    docTest('material-upload-submit')?.click()
+    await settle()
+    expect(docTest('material-upload-dialog')).toBeNull()
+    expect(cards(wrapper)[0]!.text()).toContain('本地测试音乐')
+    expect(localStorage.getItem('tianma-material-library-bgm-uploads-v1')).toContain('本地测试音乐')
+    wrapper.unmount()
+    wrappers.splice(0, 1)
+    const restored = await render('?tab=bgm')
+    expect(cards(restored)[0]!.text()).toContain('本地测试音乐')
+    expect(cards(restored)[0]!.find('audio').attributes('src')).toMatch(/^data:audio\/mpeg;base64,/)
   })
 
   it('loads the next page and recovers from a demonstrated load-more error', async () => {

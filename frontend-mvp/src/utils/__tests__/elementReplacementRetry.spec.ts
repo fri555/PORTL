@@ -7,7 +7,7 @@ function input(): ElementReplacementInput {
   return {
     replacementType: 'person',
     sourceVideo: { id: 'source', kind: 'video', source: 'url', name: 'source.mp4', url: 'https://example.com/source.mp4' },
-    groups: [{ id: 'group-1', description: '左侧人物', references: [reference], reference }],
+    groups: [{ id: 'group-1', description: '左侧人物', prompt: '将@视频1 中 左侧人物 的人物替换为 @图片1 中的人物', supplement: '', references: [reference], reference }],
     preservePrompt: '保持原视频的动作、镜头和背景',
     settings: { model: 'seedance-2.0', resolution: '720p', ratio: '16:9', generateAudio: true, duration: 6, watermark: false, returnLastFrame: true, priority: 0, executionExpiresAfter: 172800 },
     audioUrls: [],

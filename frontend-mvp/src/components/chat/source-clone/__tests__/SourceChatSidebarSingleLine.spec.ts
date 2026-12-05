@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Sidebar from '../SourceChatSidebar.vue'
+import sidebarSource from '../SourceChatSidebar.vue?raw'
 
 const wrappers: VueWrapper[] = []
 
@@ -51,26 +52,44 @@ function timeTextOf(wrapper: VueWrapper, sessionId: string) {
   return wrapper.get(`[data-testid="session-${sessionId}"] time`).text()
 }
 
-describe('会话侧栏历史任务单行展示', () => {
-  it('每条会话只展示任务名称与右侧时间，两者同处一行', async () => {
+describe('会话侧栏本期单行展示', () => {
+  it('每条会话保持标题与时间的单行布局，不再恢复头像和模式双行', async () => {
     const wrapper = await renderSidebar()
     const row = wrapper.get('[data-testid="session-daily-today"]')
     const copy = row.get('.source-chat-sidebar__session-copy')
 
     expect(Array.from(copy.element.children).map(child => child.tagName)).toEqual(['STRONG', 'TIME'])
-    expect(getComputedStyle(copy.element).flexDirection).toBe('row')
+    // Vitest 默认不注入 scoped CSS；直接校验组件样式契约，避免 jsdom 样式缺失造成假失败。
+    expect(sidebarSource).toMatch(/\.source-chat-sidebar__session-copy\s*\{[^}]*flex-direction:\s*row/s)
     expect(copy.findAll('time')).toHaveLength(1)
     expect(copy.get('strong').text()).toContain('今天这条会话的标题比较长需要省略')
-    expect(copy.get('strong').text()).not.toContain('日常')
-    expect(row.find('.source-chat-sidebar__expert-avatar').exists()).toBe(false)
+    expect(row.find('.source-chat-sidebar__session-avatar').exists()).toBe(false)
+    expect(row.find('.source-chat-sidebar__session-meta').exists()).toBe(false)
+    // 行高对齐 Figma「对话列表标题状态」36px；Vitest 不注入 scoped CSS，按源码样式契约校验。
+    expect(sidebarSource).toMatch(/\.source-chat-sidebar__session\s*\{[^}]*height:\s*36px/s)
   })
 
-  it('时间文案按基座 PRD 档位展示，并保留模式标签', async () => {
+  it('时间文案按基座 PRD 档位展示', async () => {
     const wrapper = await renderSidebar()
+    await wrapper.get('.group-pagination button').trigger('click')
     expect(timeTextOf(wrapper, 'daily-today')).toBe('2 小时前')
     expect(timeTextOf(wrapper, 'daily-yesterday')).toBe('昨天')
     expect(timeTextOf(wrapper, 'daily-earlier')).toBe('11-20')
     expect(timeTextOf(wrapper, 'daily-past-year')).toBe('2025-12-31')
+  })
+
+  it('每个分组默认展示 5 条，点「查看更多」补齐后可收起', async () => {
+    const wrapper = await renderSidebar()
+    const group = wrapper.get('[data-testid="all-sessions-group"]')
+    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(5)
+    expect(group.get('.group-pagination button').text()).toBe('查看更多（1）')
+
+    await group.get('.group-pagination button').trigger('click')
+    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(6)
+    expect(group.get('.group-pagination button').text()).toBe('收起')
+
+    await group.get('.group-pagination button').trigger('click')
+    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(5)
   })
 
   it('时间文案跟随当前排序字段：按创建时间排序时取 createdAt', async () => {
@@ -84,7 +103,7 @@ describe('会话侧栏历史任务单行展示', () => {
     const wrapper = await renderSidebar()
     expect(timeTextOf(wrapper, 'daily-sorted')).toBe('10 分钟前')
 
-    await wrapper.get('[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('[data-testid="session-filter-trigger-recent"]').trigger('click')
     await wrapper.get('[data-testid="filter-sort-trigger"]').trigger('click')
     await wrapper.get('[data-testid="filter-sort-option-createdAt"]').trigger('click')
     await flushPromises()

@@ -207,7 +207,7 @@ const timePeriods = ['今日', '昨日', '本月', '上月']
 .db-config { display:inline-flex; width:112px; height:32px; flex-shrink:0; align-items:center; justify-content:center; gap:8px; padding:0 12px; border:1px solid #d3d3d3; border-radius:8px; background:#fff; color:#111; font-size:14px; font-weight:400; line-height:22px; white-space:nowrap; cursor:pointer; }
 .db-config:hover { background:#f6f6f6; }
 .db-filters { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px; }
-.db-select { display:inline-flex; width:248px; height:32px; align-items:center; justify-content:space-between; gap:10px; padding:6px 12px; box-sizing:border-box; border:1px solid #dfe2e6; border-radius:8px; background:#fff; color:#111; font-size:14px; line-height:22px; cursor:pointer; }
+.db-select { display:inline-flex; width:248px; height:32px; align-items:center; justify-content:space-between; gap:10px; padding:6px 12px; box-sizing:border-box; border:1px solid #eaeaea; border-radius:8px; background:#fff; color:#111; font-size:14px; line-height:22px; cursor:pointer; }
 .db-select:hover { border-color:#111; }
 .db-date { justify-content:flex-start; gap:8px; }
 .db-date span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

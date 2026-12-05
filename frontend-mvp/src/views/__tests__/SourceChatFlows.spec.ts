@@ -7,6 +7,8 @@ import DateRangeFilter from '@/components/common/DateRangeFilter.vue'
 import { homeDraft } from '@/composables/useHomeDraft'
 import { agents } from '@/mock/agents'
 import { expertAgents } from '@/utils/expertPrototypeStore'
+import { getDailyCases } from '@/utils/casePrototypeStore'
+import { customQuickPromptLimit, defaultDailyQuickPrompts } from '@/utils/dailyQuickPromptStore'
 
 const wrappers: ReturnType<typeof mount>[] = []
 const defaultCaseTemplates = new Map(expertAgents.map(agent => [agent.id, agent.capabilities?.caseTemplateIds]))
@@ -20,26 +22,44 @@ function restoreDefaultCaseTemplates() {
     agent.capabilities = { ...agent.capabilities, caseTemplateIds: [...ids] }
   })
 }
+const seededCustomCount = defaultDailyQuickPrompts.filter(item => item.isCustom).length
 async function openQuickPromptManager(wrapper: ReturnType<typeof mount>) {
   await wrapper.get('button[aria-label="管理快捷提示词"]').trigger('click')
   return wrapper.get('[role="dialog"][aria-label="快捷提示词"]')
 }
+function openQuickPromptForm(wrapper: ReturnType<typeof mount>) {
+  const form = () => wrapper.get('[data-testid="quick-prompt-form"]')
+  return {
+    async fill({ name, group, body }: { name?: string; group?: string; body?: string }) {
+      if (name !== undefined) await form().get('input[aria-label="提示词名称"]').setValue(name)
+      if (group !== undefined) await form().get('select[aria-label="提示词分类"]').setValue(group)
+      if (body !== undefined) await form().get('textarea[aria-label="提示词正文"]').setValue(body)
+    },
+    async save() {
+      await form().get('button[data-testid="quick-prompt-save"]').trigger('click')
+      await flushPromises()
+    },
+  }
+}
 async function addQuickPrompt(
   wrapper: ReturnType<typeof mount>,
-  { name, group = '写作', body }: { name: string; group?: string; body: string },
+  { name, group = '协同办公', body }: { name: string; group?: string; body: string },
 ) {
   const dialog = await openQuickPromptManager(wrapper)
-  await dialog.get('input[aria-label="提示词名称"]').setValue(name)
-  await dialog.get('select[aria-label="提示词分类"]').setValue(group)
-  await dialog.get('textarea[aria-label="提示词正文"]').setValue(body)
-  await dialog.get('button[data-testid="quick-prompt-save"]').trigger('click')
-  await flushPromises()
+  await dialog.get('[data-testid="quick-prompt-create"]').trigger('click')
+  const form = openQuickPromptForm(wrapper)
+  await form.fill({ name, group, body })
+  await form.save()
   // 保存会触发父级重渲染，Teleport stub 下弹窗根节点被重建，需重新查询
   return wrapper.get('[role="dialog"][aria-label="快捷提示词"]')
 }
 async function closeQuickPromptManager(wrapper: ReturnType<typeof mount>) {
   await wrapper.get('[role="dialog"][aria-label="快捷提示词"] header button[aria-label="关闭"]').trigger('click')
 }
+const bubbleNames = (wrapper: ReturnType<typeof mount>) =>
+  wrapper
+    .findAll('[data-testid="quick-prompt-bubble"]')
+    .map((item) => item.get('.source-chat-home__prompt-pill-name').text())
 
 function makeRouter() {
   return createRouter({
@@ -88,7 +108,8 @@ describe('authenticated source chat flows', () => {
 
   it('navigates histories, task files, and new conversation as distinct routes', async () => {
     const { wrapper, router } = await mountAt('/chat')
-    expect(wrapper.text()).toContain('天马智擎助手 通用助手 默认智能体 已启用 20')
+    // 侧栏首页只渲染 5 条，哨兵取置顶且在首页一定可见的历史会话
+    expect(wrapper.text()).toContain('获取下我钉钉上相关信息')
     expect(wrapper.text()).toContain('任务文件')
     await wrapper
       .get('[data-testid="session-daily-auth"] .source-chat-sidebar__session-main')
@@ -111,23 +132,23 @@ describe('authenticated source chat flows', () => {
     const { wrapper } = await mountAt('/chat?sidebar=1')
 
     expect(wrapper.find('select[aria-label="按模式筛选"]').exists()).toBe(false)
-    const trigger = wrapper.get('button[aria-label="筛选会话"]')
+    const trigger = wrapper.get('button[aria-label="筛选任务"]')
     expect(trigger.attributes('aria-pressed')).toBe('false')
 
     await trigger.trigger('click')
-    const filterMenu = wrapper.get('[role="group"][aria-label="会话筛选"]')
-    expect(filterMenu.text()).toContain('会话模式')
+    const filterMenu = wrapper.get('[role="group"][aria-label="任务筛选"]')
+    expect(filterMenu.text()).toContain('任务模式')
     expect(filterMenu.text()).toContain('全部模式')
     // 守门：侧栏筛选浮层内不再出现原生下拉与日期输入
     expect(filterMenu.findAll('select, input[type="date"]')).toHaveLength(0)
 
-    await filterMenu.get('button[aria-label="选择会话模式"]').trigger('click')
-    const modeMenu = wrapper.get('[role="menu"][aria-label="选择会话模式"]')
+    await filterMenu.get('button[aria-label="选择任务模式"]').trigger('click')
+    const modeMenu = wrapper.get('[role="menu"][aria-label="选择任务模式"]')
     await modeMenu.findAll('button').find(button => button.text().includes('智能问数'))!.trigger('click')
 
     expect(wrapper.find('[data-testid="session-query-brand-daily"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="session-daily-auth"]').exists()).toBe(false)
-    expect(wrapper.get('button[aria-label="筛选会话"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('button[aria-label="筛选任务"]').attributes('aria-pressed')).toBe('true')
   })
 
   it('filters sessions by a quick time preset from the sidebar popover', async () => {
@@ -135,7 +156,7 @@ describe('authenticated source chat flows', () => {
     vi.setSystemTime(new Date('2026-11-18T12:00:00+08:00'))
     const { wrapper } = await mountAt('/chat?sidebar=1')
 
-    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="筛选任务"]').trigger('click')
     await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
     const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
     // 守门：时间子容器里只有快捷卡片与日历，没有原生下拉/日期输入
@@ -157,41 +178,41 @@ describe('authenticated source chat flows', () => {
     vi.setSystemTime(new Date('2026-11-18T12:00:00+08:00'))
     const { wrapper } = await mountAt('/chat?sidebar=1')
     const group = wrapper.get('[data-testid="all-sessions-group"]')
-    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(8)
+    expect(group.findAll('.source-chat-sidebar__session')).toHaveLength(5)
 
     // 先展开全部会话，分页停留在第二页（「收起」可见）
     await group.get('.group-pagination button').trigger('click')
-    expect(group.findAll('.source-chat-sidebar__session').length).toBeGreaterThan(8)
+    expect(group.findAll('.source-chat-sidebar__session').length).toBeGreaterThan(5)
     expect(group.get('.group-pagination').text()).toContain('收起')
 
-    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="筛选任务"]').trigger('click')
     await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
     const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
     await timeMenu.get('[data-testid="date-preset"][data-preset="month"]').trigger('click')
 
-    // 切时间范围后分页与切模式一样复位：回到首页 8 条以内，不再残留「收起」
-    expect(group.findAll('.source-chat-sidebar__session').length).toBeLessThanOrEqual(8)
-    expect(group.findAll('.group-pagination button')).toHaveLength(0)
+    // 切时间范围后分页与切模式一样复位：回到首页 5 条以内，不再残留第二页的「收起」
+    expect(group.findAll('.source-chat-sidebar__session').length).toBeLessThanOrEqual(5)
+    expect(group.findAll('.group-pagination button').map(b => b.text()).join('')).not.toContain('收起')
   })
 
   it('closes the sidebar filter popover when the window is resized', async () => {
     const { wrapper } = await mountAt('/chat?sidebar=1')
-    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
-    expect(wrapper.find('[role="group"][aria-label="会话筛选"]').exists()).toBe(true)
+    await wrapper.get('button[aria-label="筛选任务"]').trigger('click')
+    expect(wrapper.find('[role="group"][aria-label="任务筛选"]').exists()).toBe(true)
 
     window.dispatchEvent(new Event('resize'))
     await flushPromises()
-    expect(wrapper.find('[role="group"][aria-label="会话筛选"]').exists()).toBe(false)
+    expect(wrapper.find('[role="group"][aria-label="任务筛选"]').exists()).toBe(false)
   })
 
   it('forwards rename and deletion to confirmations without deleting the session', async () => {
     const { wrapper, router } = await mountAt('/chat/daily-auth?sidebar=1&action=rename&target=daily-auth')
-    expect(wrapper.find('[role="dialog"][aria-label="重命名会话"]').exists()).toBe(true)
+    expect(wrapper.find('[role="dialog"][aria-label="重命名任务"]').exists()).toBe(true)
     await router.push('/chat/daily-auth?sidebar=1&action=delete&target=daily-auth')
     await flushPromises()
-    expect(wrapper.find('[role="alertdialog"][aria-label="删除会话"]').exists()).toBe(true)
+    expect(wrapper.find('[role="alertdialog"][aria-label="删除任务"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="session-daily-auth"]').exists()).toBe(true)
-    const confirmation = wrapper.get('[role="alertdialog"][aria-label="删除会话"]')
+    const confirmation = wrapper.get('[role="alertdialog"][aria-label="删除任务"]')
     await confirmation.findAll('button').find(button => button.text() === '取消')!.trigger('click')
     expect(wrapper.find('[data-testid="session-daily-auth"]').exists()).toBe(true)
     expect(router.currentRoute.value.path).toBe('/chat/daily-auth')
@@ -282,8 +303,8 @@ describe('authenticated source chat flows', () => {
 
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="conversation-task-files"]').element).toBeTruthy()
-    const close = wrapper.get('button[aria-label="关闭产物栏"]')
-    expect(close.attributes('title')).toBe('关闭')
+    const close = wrapper.get('button[data-testid="artifact-collapse"]')
+    expect(close.attributes('aria-label')).toBe('收起产物栏')
 
     await close.trigger('click')
     expect(wrapper.find('[data-testid="conversation-task-files"]').exists()).toBe(false)
@@ -319,12 +340,12 @@ describe('authenticated source chat flows', () => {
     await row.get('button[aria-label="更多操作"]').trigger('click')
     expect(row.get('[role="menu"]').text()).toContain('重命名')
     await row.findAll('[role="menuitem"]').find(item => item.text().includes('重命名'))!.trigger('click')
-    expect(wrapper.get('[role="dialog"][aria-label="重命名会话"]').element).toBeTruthy()
+    expect(wrapper.get('[role="dialog"][aria-label="重命名任务"]').element).toBeTruthy()
     await wrapper.get('button[aria-label="关闭重命名"]').trigger('click')
 
     await row.get('button[aria-label="更多操作"]').trigger('click')
     await row.findAll('[role="menuitem"]').find(item => item.text().includes('删除'))!.trigger('click')
-    expect(wrapper.get('[role="alertdialog"][aria-label="删除会话"]').text()).toContain('无法恢复')
+    expect(wrapper.get('[role="alertdialog"][aria-label="删除任务"]').text()).toContain('无法恢复')
   })
 
   it('searches message content with tab filters, loads older results, and opens the matching message', async () => {
@@ -385,7 +406,7 @@ describe('authenticated source chat flows', () => {
 
   it('opens a search result without highlighting or reordering the left conversation list', async () => {
     const { wrapper, router } = await mountAt('/chat')
-    await wrapper.get('button[aria-label="筛选会话"]').trigger('click')
+    await wrapper.get('button[aria-label="筛选任务"]').trigger('click')
     await wrapper.get('button[aria-label="选择时间范围"]').trigger('click')
     const timeMenu = wrapper.get('[role="group"][aria-label="选择时间范围"]')
     expect(timeMenu.findAll('[data-testid="date-preset"]').map(card => card.text())).toEqual(['全部', '今日', '昨日', '近一周', '近一月'])
@@ -417,8 +438,10 @@ describe('authenticated source chat flows', () => {
       quickStart.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
 
-    const dialog = await addQuickPrompt(wrapper, { name: '晨会速记', group: '写作', body: '整理今天晨会的结论与待办。' })
-    expect(dialog.get('[data-testid="quick-prompt-limit-text"]').text()).toBe('已用 16/20')
+    const dialog = await addQuickPrompt(wrapper, { name: '晨会速记', group: '协同办公', body: '整理今天晨会的结论与待办。' })
+    expect(dialog.get('[data-testid="quick-prompt-limit-text"]').text()).toBe(
+      `自定义 ${seededCustomCount + 1}/${customQuickPromptLimit}`,
+    )
     await closeQuickPromptManager(wrapper)
 
     const created = wrapper
@@ -433,41 +456,52 @@ describe('authenticated source chat flows', () => {
     expect(wrapper.find('[data-testid="conversation-log"]').exists()).toBe(false)
   })
 
-  it('appends newly saved prompts to the end of their category', async () => {
+  it('lists custom quick prompts before the system presets of their category', async () => {
     const { wrapper } = await mountAt('/chat')
     for (const [name, body] of [
       ['第一条', '第一条内容'],
       ['第二条', '第二条内容'],
     ] as const) {
-      await addQuickPrompt(wrapper, { name, group: '流程', body })
+      await addQuickPrompt(wrapper, { name, group: '数据分析', body })
     }
     await closeQuickPromptManager(wrapper)
-    await wrapper.get('[data-testid="quick-start-group"][data-group="流程"]').trigger('click')
-    expect(
-      wrapper.findAll('[data-testid="quick-prompt-bubble"]').map((item) => item.text()),
-    ).toEqual(['发起审批', '第一条', '第二条'])
+    await wrapper.get('[data-testid="quick-start-group"][data-group="数据分析"]').trigger('click')
+    expect(bubbleNames(wrapper)).toEqual([
+      '店铺异常排查',
+      '第一条',
+      '第二条',
+      '查今日销售',
+      '分析动销',
+      '查库存在途',
+      '写个取数脚本',
+      '修一下报错',
+      '写个 SQL 查询',
+    ])
   })
 
   it('edits an existing quick prompt without changing the total count', async () => {
     const { wrapper } = await mountAt('/chat')
-    let dialog = await addQuickPrompt(wrapper, { name: '晨会速记', group: '写作', body: '整理今天晨会的结论与待办。' })
+    let dialog = await addQuickPrompt(wrapper, { name: '晨会速记', group: '内容创作', body: '整理今天晨会的结论与待办。' })
     const row = dialog.findAll('[data-testid="quick-prompt-row"]').find(item => item.text().includes('晨会速记'))!
     await row.get('[data-testid="quick-prompt-edit"]').trigger('click')
-    dialog = wrapper.get('[role="dialog"][aria-label="快捷提示词"]')
-    expect(dialog.text()).toContain('编辑提示词')
-    expect(dialog.findAll('select[aria-label="提示词分类"] option').map(option => option.text())).toEqual(['写作', '数据', '沟通', '检索', '流程', '未分类'])
-    await dialog.get('input[aria-label="提示词名称"]').setValue('晨会行动清单')
-    await dialog.get('select[aria-label="提示词分类"]').setValue('沟通')
-    await dialog.get('textarea[aria-label="提示词正文"]').setValue('整理晨会结论、负责人和截止时间。')
-    await dialog.get('[data-testid="quick-prompt-save"]').trigger('click')
-    await flushPromises()
+    const form = wrapper.get('[data-testid="quick-prompt-form"]')
+    expect(form.text()).toContain('编辑提示词')
+    expect(form.findAll('select[aria-label="提示词分类"] option').map(option => option.text())).toEqual(['协同办公', '数据分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
+    await openQuickPromptForm(wrapper).fill({
+      name: '晨会行动清单',
+      group: '数据分析',
+      body: '整理晨会结论、负责人和截止时间。',
+    })
+    await openQuickPromptForm(wrapper).save()
 
     dialog = wrapper.get('[role="dialog"][aria-label="快捷提示词"]')
-    expect(dialog.get('[data-testid="quick-prompt-limit-text"]').text()).toBe('已用 16/20')
+    expect(dialog.get('[data-testid="quick-prompt-limit-text"]').text()).toBe(
+      `自定义 ${seededCustomCount + 1}/${customQuickPromptLimit}`,
+    )
     expect(dialog.text()).toContain('晨会行动清单')
     expect(dialog.text()).not.toContain('晨会速记')
     await closeQuickPromptManager(wrapper)
-    await wrapper.get('[data-testid="quick-start-group"][data-group="沟通"]').trigger('click')
+    await wrapper.get('[data-testid="quick-start-group"][data-group="数据分析"]').trigger('click')
     const bubble = wrapper.findAll('[data-testid="quick-prompt-bubble"]').find(item => item.text().includes('晨会行动清单'))!
     expect(bubble.attributes('title')).toBe('整理晨会结论、负责人和截止时间。')
   })
@@ -496,34 +530,67 @@ describe('authenticated source chat flows', () => {
       bubbles.element.compareDocumentPosition(cases.element) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(wrapper.findAll('[data-testid="quick-start-group"]').map((item) => item.text())).toEqual([
-      '写作',
-      '数据',
-      '沟通',
-      '检索',
-      '流程',
-      '未分类',
+      '协同办公',
+      '数据分析',
+      '内容创作',
+      'PPT制作',
+      '选品找货',
+      '知识检索',
     ])
-    expect(wrapper.findAll('[data-testid="quick-prompt-bubble"]').map((item) => item.text())).toEqual([
-      '写一份周报',
+    expect(bubbleNames(wrapper)).toEqual([
+      '晨会待办跟进',
       '写会议纪要',
       '写一条通知',
+      '发消息',
+      '建待办',
+      '建日程',
+      '发起审批',
+      '聊天消息总结',
+      '搭个定时任务',
     ])
-    expect(wrapper.findAll('[data-testid="quick-prompt-bubble"]')).toHaveLength(3)
     expect(wrapper.find('[data-testid="home-featured-prompts"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="home-case-card"]')).toHaveLength(6)
-    expect(cases.text()).toContain('大家都在用')
-    expect(cases.text()).toContain('共 6 个')
+    expect(wrapper.findAll('[data-testid="home-case-card"]')).toHaveLength(getDailyCases('协同办公').length)
+    expect(cases.text()).toContain('不知道做什么，试试最佳实践案例')
 
-    await wrapper.get('[data-testid="quick-start-group"][data-group="数据"]').trigger('click')
-    expect(wrapper.findAll('[data-testid="quick-prompt-bubble"]').map((item) => item.text())).toEqual([
+    await wrapper.get('[data-testid="quick-start-group"][data-group="数据分析"]').trigger('click')
+    expect(bubbleNames(wrapper)).toEqual([
+      '店铺异常排查',
       '查今日销售',
       '分析动销',
       '查库存在途',
-      '查商品',
+      '写个取数脚本',
+      '修一下报错',
+      '写个 SQL 查询',
     ])
-    await wrapper.findAll('[data-testid="quick-prompt-bubble"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="quick-prompt-bubble"]').find(item => item.text().includes('查今日销售'))!.trigger('click')
     const value = (wrapper.get('textarea[aria-label="向小马提问"]').element as HTMLTextAreaElement).value
     expect(value).toContain('查询今天的销售数据')
+  })
+
+  it('seeds mock quick prompts for every category', async () => {
+    const { wrapper } = await mountAt('/chat')
+    const groups: Array<[string, string[]]> = [
+      ['内容创作', ['小红书种草文案', '写一份周报', '做张促销海报', '换一版视觉风格', '设计详情页版式', '设计朋友圈九宫格', '生成商品主图']],
+      ['PPT制作', ['制作产品手卡', '制作方案 PPT', '制作品牌介绍', '制作商品画册']],
+      ['选品找货', ['竞品爆款拆解', '查商品', '货盘筛选', '明星同款查找']],
+      ['知识检索', ['查知识库', '网络查询', '商品知识查询']],
+    ]
+    for (const [group, names] of groups) {
+      await wrapper.get(`[data-testid="quick-start-group"][data-group="${group}"]`).trigger('click')
+      expect(bubbleNames(wrapper)).toEqual(names)
+    }
+  })
+
+  it('marks custom quick prompts with the 自定义 tag on the home chips', async () => {
+    const { wrapper } = await mountAt('/chat')
+    const tagged = wrapper
+      .findAll('[data-testid="quick-prompt-bubble"]')
+      .filter((item) => item.find('[data-testid="quick-prompt-custom-tag"]').exists())
+    expect(tagged.map((item) => item.get('.source-chat-home__prompt-pill-name').text())).toEqual(['晨会待办跟进'])
+    expect(tagged[0]!.get('[data-testid="quick-prompt-custom-tag"]').text()).toBe('自定义')
+
+    const dialog = await openQuickPromptManager(wrapper)
+    expect(dialog.findAll('[data-testid="quick-prompt-custom-tag"]')).toHaveLength(seededCustomCount)
   })
 
   it('moves the case row with triangle buttons instead of a visible scrollbar', async () => {
@@ -551,69 +618,94 @@ describe('authenticated source chat flows', () => {
     expect(row.scrollBy).toHaveBeenLastCalledWith({ left: -640, behavior: 'smooth' })
   })
 
-  it('marks prompts without a group with the uncategorized badge', async () => {
-    const { wrapper } = await mountAt('/chat')
-    await wrapper.get('[data-testid="quick-start-group"][data-group="未分类"]').trigger('click')
-    const bubble = wrapper.get('[data-testid="quick-prompt-bubble"]')
-    expect(bubble.text()).toContain('聊天消息总结')
-    expect(bubble.text()).toContain('未分类')
-  })
-
-  it('enforces the 20 item cap when saving quick prompts', async () => {
+  it('enforces the custom quick prompt cap when saving quick prompts', async () => {
     const { wrapper } = await mountAt('/chat')
     const liveDialog = () => wrapper.get('[role="dialog"][aria-label="快捷提示词"]')
+    const form = openQuickPromptForm(wrapper)
     await openQuickPromptManager(wrapper)
-    for (let i = 0; i < 7; i += 1) {
-      const dialog = liveDialog()
-      await dialog.get('input[aria-label="提示词名称"]').setValue(`补充 ${i + 1}`)
-      await dialog.get('textarea[aria-label="提示词正文"]').setValue(`正文 ${i + 1}`)
-      await dialog.get('button[data-testid="quick-prompt-save"]').trigger('click')
-      await flushPromises()
+    for (let i = 0; i < customQuickPromptLimit - seededCustomCount + 2; i += 1) {
+      await liveDialog().get('[data-testid="quick-prompt-create"]').trigger('click')
+      await form.fill({ name: `补充 ${i + 1}`, body: `正文 ${i + 1}` })
+      await form.save()
     }
-    expect(liveDialog().get('[data-testid="quick-prompt-limit-text"]').text()).toBe('已用 20/20')
-    const dialog = liveDialog()
-    await dialog.get('input[aria-label="提示词名称"]').setValue('第二十一条')
-    await dialog.get('textarea[aria-label="提示词正文"]').setValue('超出上限的内容')
-    await dialog.get('button[data-testid="quick-prompt-save"]').trigger('click')
-    await flushPromises()
-    expect(liveDialog().findAll('[data-testid="quick-prompt-row"]')).toHaveLength(20)
-    expect(wrapper.text()).not.toContain('第二十一条')
+    expect(liveDialog().get('[data-testid="quick-prompt-limit-text"]').text()).toBe(
+      `自定义 ${customQuickPromptLimit}/${customQuickPromptLimit}`,
+    )
 
-    const firstRow = liveDialog().findAll('[data-testid="quick-prompt-row"]')[0]
-    await firstRow.get('[data-testid="quick-prompt-edit"]').trigger('click')
-    await liveDialog().get('input[aria-label="提示词名称"]').setValue('上限内编辑')
-    await liveDialog().get('[data-testid="quick-prompt-save"]').trigger('click')
-    await flushPromises()
-    expect(liveDialog().get('[data-testid="quick-prompt-limit-text"]').text()).toBe('已用 20/20')
+    await liveDialog().get('[data-testid="quick-prompt-create"]').trigger('click')
+    await form.fill({ name: '超出上限', body: '超出上限的内容' })
+    await form.save()
+    expect(liveDialog().findAll('[data-testid="quick-prompt-row"]')).toHaveLength(
+      defaultDailyQuickPrompts.length + customQuickPromptLimit - seededCustomCount,
+    )
+    expect(liveDialog().text()).not.toContain('超出上限')
+
+    await liveDialog().findAll('[data-testid="quick-prompt-row"]')[0]!.get('[data-testid="quick-prompt-edit"]').trigger('click')
+    await form.fill({ name: '上限内编辑' })
+    await form.save()
+    expect(liveDialog().get('[data-testid="quick-prompt-limit-text"]').text()).toBe(
+      `自定义 ${customQuickPromptLimit}/${customQuickPromptLimit}`,
+    )
     expect(liveDialog().text()).toContain('上限内编辑')
-    expect(liveDialog().text()).not.toContain('写一份周报')
+    expect(liveDialog().text()).not.toContain('晨会待办跟进')
   })
 
   it('opens a case detail and fills its prompt into the composer', async () => {
     const { wrapper } = await mountAt('/chat')
-    await wrapper.findAll('[data-testid="home-case-card"]')[0].trigger('click')
+    const target = getDailyCases('协同办公').find(item => item.prompt)!
+    await wrapper.findAll('[data-testid="home-case-card"]').find(card => card.text().includes(target.title))!.trigger('click')
     const dialog = wrapper.get('[data-testid="case-detail-dialog"]')
-    expect(dialog.text()).toContain('大促复盘：6 家店铺一晚上出完')
-    expect(dialog.get('[data-testid="case-detail-intro"]').text()).toContain('按店铺输出动销结构')
-    expect(dialog.get('[data-testid="case-clone-count"]').text()).toBe('326 人做同款')
-    expect(dialog.get('[data-testid="case-detail-prompt"]').text()).toContain('6 家店铺本次大促')
+    expect(dialog.text()).toContain(target.title)
+    expect(dialog.get('[data-testid="case-detail-intro"]').text()).toBe(target.intro)
+    expect(dialog.get('[data-testid="case-clone-count"]').text()).toBe(`${target.cloneCount} 人做同款`)
+    expect(dialog.get('[data-testid="case-detail-prompt"]').text()).toContain(target.prompt.slice(0, 12))
+    expect(dialog.text()).not.toContain('个产物')
 
     const textarea = wrapper.get('textarea[aria-label="向小马提问"]')
     await textarea.setValue('我原来的草稿')
     await dialog.get('[data-testid="case-use-button"]').trigger('click')
-    expect((textarea.element as HTMLTextAreaElement).value).toContain('6 家店铺本次大促')
+    expect((textarea.element as HTMLTextAreaElement).value).toContain(target.prompt.slice(0, 12))
     expect(wrapper.find('[data-testid="case-detail-dialog"]').exists()).toBe(false)
+    const attachmentList = wrapper.get('[data-testid="home-attachment-list"]')
+    const images = attachmentList.findAll('[data-testid="home-attachment-image"]')
+    expect(images).toHaveLength(target.artifacts?.length ?? 0)
+    expect(attachmentList.text()).toContain(target.artifacts![0].name)
+    const caseTags = attachmentList.findAll('[data-testid="home-attachment-case-tag"]')
+    expect(caseTags).toHaveLength(target.artifacts?.length ?? 0)
+    expect(caseTags[0]!.text()).toBe('参考产物')
   })
 
-  it('lists all cases and opens one from the all-cases dialog', async () => {
+  it('shows the case approach when a case has no public prompt', async () => {
     const { wrapper } = await mountAt('/chat')
-    await wrapper.get('[data-testid="home-case-all"]').trigger('click')
-    const allDialog = wrapper.get('[data-testid="case-all-dialog"]')
-    const allCards = allDialog.findAll('[data-testid="case-all-card"]')
-    expect(allCards).toHaveLength(24)
-    await allCards[7].trigger('click')
-    expect(wrapper.find('[data-testid="case-all-dialog"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="case-detail-dialog"]').text()).toContain('下播复盘：10 分钟出结论')
+    const target = getDailyCases('协同办公').find(item => !item.prompt)!
+    await wrapper.findAll('[data-testid="home-case-card"]').find(card => card.text().includes(target.title))!.trigger('click')
+    const dialog = wrapper.get('[data-testid="case-detail-dialog"]')
+    expect(dialog.find('[data-testid="case-detail-prompt"]').exists()).toBe(false)
+    expect(dialog.get('[data-testid="case-detail-approach"]').text()).toBe(target.approach)
+    expect(dialog.find('[data-testid="case-use-button"]').exists()).toBe(false)
+    expect(dialog.get('[data-testid="case-copy-approach-button"]').text()).toBe('复制做法')
+  })
+
+  it('switches the daily case row together with the quick-prompt category', async () => {
+    const { wrapper } = await mountAt('/chat')
+    const before = wrapper.findAll('[data-testid="home-case-card"]').map(card => card.text()).join('|')
+    const expected = getDailyCases('数据分析')
+    await wrapper.get('[data-testid="quick-start-group"][data-group="数据分析"]').trigger('click')
+    await flushPromises()
+    const cards = wrapper.findAll('[data-testid="home-case-card"]')
+    expect(cards).toHaveLength(expected.length)
+    expected.forEach((item, index) => expect(cards[index].text()).toContain(item.title))
+    expect(before).not.toContain(expected[0].title)
+  })
+
+  it('renders the whole category without a cap', async () => {
+    const { wrapper } = await mountAt('/chat')
+    const dataCases = getDailyCases('数据分析')
+    expect(dataCases.length).toBeGreaterThan(3)
+    await wrapper.get('[data-testid="quick-start-group"][data-group="数据分析"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="home-case-card"]')).toHaveLength(dataCases.length)
+    expect(getDailyCases('PPT制作').map(item => item.id).sort()).toEqual(['TM-042', 'TM-043', 'TM-045', 'TM-058'])
   })
 
   it('copies the prompt from the case detail', async () => {
@@ -621,10 +713,14 @@ describe('authenticated source chat flows', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     try {
       const { wrapper } = await mountAt('/chat')
-      await wrapper.findAll('[data-testid="home-case-card"]')[0].trigger('click')
+      const target = getDailyCases('协同办公').find(item => item.prompt)!
+      await wrapper.findAll('[data-testid="home-case-card"]').find(card => card.text().includes(target.title))!.trigger('click')
       await wrapper.get('[data-testid="case-copy-button"]').trigger('click')
       await flushPromises()
-      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('6 家店铺本次大促'))
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining(target.prompt.slice(0, 12)))
+      const copyButton = wrapper.get('[data-testid="case-copy-button"]')
+      expect(copyButton.classes()).toContain('is-copied')
+      expect(copyButton.attributes('aria-label')).toBe('提示词已复制')
     } finally {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     }
@@ -674,16 +770,15 @@ describe('authenticated source chat flows', () => {
     await flushPromises()
 
     const block = wrapper.get('[data-testid="home-case-block"]')
-    expect(block.text()).toContain('案例模板')
-    expect(block.text()).toContain('共 4 个')
-    expect(block.findAll('[data-testid="home-case-card"]')).toHaveLength(4)
-    expect(block.text()).toContain('竞品比价：200 款价差一次出表')
-    expect(block.text()).toContain('毛利倒推：跟价底线一次算清')
+    expect(block.text()).toContain('不知道做什么，试试最佳实践案例')
+    expect(block.findAll('[data-testid="home-case-card"]')).toHaveLength(3)
+    expect(block.text()).toContain('品牌系列比价')
+    expect(block.text()).toContain('货号批量比价')
   })
 
   it('shows configured case templates only for the selected expert', async () => {
     const expert = expertAgents.find(agent => agent.id === 'biz-07')!
-    expert.capabilities = { ...expert.capabilities, caseTemplateIds: ['c5', 'c11'] }
+    expert.capabilities = { ...expert.capabilities, caseTemplateIds: ['TM-035', 'TM-029'] }
     const { wrapper } = await mountAt('/chat')
     await wrapper.get('button[data-mode="expert"]').trigger('click')
     expect(wrapper.find('[data-testid="home-case-block"]').exists()).toBe(false)
@@ -691,17 +786,15 @@ describe('authenticated source chat flows', () => {
     await flushPromises()
 
     const block = wrapper.get('[data-testid="home-case-block"]')
-    expect(block.text()).toContain('案例模板')
-    expect(block.text()).toContain('共 2 个')
+    expect(block.text()).toContain('不知道做什么，试试最佳实践案例')
     expect(block.findAll('[data-testid="home-case-card"]')).toHaveLength(2)
-    expect(block.find('[data-testid="home-case-all"]').exists()).toBe(false)
     await block.findAll('[data-testid="home-case-card"]')[0].trigger('click')
-    expect(wrapper.get('[data-testid="case-detail-dialog"]').text()).toContain('竞品比价：200 款价差一次出表')
+    expect(wrapper.get('[data-testid="case-detail-dialog"]').text()).toContain('货号批量比价')
   })
 
   it('isolates newly created quick prompts by mode', async () => {
     const { wrapper } = await mountAt('/chat')
-    await addQuickPrompt(wrapper, { name: '仅日常可见', group: '写作', body: '日常提示语内容' })
+    await addQuickPrompt(wrapper, { name: '仅日常可见', group: '协同办公', body: '日常提示语内容' })
     await closeQuickPromptManager(wrapper)
     expect(wrapper.text()).toContain('仅日常可见')
     await wrapper.get('button[data-mode="expert"]').trigger('click')

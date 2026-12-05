@@ -103,7 +103,7 @@ describe('video prototype complete flow', () => {
   })
   it('keeps unimplemented production menu entries reachable and supports sidebar collapse', async () => {
     const { wrapper, router } = await open('/video-gen/smart-create')
-    expect(wrapper.get('[data-testid="video-placeholder-smart-create"] h1').text()).toBe('智能画布')
+    expect(wrapper.get('[data-testid="coming-soon"]').text()).toBe('该模块正在建设中，敬请期待')
     expect(wrapper.get('[data-testid="video-nav-smart-create"]').classes()).toContain('active')
     await wrapper.get('[aria-label="收起侧边栏"]').trigger('click')
     expect(wrapper.get('.video-layout').classes()).toContain('video-layout--collapsed')

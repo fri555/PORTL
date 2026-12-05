@@ -3,9 +3,9 @@
   display: flex;
   min-height: calc(100vh - 57px);
   gap: 8px;
-  background: #f5f5f6;
+  background: #f9fafb;
   padding: 8px;
-  color: #18181b;
+  color: #111111;
   font-family:
     system-ui,
     -apple-system,
@@ -23,7 +23,7 @@
   box-sizing: border-box;
   flex: 0 0 218px;
   flex-direction: column;
-  border: 1px solid #ececef;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
   background: #fff;
   padding: 20px 14px 16px;
@@ -33,7 +33,7 @@
 }
 .settings-brand span {
   display: block;
-  color: #a1a1aa;
+  color: #999999;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -64,7 +64,7 @@
   margin-left: auto;
 }
 .settings-side nav button.active {
-  background: #18181b;
+  background: #111111;
   color: #fff;
 }
 .settings-user-scope {
@@ -88,7 +88,7 @@
   position: relative;
   min-width: 0;
   flex: 1;
-  border: 1px solid #ececef;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
   background: #fff;
   padding: 24px clamp(22px, 2.5vw, 36px) 70px;
@@ -112,7 +112,7 @@
 }
 .page-head p {
   margin: 5px 0 0;
-  color: #71717a;
+  color: #666666;
   font-size: 12px;
 }
 .page-head .freshness-note {
@@ -142,12 +142,12 @@
   bottom: -1px;
   left: 0;
   height: 2px;
-  background: #18181b;
+  background: #111111;
   content: '';
   opacity: 0;
 }
 .page-tabs button[aria-selected='true'] {
-  color: #18181b;
+  color: #111111;
   font-weight: 600;
 }
 .page-tabs button[aria-selected='true']::after {
@@ -168,31 +168,31 @@
   cursor: pointer;
 }
 .primary-button {
-  border: 1px solid #18181b;
-  background: #18181b;
+  border: 1px solid #111111;
+  background: #111111;
   color: #fff;
 }
 .secondary-button,
 .filter-reset,
 .table-actions button {
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   background: #fff;
-  color: #3f3f46;
+  color: #333333;
 }
 .filter-panel {
   display: grid;
   grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
   gap: 10px;
   margin-top: 18px;
-  border: 1px solid #ececef;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
-  background: #fafafa;
+  background: #f9fafb;
   padding: 12px;
 }
 .filter-panel label > span {
   display: block;
   margin-bottom: 6px;
-  color: #71717a;
+  color: #666666;
   font-size: 11px;
 }
 .filter-panel input,
@@ -200,29 +200,29 @@
   box-sizing: border-box;
   width: 100%;
   height: 34px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 7px;
   background: #fff;
   padding: 0 9px;
-  color: #27272a;
+  color: #111111;
   font: 12px inherit;
   outline: none;
 }
 .filter-panel input:focus,
 .filter-panel select:focus {
-  border-color: #71717a;
+  border-color: #666666;
   box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.07);
 }
 .filter-panel select:invalid,
 .filter-panel select option[disabled] {
-  color: #a1a1aa;
+  color: #999999;
 }
 .search-field > div {
   display: flex;
   height: 34px;
   align-items: center;
   gap: 6px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 7px;
   background: #fff;
   padding: 0 8px;
@@ -236,7 +236,7 @@
   align-self: end;
 }
 .panel {
-  border: 1px solid #e2e3e6;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
   background: #fff;
 }
@@ -276,16 +276,16 @@
 }
 .panel th {
   height: 40px;
-  background: #fafafa;
-  color: #71717a;
+  background: #f9fafb;
+  color: #666666;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
 }
 .panel td {
   height: 56px;
-  border-top: 1px solid #ededee;
-  color: #52525b;
+  border-top: 1px solid #eaeaea;
+  color: #666666;
   white-space: nowrap;
 }
 .panel th,
@@ -295,7 +295,7 @@
 .tree-row:hover td,
 .clickable:hover td,
 .clickable:focus td {
-  background: #fafafa;
+  background: #f9fafb;
 }
 .tree-row--department td {
   background: #fcfcfd;
@@ -318,7 +318,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #52525b;
+  color: #666666;
   cursor: pointer;
 }
 .tree-toggle:hover {
@@ -340,7 +340,7 @@
 }
 .type-chip {
   border-radius: 999px;
-  background: #f1f2f4;
+  background: #f7f7f9;
   padding: 3px 8px;
   color: #666;
   font-size: 10px;
@@ -407,18 +407,18 @@
 }
 .detail-btn {
   padding: 4px 12px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 6px;
   background: #fff;
-  color: #2563eb;
+  color: #0066ff;
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s;
 }
 .detail-btn:hover {
-  background: #2563eb;
+  background: #0066ff;
   color: #fff;
-  border-color: #2563eb;
+  border-color: #0066ff;
 }
 .filter-actions {
   display: flex;
@@ -427,7 +427,7 @@
 }
 .panel code {
   border-radius: 4px;
-  background: #f3f3f4;
+  background: #f7f7f9;
   padding: 3px 6px;
   font:
     10px ui-monospace,
@@ -580,23 +580,23 @@
 }
 .quota-current span {
   font-size: 12px;
-  color: #71717a;
+  color: #666666;
 }
 .quota-current strong {
   font-size: 18px;
-  color: #18181b;
+  color: #111111;
 }
 .quota-current small {
   font-size: 11px;
-  color: #a1a1aa;
+  color: #999999;
 }
 .quota-hint {
   font-size: 11px;
-  color: #71717a;
+  color: #666666;
   line-height: 1.5;
   margin: 0;
   padding: 8px 10px;
-  background: #fafafa;
+  background: #f9fafb;
   border-radius: 6px;
   border: 1px solid #eee;
 }
@@ -610,11 +610,11 @@
   display: inline-flex;
   align-items: center;
   cursor: help;
-  color: #a1a1aa;
+  color: #999999;
   transition: color 0.15s;
 }
 .help-tip:hover {
-  color: #52525b;
+  color: #666666;
 }
 dt {
   display: inline-flex;
@@ -664,7 +664,7 @@ dt {
   border: 1px solid #ddd;
   border-radius: 8px;
   background: #fff;
-  color: #3f3f46;
+  color: #333333;
   font: 13px inherit;
 }
 .selected-member-row {
@@ -678,9 +678,9 @@ dt {
   align-items: center;
   gap: 5px;
   border-radius: 999px;
-  background: #f1f2f4;
+  background: #f7f7f9;
   padding: 6px 10px;
-  color: #52525b;
+  color: #666666;
   font-size: 11px;
 }
 .selected-member-row button,
@@ -692,7 +692,7 @@ dt {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: #71717a;
+  color: #666666;
 }
 .quota-manager-list {
   overflow: hidden;
@@ -721,7 +721,7 @@ dt {
 .quota-manager-list article > button {
   border: 0;
   background: transparent;
-  color: #2563eb;
+  color: #0066ff;
   font: 12px inherit;
 }
 .manager-avatar {
@@ -730,13 +730,13 @@ dt {
   height: 36px;
   place-items: center;
   border-radius: 9px;
-  background: #18181b;
+  background: #111111;
   color: #fff;
   font-size: 12px;
 }
 .quota-manager-dialog .primary-button:disabled {
-  border-color: #d4d4d8;
-  background: #d4d4d8;
+  border-color: #eaeaea;
+  background: #eaeaea;
   cursor: not-allowed;
 }
 .quota-scope-layer {
@@ -797,7 +797,7 @@ dt {
   height: 36px;
   align-items: center;
   gap: 8px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 8px;
   padding: 0 10px;
   color: #8b8d94;
@@ -820,12 +820,12 @@ dt {
   border-radius: 7px;
   background: transparent;
   padding: 0 12px;
-  color: #71717a;
+  color: #666666;
   font: 12px inherit;
 }
 .quota-scope-tabs button.active {
-  background: #f1f2f4;
-  color: #18181b;
+  background: #f7f7f9;
+  color: #111111;
   font-weight: 600;
 }
 .quota-scope-options {
@@ -842,7 +842,7 @@ dt {
   border-radius: 7px;
   background: transparent;
   padding: 7px 10px 7px 14px;
-  color: #3f3f46;
+  color: #333333;
   font: 12px inherit;
   text-align: left;
 }
@@ -851,10 +851,10 @@ dt {
   background: #f5f6f8;
 }
 .quota-scope-options > button svg {
-  color: #d4d4d8;
+  color: #eaeaea;
 }
 .quota-scope-options > button.selected svg {
-  color: #18181b;
+  color: #111111;
 }
 .quota-scope-selected {
   padding: 18px;
@@ -873,9 +873,9 @@ dt {
   align-items: center;
   gap: 4px;
   border-radius: 999px;
-  background: #f1f2f4;
+  background: #f7f7f9;
   padding: 6px 8px 6px 10px;
-  color: #52525b;
+  color: #666666;
   font-size: 11px;
 }
 .quota-dialog footer > button:not(.primary-button) {
@@ -899,14 +899,14 @@ dt {
   border: 1px solid #ddd;
   border-radius: 7px;
   background: #fff;
-  color: #52525b;
+  color: #666666;
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s;
 }
 .settings-btn:hover {
-  border-color: #a1a1aa;
-  color: #18181b;
+  border-color: #999999;
+  color: #111111;
 }
 .audit-detail-modal,
 .usage-detail-modal {
@@ -935,13 +935,13 @@ dt {
   border-bottom: 0;
 }
 .personal-usage-detail-list dt {
-  color: #71717a;
+  color: #666666;
 }
 .personal-usage-detail-list dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
-  color: #18181b;
+  color: #111111;
   text-align: right;
 }
 .audit-detail-body section,
@@ -996,13 +996,13 @@ dt {
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #71717a;
+  color: #666666;
   cursor: pointer;
   transition: all 0.15s;
 }
 .menu-trigger:hover {
-  border-color: #d4d4d8;
-  color: #18181b;
+  border-color: #eaeaea;
+  color: #111111;
   background: #f4f4f5;
 }
 .person-menu {
@@ -1026,7 +1026,7 @@ dt {
   background: transparent;
   text-align: left;
   font-size: 13px;
-  color: #3f3f46;
+  color: #333333;
   cursor: pointer;
 }
 .person-menu button:hover {
@@ -1052,17 +1052,17 @@ dt {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 7px;
   background: #fff;
   padding: 0 9px;
-  color: #27272a;
+  color: #111111;
   font: 12px inherit;
   cursor: pointer;
   outline: none;
 }
 .dept-select-btn:focus {
-  border-color: #71717a;
+  border-color: #666666;
   box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.07);
 }
 .dept-select-btn span {
@@ -1071,7 +1071,7 @@ dt {
   white-space: nowrap;
 }
 .dept-select-btn span.placeholder {
-  color: #a1a1aa;
+  color: #999999;
 }
 .dept-rotate {
   transform: rotate(180deg);
@@ -1082,7 +1082,7 @@ dt {
   left: 0;
   z-index: 40;
   width: 280px;
-  border: 1px solid #e2e3e6;
+  border: 1px solid #eaeaea;
   border-radius: 10px;
   background: #fff;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
@@ -1097,18 +1097,18 @@ dt {
 .dept-search {
   flex: 1;
   height: 30px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 6px;
   padding: 0 8px;
   font: 12px inherit;
   outline: none;
 }
 .dept-search:focus {
-  border-color: #71717a;
+  border-color: #666666;
 }
 .dept-toggle-all {
   height: 30px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 6px;
   background: #fff;
   padding: 0 10px;
@@ -1117,7 +1117,7 @@ dt {
   white-space: nowrap;
 }
 .dept-toggle-all:hover {
-  background: #f5f5f6;
+  background: #f9fafb;
 }
 .dept-tree {
   max-height: 260px;
@@ -1135,15 +1135,15 @@ dt {
   border-radius: 5px;
   cursor: pointer;
   font-size: 12px;
-  color: #27272a;
+  color: #111111;
 }
 .dept-check:hover {
-  background: #f5f5f6;
+  background: #f9fafb;
 }
 .dept-check input[type='checkbox'] {
   width: 15px;
   height: 15px;
-  accent-color: #18181b;
+  accent-color: #111111;
   cursor: pointer;
 }
 .dept-children {
@@ -1160,7 +1160,7 @@ dt {
   color: inherit;
 }
 .module-group-btn.active {
-  color: #18181b;
+  color: #111111;
   font-weight: 600;
   background: #f0f4ff;
 }
@@ -1170,7 +1170,7 @@ dt {
   top: calc(100% + 4px);
   left: 0;
   z-index: 40;
-  border: 1px solid #e2e3e6;
+  border: 1px solid #eaeaea;
   border-radius: 10px;
   background: #fff;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
@@ -1207,7 +1207,7 @@ dt {
   border: none;
   background: none;
   font: 12px inherit;
-  color: #27272a;
+  color: #111111;
   cursor: pointer;
   text-align: left;
   transition: background 0.1s;
@@ -1217,7 +1217,7 @@ dt {
 }
 .cascader-item.active {
   background: #eef2ff;
-  color: #18181b;
+  color: #111111;
   font-weight: 500;
 }
 .cascader-item.selected .cascader-name {
@@ -1230,7 +1230,7 @@ dt {
 .cascader-check input[type='checkbox'] {
   width: 14px;
   height: 14px;
-  accent-color: #18181b;
+  accent-color: #111111;
   cursor: pointer;
 }
 .cascader-name {
@@ -1240,7 +1240,7 @@ dt {
   white-space: nowrap;
 }
 .cascader-arrow {
-  color: #a1a1aa;
+  color: #999999;
   flex-shrink: 0;
 }
 /* ── 平铺列表 ── */
@@ -1252,8 +1252,8 @@ dt {
 }
 .usage-flat thead th {
   height: 42px;
-  background: #fafafa;
-  color: #71717a;
+  background: #f9fafb;
+  color: #666666;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
@@ -1261,8 +1261,8 @@ dt {
 }
 .usage-flat tbody td {
   height: 52px;
-  border-top: 1px solid #ededee;
-  color: #52525b;
+  border-top: 1px solid #eaeaea;
+  color: #666666;
   white-space: nowrap;
   padding: 0 14px;
   vertical-align: middle;
@@ -1272,7 +1272,7 @@ dt {
 }
 .usage-flat tbody td small {
   display: block;
-  color: #a1a1aa;
+  color: #999999;
   font-size: 10px;
   margin-top: 2px;
 }
@@ -1311,7 +1311,7 @@ dt {
 .audit-detail-body h2 {
   font-size: 13px;
   font-weight: 600;
-  color: #3f3f46;
+  color: #333333;
   margin: 0 0 10px;
   padding-bottom: 6px;
   border-bottom: 1px solid #eee;
@@ -1328,12 +1328,12 @@ dt {
 }
 .audit-detail-body dt {
   font-size: 11px;
-  color: #71717a;
+  color: #666666;
 }
 .audit-detail-body dd {
   font-size: 14px;
   font-weight: 600;
-  color: #18181b;
+  color: #111111;
   margin: 0;
 }
 /* ── 分页 ── */
@@ -1346,7 +1346,7 @@ dt {
   border-top: 1px solid #eee;
 }
 .pagination-info {
-  color: #71717a;
+  color: #666666;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -1357,20 +1357,20 @@ dt {
 .pagination-btns button {
   height: 30px;
   min-width: 30px;
-  border: 1px solid #dedfe2;
+  border: 1px solid #eaeaea;
   border-radius: 6px;
   background: #fff;
   padding: 0 8px;
   font: 12px inherit;
   cursor: pointer;
-  color: #3f3f46;
+  color: #333333;
 }
 .pagination-btns button:hover:not(:disabled):not(.active) {
-  background: #f5f5f6;
+  background: #f9fafb;
 }
 .pagination-btns button.active {
-  border-color: #18181b;
-  background: #18181b;
+  border-color: #111111;
+  background: #111111;
   color: #fff;
   font-weight: 600;
 }
@@ -1427,7 +1427,7 @@ dt {
 .diff-grid article {
   border: 1px solid #eee;
   border-radius: 9px;
-  background: #fafafa;
+  background: #f9fafb;
   padding: 12px;
 }
 .diff-grid article.after {

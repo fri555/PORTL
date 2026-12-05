@@ -9,7 +9,8 @@ afterEach(()=>{wrappers.splice(0).forEach(w=>w.unmount());vi.useRealTimers();loc
 function keep(w:ReturnType<typeof mount>){wrappers.push(w);return w}
 describe('October 12 chat review requirements',()=>{
   it('adds a top pinned group while retaining sessions in their original group',async()=>{
-    const w=keep(mount(Sidebar,{props:{dailySessions:[{id:'unique-daily',title:'日常任务',timestamp:'2026-10-12 10:00',mode:'daily'}],expertSessions:[]}}))
+    // 行菜单挂在 body 上（Teleport），stub 后才能在 wrapper 作用域内查到菜单项。
+    const w=keep(mount(Sidebar,{props:{dailySessions:[{id:'unique-daily',title:'日常任务',timestamp:'2026-10-12 10:00',mode:'daily'}],expertSessions:[]},global:{stubs:{Teleport:true}}}))
     expect(w.find('[data-testid="pinned-group"]').exists()).toBe(false)
     await w.get('[data-testid="session-unique-daily"] [aria-label="更多操作"]').trigger('click')
     await w.findAll('[role="menuitem"]').find(item => item.text().includes('置顶'))!.trigger('click')

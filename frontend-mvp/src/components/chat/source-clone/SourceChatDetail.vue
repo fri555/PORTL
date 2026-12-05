@@ -61,7 +61,7 @@ const routeLocation = route?.fullPath ?? window.location.href
 const demoQuery = new URLSearchParams(routeLocation.split('?')[1]?.split('#')[0] ?? '')
 const assetBase = import.meta.env.BASE_URL
 const taskFilesOpen = ref(false)
-const artifactPreviewing = ref(false)
+const artifactFullscreen = ref(false)
 const citationPanelOpen = ref(false)
 const citationExplorer = ref<InstanceType<typeof AnswerCitations> | null>(null)
 const isCitationDemo = computed(() => props.sessionId.startsWith('citation-'))
@@ -90,10 +90,15 @@ function openTaskFiles() { citationExplorer.value?.closePanel(false); taskFilesO
 function toggleTaskFiles() {
   if (taskFilesOpen.value) {
     taskFilesOpen.value = false
-    artifactPreviewing.value = false
+    artifactFullscreen.value = false
     return
   }
   openTaskFiles()
+}
+// 全屏预览浮层覆盖整个工作区，先收起溯源面板，避免出现无法点击的浮层。
+function onArtifactFullscreen(value: boolean) {
+  artifactFullscreen.value = value
+  if (value) citationExplorer.value?.closePanel(false)
 }
 
 // 消息导航轨：每条提问和每段内容一个短横标记，悬停出预览卡，点击滚到对应位置。
@@ -717,7 +722,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="detail-shell" :class="{ 'detail-shell--preview': citationPanelOpen, 'detail-shell--artifacts': taskFilesOpen, 'detail-shell--artifact-wide': taskFilesOpen && artifactPreviewing }">
+  <section class="detail-shell" :class="{ 'detail-shell--preview': citationPanelOpen, 'detail-shell--artifacts': taskFilesOpen }">
     <div class="detail-shell__main">
     <div class="conversation" role="log" data-testid="conversation-log" aria-label="会话内容">
       <div class="conversation-inner">
@@ -1207,8 +1212,8 @@ onBeforeUnmount(() => {
 
     </div>
 
-    <aside v-if="taskFilesOpen" class="artifact-side" :class="{ 'artifact-side--wide': artifactPreviewing }" data-testid="conversation-task-files">
-      <ArtifactPanel :session-id="sessionId" @close="taskFilesOpen = false" @preview-change="artifactPreviewing = $event" />
+    <aside v-if="taskFilesOpen" class="artifact-side" :class="{ 'artifact-side--fullscreen': artifactFullscreen }" data-testid="conversation-task-files">
+      <ArtifactPanel :session-id="sessionId" @close="taskFilesOpen = false" @fullscreen-change="onArtifactFullscreen" />
     </aside>
   </section>
 
@@ -1244,13 +1249,7 @@ onBeforeUnmount(() => {
   min-height: 620px;
   background: #fff;
   color: #1a1a1a;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  font-family: var(--figma-font-family);
 }
 /* 对话列与文件侧栏并排：侧栏占布局宽度，对话区随之收窄，消息导航轨贴在对话列右缘。 */
 .detail-shell__main {
@@ -1389,7 +1388,7 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   place-items: center;
-  border-radius: 7px;
+  border-radius: 8px;
   color: #777;
 }
 .answer-actions button:hover {
@@ -1586,7 +1585,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #f1f3f5;
 }
 .send-mode-control button {
@@ -1646,7 +1645,7 @@ onBeforeUnmount(() => {
   height: 26px;
   place-items: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #8a9099;
   cursor: pointer;
@@ -1753,23 +1752,23 @@ onBeforeUnmount(() => {
   color: #aaa;
   font-size: 10px;
 }
-/* 文件侧栏是布局内的一列，不覆盖对话区；预览态按阅读宽度铺开。 */
+/* 任务文件面板是布局内的一列，列表与预览共用同一个形态和宽度，不覆盖对话区。 */
 .artifact-side {
   position: relative;
   z-index: 2;
   display: flex;
   height: 100%;
   min-height: 0;
-  flex: 0 0 380px;
+  flex: 0 0 min(70%, 1200px);
+  max-width: max(380px, calc(100% - 520px));
   min-width: 0;
   overflow: hidden;
   border-left: 1px solid #e8e8e8;
   background: #fff;
-  transition: flex-basis 180ms ease;
 }
-.artifact-side--wide {
-  flex-basis: min(70%, 1200px);
-  max-width: max(380px, calc(100% - 520px));
+/* 全屏预览时把文件列提到左侧会话栏与快捷跳转轨之上，浮层才能盖住整个工作区。 */
+.artifact-side--fullscreen {
+  z-index: 1200;
 }
 /* 文件侧栏打开时对话列收窄，右侧只要给窄轨留位，不再按 215px 空留。 */
 .detail-shell--artifacts .conversation {
@@ -2272,7 +2271,7 @@ onBeforeUnmount(() => {
 .process-step-state time { margin-top: 1px; color: #9ca3ad; font-size: 9px; }
 .process-overview li.failed .process-step-state span { color: #c84a43; }
 .process-overview li.running .process-step-state span { color: #276fc5; }
-.process-overview li > button { border: 0; border-radius: 7px; background: #edf4fd; padding: 5px 8px; color: #276fc5; font: 10px inherit; cursor: pointer; }
+.process-overview li > button { border: 0; border-radius: 8px; background: #edf4fd; padding: 5px 8px; color: #276fc5; font: 10px inherit; cursor: pointer; }
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -2285,8 +2284,8 @@ button:disabled {
   .detail-shell--preview .compact-composer{left:calc((100% - 430px)/2);width:min(760px,calc(100% - 500px));box-sizing:border-box}
 }
 .detail-shell--preview .anchor-rail{z-index:6}
-.plan-line{width:100%;background:transparent;text-align:left;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto 14px;align-items:center;gap:9px;margin:14px 0;border-top:1px solid #edf0f4;border-bottom:1px solid #edf0f4;padding:10px 0;white-space:nowrap}.plan-details{margin:0 0 14px;padding-left:24px;color:#637080;font-size:12px;line-height:1.9}.plan-line-count{border-radius:10px;background:#edf4fd;padding:2px 7px;color:#2d72c2;font-size:10px}.plan-line strong{overflow:hidden;text-overflow:ellipsis;font-size:12px}.plan-line small{overflow:hidden;max-width:210px;text-overflow:ellipsis;color:#8a94a1;font-size:10px}.tool-call-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 0}.tool-call-icon{display:grid;width:28px;height:28px;place-items:center;border-radius:8px;background:#edf4fd;color:#3477c5}.tool-call-row>div strong,.tool-call-row>div small{display:block}.tool-call-row>div strong{font-size:12px}.tool-call-row>div small{margin-top:2px;color:#8b94a0;font-size:10px}.tool-call-row>span:last-child{color:#778291;font-size:10px;white-space:nowrap}.tool-call-row.failed .tool-call-icon{background:#fff0ed;color:#c84a43}.ai-reply-row{display:flex;align-items:flex-start;gap:10px;border-top:1px solid #eef0f3;padding:11px 0 5px}.ai-reply-row>span{flex:none;border-radius:5px;background:#f2f3f5;padding:2px 6px;color:#687382;font-size:10px}.ai-reply-row p{margin:0;color:#586575;font-size:11px}.ppt-skill-card{background:#f7f8fa;color:#4f5b69}.ppt-skill-card .skill-icon{display:grid;width:30px;height:30px;flex:none;place-items:center;border-radius:8px;background:#fff0e8;color:#d3672b}.ppt-skill-card>span:nth-child(2){line-height:1.45}.ppt-skill-card>span:nth-child(2) strong{display:block;color:#343d49}.ppt-skill-card button{display:inline-flex!important;width:auto!important;height:28px!important;align-items:center;gap:4px;border-radius:7px!important;padding:0 8px!important;background:#fff!important;color:#526173!important}.visually-hidden{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important}
-.message-time{display:block;min-height:16px;margin-top:6px;color:#a0a5ad;font-size:10px;line-height:16px;opacity:0;transition:opacity .15s}.user-message>time.message-time{text-align:right;order:2}.user-message:hover>.message-time,.user-message:focus-within>.message-time,.answer:hover>.message-time,.answer:focus-within>.message-time{opacity:1}.process-summary>button{border:0!important;border-radius:0!important;background:transparent!important;padding:5px 0!important;min-height:24px;gap:8px}.process-summary>button:hover{background:transparent!important}.process-title{font-weight:400!important;font-size:12px;color:#7c838c!important}.process-title i{width:5px;height:5px;background:#a3a9b2!important;box-shadow:none!important}.process-meta{font-size:10px}.process-overview{background:transparent!important;border:0!important;border-left:1px solid #e6e8eb!important;border-radius:0!important;padding:8px 0 8px 16px!important;margin:4px 0 12px!important}.process-overview>header{border:0!important;padding-bottom:6px!important}.tool-call-row{padding:6px 0!important}.tool-call-icon{background:#f1f2f4!important;color:#858c96!important;width:22px!important;height:22px!important;border-radius:5px!important}.ai-reply-row{padding:7px 0!important;border:0!important}.process-attempts{background:transparent}
+.plan-line{width:100%;background:transparent;text-align:left;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto 14px;align-items:center;gap:9px;margin:14px 0;border-top:1px solid #edf0f4;border-bottom:1px solid #edf0f4;padding:10px 0;white-space:nowrap}.plan-details{margin:0 0 14px;padding-left:24px;color:#637080;font-size:12px;line-height:1.9}.plan-line-count{border-radius:10px;background:#edf4fd;padding:2px 7px;color:#2d72c2;font-size:10px}.plan-line strong{overflow:hidden;text-overflow:ellipsis;font-size:12px}.plan-line small{overflow:hidden;max-width:210px;text-overflow:ellipsis;color:#8a94a1;font-size:10px}.tool-call-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 0}.tool-call-icon{display:grid;width:28px;height:28px;place-items:center;border-radius:8px;background:#edf4fd;color:#3477c5}.tool-call-row>div strong,.tool-call-row>div small{display:block}.tool-call-row>div strong{font-size:12px}.tool-call-row>div small{margin-top:2px;color:#8b94a0;font-size:10px}.tool-call-row>span:last-child{color:#778291;font-size:10px;white-space:nowrap}.tool-call-row.failed .tool-call-icon{background:#fff0ed;color:#c84a43}.ai-reply-row{display:flex;align-items:flex-start;gap:10px;border-top:1px solid #eef0f3;padding:11px 0 5px}.ai-reply-row>span{flex:none;border-radius:5px;background:#f2f3f5;padding:2px 6px;color:#687382;font-size:10px}.ai-reply-row p{margin:0;color:#586575;font-size:11px}.ppt-skill-card{background:#f7f8fa;color:#4f5b69}.ppt-skill-card .skill-icon{display:grid;width:30px;height:30px;flex:none;place-items:center;border-radius:8px;background:#fff0e8;color:#d3672b}.ppt-skill-card>span:nth-child(2){line-height:1.45}.ppt-skill-card>span:nth-child(2) strong{display:block;color:#343d49}.ppt-skill-card button{display:inline-flex!important;width:auto!important;height:28px!important;align-items:center;gap:4px;border-radius: 8px!important;padding:0 8px!important;background:#fff!important;color:#526173!important}.visually-hidden{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important}
+.message-time{display:block;min-height:16px;margin-top:6px;color:#a0a5ad;font-size:10px;line-height:16px;opacity:0;transition:opacity .15s}.user-message>time.message-time{text-align:right;order:2}.user-message:hover>.message-time,.user-message:focus-within>.message-time,.answer:hover>.message-time,.answer:focus-within>.message-time{opacity:1}.process-summary>button{border:0!important;border-radius:0!important;background:transparent!important;padding:5px 0!important;min-height:24px;gap:8px}.process-summary>button:hover{background:transparent!important}.process-title{font-weight:400!important;font-size:12px;color:#7c838c!important}.process-title i{width:5px;height:5px;background:#a3a9b2!important;box-shadow:none!important}.process-meta{font-size:10px}.process-overview{background:transparent!important;border:0!important;border-left:1px solid #eaeaea!important;border-radius:0!important;padding:8px 0 8px 16px!important;margin:4px 0 12px!important}.process-overview>header{border:0!important;padding-bottom:6px!important}.tool-call-row{padding:6px 0!important}.tool-call-icon{background:#f1f2f4!important;color:#858c96!important;width:22px!important;height:22px!important;border-radius:5px!important}.ai-reply-row{padding:7px 0!important;border:0!important}.process-attempts{background:transparent}
 
 .anchor-rail--collapsed{display:none}
 .anchor-fab{display:none}
@@ -2300,7 +2299,7 @@ button:disabled {
 .image-lightbox__panel{display:flex;flex-direction:column;width:min(720px,calc(100vw - 40px));max-height:calc(100vh - 60px);padding:14px;border-radius:13px;background:#fff}
 .image-lightbox__panel header{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px}
 .image-lightbox__panel header strong{overflow:hidden;font-size:13px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
-.image-lightbox__panel header button{display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:7px;color:#666;background:transparent;cursor:pointer}
+.image-lightbox__panel header button{display:grid;place-items:center;width:28px;height:28px;border:0;border-radius: 8px;color:#666;background:transparent;cursor:pointer}
 .image-lightbox__panel header button:hover{background:#f2f3f5}
 .image-lightbox__panel img{min-height:0;max-height:calc(100vh - 180px);object-fit:contain}
 .image-lightbox__panel footer{display:flex;justify-content:flex-end;padding-top:10px}

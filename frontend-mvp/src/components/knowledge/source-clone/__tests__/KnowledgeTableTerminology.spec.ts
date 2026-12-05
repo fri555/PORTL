@@ -25,10 +25,10 @@ describe('KnowledgeTable production terminology', () => {
     }
   })
 
-  it('does not suggest creating a subfolder when an empty one-level folder is open', () => {
+  it('guides empty-folder uploads without suggesting a subfolder', () => {
     const detail = mount(KnowledgeTable, { props: { items: [], detail: knowledgeBase, nodes: [] } })
     try {
-      expect(detail.get('.knowledge-table__empty').text()).toBe('暂无文件')
+      expect(detail.get('.knowledge-table__empty').text()).toBe('暂无文件上传文件或从钉钉导入文档，丰富当前目录')
     } finally {
       detail.unmount()
     }
