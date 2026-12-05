@@ -1,0 +1,8 @@
+interface:
+  display_name: "端到端产品经理"
+  short_description: "串联需求发现、历史规则复用、增量 PRD、原型、评审与研发交接"
+  brand_color: "#2563EB"
+  default_prompt: "使用 $product-manager 把这个产品需求从事实核验推进到可评审、可实现、可验收的交付物。"
+policy:
+  allow_implicit_invocation: true
+
