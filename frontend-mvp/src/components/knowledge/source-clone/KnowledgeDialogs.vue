@@ -157,6 +157,7 @@ const uploadDestinations = computed(() => {
 })
 const isFineGrainedTarget = computed(() => Boolean(props.target && 'kind' in props.target))
 const isSourceLinkedDocument = computed(() => Boolean(props.target && 'kind' in props.target && props.target.sourceDocumentId))
+const deleteTitle = computed(() => props.target && 'kind' in props.target ? (props.target.kind === 'file' ? '删除文件' : '删除文件夹') : '删除知识库')
 const transferPeople = computed(() => {
   const keyword = transferSearch.value.trim().toLowerCase()
   return personOptions.filter(person => person !== originalOwner.value && (!keyword || person.toLowerCase().includes(keyword)))
@@ -484,7 +485,7 @@ function canRemoveDirectMember(member: string) {
             <template v-else-if="kind === 'edit-document'">编辑文档</template>
             <template v-else-if="kind === 'upload'">上传文件</template>
             <template v-else-if="kind === 'permission'">权限管理</template>
-            <template v-else>删除知识库</template>
+            <template v-else>{{ deleteTitle }}</template>
           </h2>
           <button class="icon-button" type="button" aria-label="关闭弹窗" @click="close"><X :size="19" /></button>
         </header>

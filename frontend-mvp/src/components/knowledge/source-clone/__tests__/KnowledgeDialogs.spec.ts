@@ -118,8 +118,9 @@ describe('KnowledgeDialogs delete', () => {
   }
 
   it('explains the stop-and-reopen consequence only for a DingTalk synced copy', () => {
-    const note = mountDelete({ id: 'file-a', name: '新员工入职指南.docx', kind: 'file', sourceDocumentId: 'onboarding' })
-      .get('.delete-sync-note')
+    const synced = mountDelete({ id: 'file-a', name: '新员工入职指南.docx', kind: 'file', sourceDocumentId: 'onboarding' })
+    expect(synced.get('h2').text()).toBe('删除文件')
+    const note = synced.get('.delete-sync-note')
     expect(note.text()).toContain('等同于把这一篇的同步置为停止')
     expect(note.text()).toContain('重新打开')
 
