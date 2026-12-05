@@ -1,0 +1,577 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "任务/工单管理系统 API",
+    "version": "0.0.1-SNAPSHOT",
+    "description": "演示用后端骨架：用户与任务的增删改查、状态机流转，数据全部驻留内存，重启后恢复种子数据。所有接口 HTTP 状态码恒为 200，真实结果由响应体 code / success 字段表达。\n\n【生成方式说明】本文件为按 Controller 上的 @Tag/@Operation/@Parameter 与 DTO/VO 上的 @Schema 注解逐条手工解释生成，未经过运行时导出。本机缺少 JDK 17 与 Maven，无法启动应用抓取 GET /v3/api-docs。待 JDK 与 Maven 就绪后，务必启动应用并以运行时 GET /v3/api-docs 的输出重新导出覆盖本文件，components 中的 schema 名称（如 ResultPageResultUserVO）届时以 springdoc 实际生成为准。",
+    "contact": {
+      "name": "Tianma Backend",
+      "url": "http://localhost:8080/swagger-ui.html"
+    },
+    "license": {
+      "name": "仅用于内部产品演示"
+    }
+  },
+  "externalDocs": {
+    "description": "在线联调界面 Swagger UI；需求与状态机口径见 docs/2026-07-02/task/requirement.md",
+    "url": "http://localhost:8080/swagger-ui.html"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "本地默认端口（server.port=8080）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "用户管理",
+      "description": "系统用户的分页、详情、新增、修改、删除"
+    },
+    {
+      "name": "任务管理",
+      "description": "任务的分页、详情、新增、修改、删除与状态流转"
+    }
+  ],
+  "paths": {
+    "/api/users": {
+      "get": {
+        "tags": ["用户管理"],
+        "summary": "分页查询用户",
+        "description": "支持按登录名/昵称关键字与角色过滤，结果按用户 ID 升序。",
+        "operationId": "pageUsers",
+        "parameters": [
+          {
+            "name": "pageNum",
+            "in": "query",
+            "description": "页码，从 1 开始",
+            "required": false,
+            "schema": { "type": "integer", "format": "int32", "minimum": 1, "default": 1 }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "每页条数，1~100",
+            "required": false,
+            "schema": { "type": "integer", "format": "int32", "minimum": 1, "maximum": 100, "default": 10 }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "关键字，匹配登录名或昵称",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "角色编码：ADMIN/PM/DEV/QA/MEMBER（大小写不敏感，非法值返回 code=400）",
+            "required": false,
+            "schema": { "type": "string", "example": "DEV" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功时 code=200。角色非法时 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultPageResultUserVO" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "新增用户",
+        "description": "登录名全局唯一（忽略大小写），角色留空时默认 MEMBER。",
+        "operationId": "createUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UserCreateRequest" },
+              "example": { "username": "wangfang", "nickname": "王芳", "email": "wangfang@tianma.com", "role": "QA" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功时 code=200 并返回新对象。字段校验失败 code=400；登录名重复 code=409。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultUserVO" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/{id}": {
+      "get": {
+        "tags": ["用户管理"],
+        "summary": "查询用户详情",
+        "description": "按主键返回单个用户，含角色中文名；用户不存在时响应体 code=404。",
+        "operationId": "getUserById",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "用户 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功时 code=200；不存在时 code=404。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultUserVO" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["用户管理"],
+        "summary": "修改用户",
+        "description": "整体覆盖登录名、昵称、邮箱与角色，语义与新增一致。",
+        "operationId": "updateUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "用户 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UserCreateRequest" },
+              "example": { "username": "chenmo", "nickname": "陈默", "email": "chenmo@tianma.com", "role": "DEV" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200；不存在 code=404；登录名与他人冲突 code=409；字段非法 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultUserVO" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["用户管理"],
+        "summary": "删除用户",
+        "description": "该用户仍作为负责人或创建人关联任务时返回 409。",
+        "operationId": "deleteUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "用户 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200 且 data 为 null；不存在 code=404；仍被任务引用 code=409。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultVoid" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks": {
+      "get": {
+        "tags": ["任务管理"],
+        "summary": "分页查询任务",
+        "description": "默认按优先级降序、更新时间降序排列，可用于列表页与看板泳道。",
+        "operationId": "pageTasks",
+        "parameters": [
+          {
+            "name": "pageNum",
+            "in": "query",
+            "description": "页码，从 1 开始",
+            "required": false,
+            "schema": { "type": "integer", "format": "int32", "minimum": 1, "default": 1 }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "每页条数，1~100",
+            "required": false,
+            "schema": { "type": "integer", "format": "int32", "minimum": 1, "maximum": 100, "default": 10 }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按状态过滤",
+            "required": false,
+            "schema": { "$ref": "#/components/schemas/TaskStatus" }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "description": "按优先级过滤",
+            "required": false,
+            "schema": { "$ref": "#/components/schemas/TaskPriority" }
+          },
+          {
+            "name": "assigneeId",
+            "in": "query",
+            "description": "按负责人 ID 过滤",
+            "required": false,
+            "schema": { "type": "integer", "format": "int64" }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "关键字，匹配标题或描述",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功时 code=200。枚举取值非法时 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultPageResultTaskVO" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["任务管理"],
+        "summary": "新增任务",
+        "description": "初始状态固定为 TODO；负责人与创建人必须是已存在的用户。",
+        "operationId": "createTask",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TaskCreateRequest" },
+              "example": { "title": "字体库上传弹窗支持拖拽", "description": "把当前的选择文件按钮扩展为支持整窗拖拽", "priority": "HIGH", "assigneeId": 3, "creatorId": 2 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200；status 非 TODO 或负责人/创建人不存在 code=400；标题为空等校验失败 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultTaskVO" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "get": {
+        "tags": ["任务管理"],
+        "summary": "查询任务详情",
+        "description": "响应中的 nextStatuses 即当前状态下允许流转的目标状态。",
+        "operationId": "getTaskById",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "任务 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200；不存在 code=404。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultTaskVO" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["任务管理"],
+        "summary": "修改任务",
+        "description": "不改变状态；priority、assigneeId 留空表示保持原值，描述传空串表示清空。",
+        "operationId": "updateTask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "任务 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TaskUpdateRequest" },
+              "example": { "title": "字体库上传弹窗支持拖拽", "description": "补充：粘贴多文件同样支持", "priority": "URGENT", "assigneeId": 3 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200；不存在 code=404；新负责人不存在 code=400；标题为空 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultTaskVO" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["任务管理"],
+        "summary": "删除任务",
+        "description": "演示实现为物理删除，真实库建议改为逻辑删除并保留流转记录。",
+        "operationId": "deleteTask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "任务 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200 且 data 为 null；不存在 code=404。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultVoid" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/status": {
+      "patch": {
+        "tags": ["任务管理"],
+        "summary": "流转任务状态",
+        "description": "非法流转返回 409 并提示可选状态；DONE→IN_PROGRESS 表示验收打回，CLOSED 为终态。",
+        "operationId": "changeTaskStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "任务 ID",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TaskStatusChangeRequest" },
+              "example": { "status": "IN_PROGRESS", "remark": "验收发现问题，打回重做" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 恒为 200；成功 code=200；不存在 code=404；目标状态为空或状态未变化 code=400；非法流转 code=409。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResultTaskVO" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "TaskStatus": {
+        "type": "string",
+        "description": "任务状态。流转规则：TODO→{IN_PROGRESS,CLOSED}；IN_PROGRESS→{REVIEW,TODO,CLOSED}；REVIEW→{DONE,IN_PROGRESS,TODO,CLOSED}；DONE→{CLOSED,IN_PROGRESS}（IN_PROGRESS 为验收打回）；CLOSED 为终态。",
+        "enum": ["TODO", "IN_PROGRESS", "REVIEW", "DONE", "CLOSED"]
+      },
+      "TaskPriority": {
+        "type": "string",
+        "description": "任务优先级，weight 越大越紧急：LOW(1)/MEDIUM(2)/HIGH(3)/URGENT(4)。",
+        "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"]
+      },
+      "UserVO": {
+        "type": "object",
+        "description": "用户信息",
+        "properties": {
+          "id": { "type": "integer", "format": "int64", "description": "用户 ID", "example": 3 },
+          "username": { "type": "string", "description": "登录名", "example": "chenmo" },
+          "nickname": { "type": "string", "description": "昵称", "example": "陈默" },
+          "email": { "type": "string", "nullable": true, "description": "邮箱", "example": "chenmo@tianma.com" },
+          "role": { "type": "string", "description": "角色编码", "example": "DEV" },
+          "roleLabel": { "type": "string", "description": "角色中文名", "example": "研发" }
+        }
+      },
+      "UserCreateRequest": {
+        "type": "object",
+        "description": "用户新增/修改请求",
+        "required": ["username", "nickname"],
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "登录名，全局唯一；长度 2~32，需以字母开头，仅允许字母、数字、下划线、点号、短横线",
+            "minLength": 2,
+            "maxLength": 32,
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$",
+            "example": "chenmo"
+          },
+          "nickname": { "type": "string", "description": "展示昵称，长度不超过 32", "maxLength": 32, "example": "陈默" },
+          "email": { "type": "string", "format": "email", "nullable": true, "description": "邮箱，可留空，长度不超过 128", "maxLength": 128, "example": "chenmo@tianma.com" },
+          "role": { "type": "string", "description": "角色编码，留空时默认 MEMBER，可选值：ADMIN/PM/DEV/QA/MEMBER", "maxLength": 32, "example": "DEV" }
+        }
+      },
+      "PageResultUserVO": {
+        "type": "object",
+        "description": "用户分页结果容器",
+        "properties": {
+          "list": { "type": "array", "items": { "$ref": "#/components/schemas/UserVO" } },
+          "total": { "type": "integer", "format": "int64", "description": "过滤条件下的总记录数", "example": 3 },
+          "pageNum": { "type": "integer", "format": "int32", "description": "当前页码，从 1 开始", "example": 1 },
+          "pageSize": { "type": "integer", "format": "int32", "description": "每页条数", "example": 10 }
+        }
+      },
+      "TaskVO": {
+        "type": "object",
+        "description": "任务信息",
+        "properties": {
+          "id": { "type": "integer", "format": "int64", "description": "任务 ID", "example": 6 },
+          "title": { "type": "string", "description": "任务标题", "example": "字体库上传弹窗支持拖拽" },
+          "description": { "type": "string", "nullable": true, "description": "任务描述" },
+          "status": { "$ref": "#/components/schemas/TaskStatus" },
+          "statusLabel": { "type": "string", "description": "状态中文名", "example": "进行中" },
+          "priority": { "$ref": "#/components/schemas/TaskPriority" },
+          "priorityLabel": { "type": "string", "description": "优先级中文名", "example": "高" },
+          "priorityTone": { "type": "string", "description": "优先级展示档位：info/normal/warning/danger", "example": "warning" },
+          "assigneeId": { "type": "integer", "format": "int64", "description": "负责人用户 ID", "example": 3 },
+          "assigneeName": { "type": "string", "nullable": true, "description": "负责人昵称，负责人已被删除时为空", "example": "陈默" },
+          "creatorId": { "type": "integer", "format": "int64", "description": "创建人用户 ID", "example": 2 },
+          "creatorName": { "type": "string", "nullable": true, "description": "创建人昵称", "example": "林可" },
+          "createTime": { "type": "string", "description": "创建时间，格式 yyyy-MM-dd HH:mm:ss", "example": "2026-07-02 10:00:00" },
+          "updateTime": { "type": "string", "description": "最近更新时间，格式 yyyy-MM-dd HH:mm:ss", "example": "2026-07-02 15:30:00" },
+          "nextStatuses": {
+            "type": "array",
+            "description": "当前状态下允许流转到的后继状态，空数组表示终态",
+            "items": { "$ref": "#/components/schemas/TaskStatus" }
+          }
+        }
+      },
+      "TaskCreateRequest": {
+        "type": "object",
+        "description": "任务新增请求",
+        "required": ["title", "assigneeId", "creatorId"],
+        "properties": {
+          "title": { "type": "string", "description": "任务标题，长度不超过 128", "maxLength": 128, "example": "字体库上传弹窗支持拖拽" },
+          "description": { "type": "string", "nullable": true, "description": "任务描述，可留空，长度不超过 1000", "maxLength": 1000, "example": "把当前的选择文件按钮扩展为支持整窗拖拽" },
+          "status": { "description": "初始状态，留空默认 TODO；创建时仅允许 TODO", "allOf": [{ "$ref": "#/components/schemas/TaskStatus" }] },
+          "priority": { "description": "优先级，留空默认 MEDIUM", "allOf": [{ "$ref": "#/components/schemas/TaskPriority" }] },
+          "assigneeId": { "type": "integer", "format": "int64", "minimum": 1, "description": "负责人用户 ID", "example": 3 },
+          "creatorId": { "type": "integer", "format": "int64", "minimum": 1, "description": "创建人用户 ID", "example": 2 }
+        }
+      },
+      "TaskUpdateRequest": {
+        "type": "object",
+        "description": "任务修改请求（不含状态）",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "description": "任务标题，长度不超过 128", "maxLength": 128, "example": "字体库上传弹窗支持拖拽" },
+          "description": { "type": "string", "nullable": true, "description": "任务描述，传空字符串表示清空描述，长度不超过 1000", "maxLength": 1000 },
+          "priority": { "description": "优先级，留空表示不修改", "allOf": [{ "$ref": "#/components/schemas/TaskPriority" }] },
+          "assigneeId": { "type": "integer", "format": "int64", "nullable": true, "minimum": 1, "description": "负责人用户 ID，留空表示不修改", "example": 3 }
+        }
+      },
+      "TaskStatusChangeRequest": {
+        "type": "object",
+        "description": "任务状态流转请求",
+        "required": ["status"],
+        "properties": {
+          "status": { "description": "目标状态，需符合状态机流转规则", "allOf": [{ "$ref": "#/components/schemas/TaskStatus" }] },
+          "remark": { "type": "string", "nullable": true, "description": "流转原因/备注，骨架阶段仅写入日志，长度不超过 200", "maxLength": 200, "example": "已完成自测，提交验收" }
+        }
+      },
+      "PageResultTaskVO": {
+        "type": "object",
+        "description": "任务分页结果容器",
+        "properties": {
+          "list": { "type": "array", "items": { "$ref": "#/components/schemas/TaskVO" } },
+          "total": { "type": "integer", "format": "int64", "description": "过滤条件下的总记录数", "example": 6 },
+          "pageNum": { "type": "integer", "format": "int32", "description": "当前页码，从 1 开始", "example": 1 },
+          "pageSize": { "type": "integer", "format": "int32", "description": "每页条数", "example": 10 }
+        }
+      },
+      "ResultVoid": {
+        "type": "object",
+        "description": "统一响应包装（无业务数据，例如删除操作）",
+        "properties": {
+          "code": { "type": "integer", "format": "int32", "description": "业务状态码，200 表示成功", "example": 200 },
+          "msg": { "type": "string", "description": "可直接展示的提示信息", "example": "success" },
+          "data": { "nullable": true, "description": "业务数据，删除等无返回体场景为 null" },
+          "success": { "type": "boolean", "description": "是否成功，等价于 code==200", "example": true }
+        }
+      },
+      "ResultUserVO": {
+        "type": "object",
+        "description": "统一响应包装（用户对象）",
+        "properties": {
+          "code": { "type": "integer", "format": "int32", "example": 200 },
+          "msg": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/UserVO" },
+          "success": { "type": "boolean", "example": true }
+        }
+      },
+      "ResultPageResultUserVO": {
+        "type": "object",
+        "description": "统一响应包装（用户分页）",
+        "properties": {
+          "code": { "type": "integer", "format": "int32", "example": 200 },
+          "msg": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/PageResultUserVO" },
+          "success": { "type": "boolean", "example": true }
+        }
+      },
+      "ResultTaskVO": {
+        "type": "object",
+        "description": "统一响应包装（任务对象）",
+        "properties": {
+          "code": { "type": "integer", "format": "int32", "example": 200 },
+          "msg": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/TaskVO" },
+          "success": { "type": "boolean", "example": true }
+        }
+      },
+      "ResultPageResultTaskVO": {
+        "type": "object",
+        "description": "统一响应包装（任务分页）",
+        "properties": {
+          "code": { "type": "integer", "format": "int32", "example": 200 },
+          "msg": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/PageResultTaskVO" },
+          "success": { "type": "boolean", "example": true }
+        }
+      }
+    }
+  }
+}

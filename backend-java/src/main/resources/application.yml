@@ -1,0 +1,25 @@
+# 任务/工单管理系统后端骨架（内存 Mock 数据演示版）
+# 说明：本骨架不连接任何数据库，全部数据由 repository.mock 包下的内存仓库在启动时播种，
+# 因此这里刻意不配置 spring.datasource / mybatis 等持久层，后续接真实库时再补充。
+server:
+  port: 8080
+
+spring:
+  application:
+    name: backend
+  jackson:
+    # 时间字段统一按实体上的 @JsonFormat(yyyy-MM-dd HH:mm:ss) 输出，这里的全局配置用于兼容 Date 类型
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: always
+    mapper:
+      # 允许枚举大小写不敏感，便于在 Swagger 上直接试 in_progress 这类输入
+      accept-case-insensitive-enums: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
