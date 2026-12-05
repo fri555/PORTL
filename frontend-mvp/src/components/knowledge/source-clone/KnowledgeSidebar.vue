@@ -19,7 +19,7 @@ import type {
 } from '@/types/knowledge-source'
 
 type KnowledgeTarget = SourceKnowledgeBase | SourceKnowledgeNode
-type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete'
+type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'download' | 'permission' | 'delete'
 type KnowledgeSidebarPanel = 'list' | 'access' | 'qa' | 'graph' | 'ontology' | 'data-sources'
 const actionLabels: Record<SidebarNodeAction, string> = {
   folder: '新建文件夹',
@@ -30,12 +30,13 @@ const actionLabels: Record<SidebarNodeAction, string> = {
   'edit-document': '编辑文档',
   rename: '重命名',
   move: '移动',
+  download: '下载',
   permission: '权限管理',
   delete: '删除',
 }
 const knowledgeBaseActions: SidebarNodeAction[] = ['rename', 'folder', 'upload', 'import', 'permission', 'delete']
 const folderActions: SidebarNodeAction[] = ['rename', 'upload', 'import', 'permission', 'delete']
-const fileActions: SidebarNodeAction[] = ['preview', 'move', 'permission', 'delete']
+const fileActions: SidebarNodeAction[] = ['preview', 'download', 'move', 'permission', 'delete']
 
 const props = defineProps<{
   open: boolean
@@ -223,6 +224,7 @@ function onEntryMenuKeydown(event: KeyboardEvent) {
   buttons[index]?.focus()
 }
 
+const isDownloadable = (target: KnowledgeTarget) => 'kind' in target && target.kind === 'file' && (Boolean(target.downloadUrl?.trim()) || target.content !== undefined)
 function availableActions(row: SidebarTreeRow): SidebarNodeAction[] {
   const actions: SidebarNodeAction[] = row.kind === 'kb'
     ? knowledgeBaseActions
@@ -467,6 +469,7 @@ function navigate(row: SidebarTreeRow) {
             type="button"
             role="menuitem"
             :aria-label="actionLabels[action]"
+            :disabled="action === 'download' && !isDownloadable(openMenuRow.target)"
             :class="{ 'knowledge-sidebar__menu-delete': action === 'delete' }"
             @click.stop="chooseAction(action, openMenuRow)"
           >{{ actionLabels[action] }}</button>

@@ -41,6 +41,18 @@ describe('knowledge-center preview permissions', () => {
     const preview = await previewFirstFile(mountView('DOWNLOADER'))
     expect(preview.get('button[aria-label="下载文件"]').attributes()).toHaveProperty('disabled')
   })
+  it('hides batch move and delete from view access and every batch action from preview-only access', async () => {
+    const barLabels = async (role: string) => {
+      const view = mountView(role)
+      await view.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+      await view.get('input[aria-label="选择行政制度"]').setValue(true)
+      const labels = view.get('[data-testid="knowledge-batch-bar"]').findAll('.knowledge-table__batch-button').map(button => button.text())
+      view.unmount()
+      return labels
+    }
+    expect(await barLabels('DOWNLOADER')).toEqual(['下载', '取消选择'])
+    expect(await barLabels('READER')).toEqual(['取消选择'])
+  })
   it('makes the uploader the owner of the new file while retaining parent permission inheritance', async () => {
     const view = mountView('OWNER')
     await view.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')

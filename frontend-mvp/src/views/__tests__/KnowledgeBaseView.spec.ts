@@ -174,16 +174,43 @@ describe('KnowledgeBaseView source clone', () => {
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
     await sidebar.get('button[aria-label="展开人事制度"]').trigger('click')
     await sidebar.get('button[aria-label="考勤管理制度_v3.pdf更多操作"]').trigger('click')
-    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '移动', '权限管理', '删除'])
+    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '下载', '移动', '权限管理', '删除'])
     await wrapper.get('[role="menuitem"][aria-label="预览"]').trigger('click')
     expect(wrapper.get('[data-testid="knowledge-file-preview"]').text()).toContain('考勤管理制度_v3.pdf')
   })
 
-  it('disables batch move when the selection contains a knowledge base', async () => {
+  it('offers batch delete only while selecting knowledge bases on the all-knowledge-base list', async () => {
     await wrapper.get('input[aria-label="选择集团制度知识库"]').setValue(true)
-    const moveButton = wrapper.get('button[aria-label="批量移动"]')
-    expect((moveButton.element as HTMLButtonElement).disabled).toBe(true)
-    expect(moveButton.attributes('title')).toContain('仅支持文件移动')
+    const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
+    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['删除', '取消选择'])
+  })
+
+  it('greys batch move and download while a folder is selected inside a knowledge base', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.get('input[aria-label="选择行政制度"]').setValue(true)
+    const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
+    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['移动', '下载', '删除', '取消选择'])
+    expect(bar.get('button[aria-label="批量移动"]').attributes()).toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量下载"]').attributes()).toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量删除"]').attributes()).not.toHaveProperty('disabled')
+  })
+
+  it('greys batch delete when the selection contains an agent-referenced document', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    await wrapper.get('input[aria-label="选择新员工入职指南.docx"]').setValue(true)
+    const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
+    expect(bar.get('button[aria-label="批量移动"]').attributes()).not.toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量删除"]').attributes()).toHaveProperty('disabled')
+  })
+
+  it('enables batch move and download once the selection is limited to files', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    await wrapper.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
+    const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
+    expect(bar.get('button[aria-label="批量移动"]').attributes()).not.toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量下载"]').attributes()).not.toHaveProperty('disabled')
   })
 
   it('keeps the current sidebar knowledge base visible while choosing a move target', async () => {
@@ -225,6 +252,13 @@ describe('KnowledgeBaseView source clone', () => {
     await wrapper.get('button[aria-label="新建文件夹"]').trigger('click')
     expect(wrapper.get('[role="dialog"]').text()).toContain('文件名称')
     expect(wrapper.get('[role="dialog"]').text()).toContain('所属知识库')
+  })
+
+  it('offers download in the single file action menu of the knowledge base list', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    await wrapper.get('button[aria-label="员工手册2026版.docx操作菜单"]').trigger('click')
+    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '下载', '重命名', '权限管理', '删除'])
   })
 
   it('keeps knowledge-base permissions compatible with the previous release', async () => {
@@ -492,7 +526,7 @@ describe('KnowledgeBaseView source clone', () => {
     await flushPromises()
 
     const dialog = wrapper.getComponent(MoveFilesDialog)
-    dialog.vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    dialog.vm.$emit('confirm', { targetId: 'policy-admin' })
     await flushPromises()
 
     const result = wrapper.getComponent(BatchMoveResultDialog)
@@ -710,13 +744,13 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(wrapper.findComponent(DingTalkDocumentImport).exists()).toBe(true)
   })
 
-  // 补齐断言(3a)：详情里的「重新同步此文档」是清除停止标记的唯一出路（D3）。
-  it('clears the stop-sync marker when the record detail asks to resync that document', async () => {
+  // 补齐断言(3a)：详情里的「重新打开」是清除停止标记的唯一出路（D3）。
+  it('clears the stop-sync marker when the record detail reopens that document', async () => {
     const wrapper = await openView()
     await openSyncRecords(wrapper)
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await flushPromises()
-    await wrapper.get('button[aria-label="查看同步记录R007"]').trigger('click')
+    await wrapper.get('[aria-label="查看同步记录R007"]').trigger('click')
     await flushPromises()
 
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
@@ -724,7 +758,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     const stopped = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
     expect(stopped).toMatchObject({ syncStoppedAt: '2026-10-06 15:00', unboundReason: 'local_deleted' })
 
-    await detail.get('button[aria-label="重新同步此文档培训中心 / 新人培训课件"]').trigger('click')
+    await detail.get('button[aria-label="重新打开培训中心 / 新人培训课件的同步"]').trigger('click')
     await flushPromises()
 
     const resumed = taskOf(wrapper, 'DT-20261006-0007').documentMappings.find(mapping => mapping.localFileId === 'training-import-new')!
@@ -734,7 +768,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(resumed.failureReason).toBeUndefined()
   })
 
-  it('reflects a moved sync copy in task rows, record rows and record details', async () => {
+  it('keeps task and record lists on the default destination while the detail shows the moved copy', async () => {
     const wrapper = await openView('/knowledge', 'admin')
     const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
@@ -742,7 +776,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await sidebar.get('button[aria-label="新员工入职指南.docx更多操作"]').trigger('click')
     await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
     await flushPromises()
-    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin' })
     await flushPromises()
     wrapper.getComponent(BatchMoveResultDialog).vm.$emit('close')
     await flushPromises()
@@ -750,12 +784,12 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="知识接入"]').trigger('click')
     await flushPromises()
     const taskRow = wrapper.findAll('[data-testid="dingtalk-sync-task"]').find(row => row.text().includes('T001'))!
-    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('已分布至 2 个位置')
+    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('集团制度知识库 / 人事制度')
 
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     const recordRow = wrapper.findAll('[data-testid="dingtalk-sync-record"]').find(row => row.text().includes('新员工入职指南'))!
-    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
-    await recordRow.get('button[aria-label="查看同步记录R001"]').trigger('click')
+    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('集团制度知识库 / 人事制度')
+    await recordRow.trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain('集团制度知识库 / 行政制度')
     expect(detail.text()).toContain('集团制度知识库 / 人事制度')
@@ -778,7 +812,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await sidebar.get('button[aria-label="新员工入职指南.docx更多操作"]').trigger('click')
     await wrapper.get('[role="menuitem"][aria-label="移动"]').trigger('click')
     await flushPromises()
-    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin', policy: 'follow', duplicatePolicy: 'rename' })
+    wrapper.getComponent(MoveFilesDialog).vm.$emit('confirm', { targetId: 'policy-admin' })
     await flushPromises()
 
     // 正控制：移动确实发生了（节点换位置、映射当前落点被回写），断言不是空跑。

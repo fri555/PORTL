@@ -21,17 +21,18 @@ describe('DingTalk per-document sync details', () => {
     ])
     try {
       const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
-      expect(detail.findAll('th').map(cell => cell.text())).toEqual(['来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置', '已停止同步', '操作'])
+      expect(detail.findAll('th').map(cell => cell.text())).toEqual(['来源文档', '源更新时间', '同步状态', '失败原因', '当前保存位置'])
       const rows = detail.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
       expect(rows).toEqual([
-        ['人事 / 员工手册', '2026-10-20 09:00', '成功', '—', '制度库', '否', '—'],
-        ['行政 / 费用制度', '2026-10-19 18:00', '跳过', '—', '制度库', '否', '—'],
-        ['技术 / 新文档', '—', '失败', '人员映射失败；本次未导入', '制度库', '否', '—'],
-        ['商品 / 原有文档', '—', '失败', '源文档下载权限已失效；保留最近成功版本', '制度库', '否', '—'],
+        ['人事 / 员工手册', '2026-10-20 09:00', '成功', '—', '制度库'],
+        ['行政 / 费用制度', '2026-10-19 18:00', '跳过', '—', '制度库'],
+        ['技术 / 新文档', '—', '失败', '人员映射失败；本次未导入', '制度库'],
+        ['商品 / 原有文档', '—', '失败', '源文档下载权限已失效；保留最近成功版本', '制度库'],
       ])
       expect(detail.find('thead').text()).not.toContain('内容结果')
       expect(detail.find('thead').text()).not.toContain('权限处理')
       expect(detail.find('thead').text()).not.toContain('初始化授权数')
+      expect(detail.find('thead').text()).not.toContain('已停止同步')
       expect(detail.find('tbody').text()).not.toContain('后续不更新')
     } finally { wrapper.unmount() }
   })

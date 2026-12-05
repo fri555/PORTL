@@ -5,10 +5,10 @@ import BatchMoveResultDialog from '../BatchMoveResultDialog.vue'
 import { useKnowledgeMove, type MoveResult } from '@/composables/useKnowledgeMove'
 import type { DingTalkImportTask, SourceKnowledgeBase } from '@/types/knowledge-source'
 
-const request = { targetId: 'target', policy: 'follow' as const, duplicatePolicy: 'rename' as const }
+const request = { targetId: 'target' }
 
 describe('BatchMoveResultDialog', () => {
-  it('summarizes every moved item and explains the failed item', () => {
+  it('groups every item, keeps the target line under the result groups, and explains the failed item', () => {
     const results: MoveResult[] = [
       { id: 'file-one', name: '制度.pdf', status: 'success', request },
       { id: 'file-two', name: '方案.docx', status: 'success', request },
@@ -25,12 +25,23 @@ describe('BatchMoveResultDialog', () => {
       global: { stubs: { Teleport: true } },
     })
 
-    const summary = wrapper.get('[data-testid="move-result-summary"]')
-    expect(summary.text()).toContain('共 3 项')
-    expect(summary.text()).toContain('成功 2 项')
-    expect(summary.text()).toContain('失败 1 项')
+    expect(wrapper.find('[data-testid="move-result-summary"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('全部处理完成')
+    const overview = wrapper.get('.result-overview').text()
+    expect(overview).toContain('成功 2')
+    expect(overview).toContain('跳过 0')
+    expect(overview).toContain('失败 1')
     expect(wrapper.text()).toContain('目标位置：集团知识库 / 人事制度')
     expect(wrapper.text()).toContain('目标位置不可写')
+    expect(wrapper.text()).toContain('不会整批回滚')
+
+    const bodyChildren = Array.from(wrapper.get('.result-body').element.children)
+    const targetIndex = bodyChildren.findIndex((child) => child.classList.contains('result-target'))
+    const lastGroupIndex = bodyChildren
+      .map((child, index) => (child.classList.contains('result-group') ? index : -1))
+      .filter((index) => index >= 0)
+      .pop()
+    expect(targetIndex).toBeGreaterThan(lastGroupIndex!)
   })
 
   // 同步落点标记：成功移动同步副本显示「同步落点已更新」或「同步落点未更新」；
@@ -84,7 +95,7 @@ describe('BatchMoveResultDialog', () => {
     ])
     const move = useKnowledgeMove({ items, roleOf: () => 'MANAGER' })
     move.replaceSelection(['plain-file'])
-    const results = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    const results = move.executeMove({ targetId: 'folder-b' })
     // 数据契约：真实 moveOne 产出中 isSyncCopy 为显式 false（不是 undefined）。
     expect(results).toHaveLength(1)
     expect(results[0].status).toBe('success')
@@ -190,7 +201,7 @@ describe('BatchMoveResultDialog', () => {
     ])
     const move = useKnowledgeMove({ items, roleOf: () => 'MANAGER' })
     move.replaceSelection(['folder-a'])
-    const results = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    const results = move.executeMove({ targetId: 'folder-b' })
 
     expect(results).toHaveLength(1)
     expect(results[0]!.status).toBe('failed')

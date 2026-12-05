@@ -108,3 +108,23 @@ describe('KnowledgeDialogs upload', () => {
     expect(wrapper.emitted('upload')?.[0]?.[2]).toEqual({ monthlyReport: true })
   })
 })
+
+describe('KnowledgeDialogs delete', () => {
+  function mountDelete(node: Record<string, unknown>) {
+    return mount(KnowledgeDialogs, {
+      props: { kind: 'delete', target: node as never, destinations },
+      global: { stubs: { Teleport: true } },
+    })
+  }
+
+  it('explains the stop-and-reopen consequence only for a DingTalk synced copy', () => {
+    const synced = mountDelete({ id: 'file-a', name: '新员工入职指南.docx', kind: 'file', sourceDocumentId: 'onboarding' })
+    expect(synced.get('h2').text()).toBe('删除文件')
+    const note = synced.get('.delete-sync-note')
+    expect(note.text()).toContain('等同于把这一篇的同步置为停止')
+    expect(note.text()).toContain('重新打开')
+
+    expect(mountDelete({ id: 'file-b', name: '经营汇报.md', kind: 'file' })
+      .find('.delete-sync-note').exists()).toBe(false)
+  })
+})

@@ -96,7 +96,7 @@ export interface DingTalkDocumentMapping {
   /**
    * Timestamp set when the user deletes this synced copy. Background scheduling
    * must skip stopped mappings and never rebuild them (REQ-SYNC D3). Cleared only
-   * by an explicit “重新同步此文档” action, which then re-imports via full overwrite.
+   * by an explicit “重新打开” action, which then re-imports via full overwrite.
    */
   syncStoppedAt?: string
   /** Why this mapping stopped tracking a live synced copy (REQ-SYNC D3/D4/D5/D8). */

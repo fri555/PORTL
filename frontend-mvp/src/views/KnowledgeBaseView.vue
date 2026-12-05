@@ -31,7 +31,7 @@ import type {
   SourceKnowledgeNode,
   KnowledgePermissionSnapshot,
 } from '@/types/knowledge-source'
-import { canConfigureKnowledge, canDeleteKnowledge, canRetrieveKnowledge, knowledgeRoleForPerson, type KnowledgeRole } from '@/types/knowledge-permission'
+import { canConfigureKnowledge, canDeleteKnowledge, canDownloadKnowledge, canRetrieveKnowledge, knowledgeRoleForPerson, type KnowledgeRole } from '@/types/knowledge-permission'
 import { canImportDingTalkSource, initializeDingTalkPermissions } from '@/utils/dingtalkPermissionInitialization'
 import { applyKnowledgeOwnershipTransfer } from '@/utils/knowledgeOwnership'
 import type { KnowledgeOwnershipTransfer } from '@/types/knowledge-source'
@@ -91,7 +91,7 @@ function clearSelection() {
 }
 function openMoveDialog() {
   if (!selectedIds.value.size) return
-  if (!canMoveSelection.value) {
+  if (!batchActions.value.move.enabled) {
     toast.error('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
     return
   }
@@ -214,8 +214,74 @@ function loadImportTasks(): DingTalkImportTask[] {
 }
 const importTasks = ref<DingTalkImportTask[]>(loadImportTasks())
 const move = useKnowledgeMove({ items, roleOf: effectiveResourceRole, importTasks })
-const { selectedIds, moveTargets, forbiddenIds, selectedTargets } = move
-const canMoveSelection = computed(() => selectedIds.value.size > 0 && selectedTargets.value.length === selectedIds.value.size && selectedTargets.value.every(item => item.kind === 'file'))
+const { selectedIds, moveTargets, selectedTargets } = move
+// ─── PRD M4：批量操作（按钮集合随上下文与当前节点权限变化，所选不支持则置灰）───
+const isKnowledgeFile = (target: SourceKnowledgeBase | SourceKnowledgeNode) => 'kind' in target && target.kind === 'file'
+function resolveKnowledgeTarget(id: string): SourceKnowledgeBase | SourceKnowledgeNode | null {
+  const base = items.value.find(item => item.id === id)
+  if (base) return base
+  for (const owner of items.value) {
+    const found = (findNodePath(owner.nodes ?? [], id) ?? []).at(-1)
+    if (found) return found
+  }
+  return null
+}
+const selectedResolvable = computed(() => [...selectedIds.value]
+  .map(resolveKnowledgeTarget)
+  .filter((target): target is SourceKnowledgeBase | SourceKnowledgeNode => Boolean(target)))
+// 可见性看「当前所在节点」的登录用户角色；可用与否看所选对象类型
+const batchContextNode = computed(() => nodePath.value.at(-1) ?? selected.value)
+const batchContextRole = computed(() => batchContextNode.value ? effectiveResourceRole(batchContextNode.value) : null)
+const canManageBatchContext = computed(() => Boolean(batchContextRole.value && canConfigureKnowledge(batchContextRole.value)))
+const canDownloadBatchContext = computed(() => canDownloadKnowledge(batchContextRole.value))
+const canManageResource = (target: SourceKnowledgeBase | SourceKnowledgeNode) => {
+  const role = effectiveResourceRole(target)
+  return Boolean(role && canConfigureKnowledge(role))
+}
+const batchActions = computed(() => {
+  const targets = selectedResolvable.value
+  const complete = targets.length === selectedIds.value.size
+  const allFiles = complete && targets.every(isKnowledgeFile)
+  const sameKnowledgeBase = new Set(selectedTargets.value.map(item => item.kbId)).size <= 1
+  const deletable = complete && targets.every(target => canResourceAction('delete', target))
+  if (!selected.value) {
+    return {
+      move: { visible: false, enabled: false },
+      download: { visible: false, enabled: false },
+      delete: { visible: targets.some(canManageResource), enabled: deletable },
+    }
+  }
+  return {
+    move: { visible: canManageBatchContext.value, enabled: allFiles && sameKnowledgeBase },
+    download: { visible: canDownloadBatchContext.value, enabled: allFiles && targets.every(target => canResourceAction('download', target)) },
+    delete: { visible: canManageBatchContext.value, enabled: deletable },
+  }
+})
+function downloadFiles(files: SourceKnowledgeNode[]) {
+  let started = 0
+  files.forEach((file) => {
+    const url = file.downloadUrl?.trim()
+      ? new URL(file.downloadUrl, window.location.origin).href
+      : typeof URL.createObjectURL === 'function' && file.content !== undefined
+        ? URL.createObjectURL(new Blob([file.content], { type: 'text/plain;charset=utf-8' }))
+        : ''
+    if (!url) return
+    started += 1
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = file.name
+    anchor.rel = 'noopener noreferrer'
+    anchor.click()
+    if (!file.downloadUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
+  })
+  if (started) toast.info(`已开始下载 ${started} 个文件`)
+  else toast.error('暂无可下载的文件')
+}
+function downloadSelection() {
+  if (!batchActions.value.download.enabled) return
+  const files = selectedResolvable.value.filter(target => isKnowledgeFile(target) && canResourceAction('download', target)) as SourceKnowledgeNode[]
+  if (files.length) downloadFiles(files)
+}
 watch(importTasks, tasks => {
   if (import.meta.env.MODE === 'test') return
   try { localStorage.setItem(importTaskStoreKey, JSON.stringify(tasks)) } catch { /* Prototype state remains usable for this visit. */ }
@@ -548,7 +614,7 @@ function resyncDocument(payload: { importTaskId: string; localFileId: string }) 
   if (!task) return
   const mapping = task.documentMappings.find(item => item.localFileId === payload.localFileId)
   if (!mapping) return
-  // D3：显式「重新同步此文档」是清除停止标记的唯一出路，下次调度按全量覆盖重建。
+  // D3：详情里的显式「重新打开」是清除停止标记的唯一出路，下次调度按全量覆盖重建。
   mapping.syncStoppedAt = undefined
   mapping.unboundReason = undefined
   mapping.status = '成功'
@@ -728,11 +794,15 @@ function selectItem(item: SourceKnowledgeBase | string) {
 }
 
 function handleAction(payload: {
-  kind: 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete'
+  kind: 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete' | 'download'
   target: SourceKnowledgeBase | SourceKnowledgeNode
 }) {
   if (payload.kind === 'delete' && hasKnowledgeReferences(payload.target)) { toast.error('文档已被智能体引用，请先解除引用'); return }
   if (!canResourceAction(payload.kind, payload.target)) return
+  if (payload.kind === 'download') {
+    downloadFiles('kind' in payload.target && payload.target.kind === 'file' ? [payload.target] : [])
+    return
+  }
   if (payload.kind === 'preview' && 'kind' in payload.target) {
     previewNode.value = payload.target
     closeQaPanel()
@@ -760,13 +830,14 @@ function canResourceAction(action: string, target: SourceKnowledgeBase | SourceK
   const role = effectiveResourceRole(target)
   if (!role) return false
   if (action === 'preview') return true
+  if (action === 'download') return 'kind' in target && target.kind === 'file' && canDownloadKnowledge(role)
   if (action === 'delete') {
     return canDeleteKnowledge(role, 'space' in target || target.permission?.inheritParent === false)
   }
   return canConfigureKnowledge(role)
 }
 
-type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete'
+type SidebarNodeAction = 'folder' | 'document' | 'upload' | 'import' | 'preview' | 'edit-document' | 'rename' | 'move' | 'download' | 'permission' | 'delete'
 function sidebarDestination(target: SourceKnowledgeBase | SourceKnowledgeNode, kbId: string): SourceKnowledgeBase | SourceKnowledgeNode | null {
   const base = items.value.find(item => item.id === kbId)
   if (!base) return null
@@ -805,7 +876,7 @@ function handleSidebarNodeAction(payload: { kind: SidebarNodeAction; target: Sou
     move.replaceSelection([payload.target.id])
     openMoveDialog()
   }
-  else if (payload.kind === 'preview' || payload.kind === 'edit-document' || payload.kind === 'rename' || payload.kind === 'permission' || payload.kind === 'delete') {
+  else if (payload.kind === 'preview' || payload.kind === 'edit-document' || payload.kind === 'rename' || payload.kind === 'permission' || payload.kind === 'delete' || payload.kind === 'download') {
     handleAction({ kind: payload.kind, target: payload.target })
   }
 }
@@ -1036,6 +1107,14 @@ function uploadFiles(files: File[], destinationId: string, options: { monthlyRep
     size: `${Math.max(1, Math.round(file.size / 1024))} KB${options.monthlyReport && /\.xlsx?$/i.test(file.name) ? ' · 月报解析' : /\.pptx?$/i.test(file.name) ? ' · PPT解析' : ''}`,
   }))
   destination.push(...next)
+  files.forEach((file, index) => {
+    const id = next[index]?.id
+    if (!id || !/\.(txt|md|csv|json)$/i.test(file.name)) return
+    void file.text().then((content) => {
+      const live = destination.find(node => node.id === id)
+      if (live) live.content = content
+    })
+  })
   closeDialog()
 }
 
@@ -1233,13 +1312,14 @@ defineExpose({ importTasks })
           :filtered="listFiltered"
           :can-action="canResourceAction"
           :selected-ids="selectedIds"
-          :can-move="canMoveSelection"
+          :batch="batchActions"
           @select="selectItem"
           @navigate-node="navigateNode"
           @action="handleAction"
           @toggle-select="toggleSelect"
           @toggle-all="toggleAll"
           @move="openMoveDialog"
+          @batch-download="downloadSelection"
           @batch-delete="openBatchDelete"
           @clear-selection="clearSelection"
         />
@@ -1299,7 +1379,6 @@ defineExpose({ importTasks })
       v-if="moveDialogOpen"
       :targets="moveTargets"
       :selections="selectedTargets"
-      :forbidden-ids="forbiddenIds"
       :analyze="move.analyzeMove"
       @close="moveDialogOpen = false"
       @confirm="confirmMove"

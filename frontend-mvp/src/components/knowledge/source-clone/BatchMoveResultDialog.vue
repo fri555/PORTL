@@ -48,15 +48,11 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
         </header>
 
         <div class="result-body">
-          <p class="result-summary" data-testid="move-result-summary">
-            共 {{ results.length }} 项，成功 {{ successCount }} 项、跳过 {{ skippedCount }} 项、失败 {{ failedCount }} 项
-          </p>
           <div class="result-overview">
             <span class="overview-item success"><CheckCircle2 :size="15" />成功 {{ successCount }}</span>
             <span class="overview-item skipped"><CircleSlash :size="15" />跳过 {{ skippedCount }}</span>
             <span class="overview-item failed"><XCircle :size="15" />失败 {{ failedCount }}</span>
           </div>
-          <p v-if="targetName" class="result-target">目标位置：{{ targetName }}</p>
 
           <section v-for="group in groups" :key="group.status" v-show="group.items.length" class="result-group" :class="group.status">
             <h3><span class="group-dot" />{{ group.label }}（{{ group.items.length }}）</h3>
@@ -64,7 +60,6 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
               <li v-for="item in group.items" :key="item.id" :data-testid="`result-item-${item.id}`">
                 <span class="item-name">
                   {{ item.name }}
-                  <small v-if="item.finalName">→ {{ item.finalName }}</small>
                   <span v-if="group.status === 'success' && item.syncDestinationUpdated" class="sync-tag updated">同步落点已更新</span>
                   <span v-else-if="group.status === 'success' && item.isSyncCopy === true && !item.syncDestinationUpdated" class="sync-tag unchanged">同步落点未更新</span>
                   <span v-if="item.mappingStopped" class="sync-tag stopped">同步已停止</span>
@@ -74,10 +69,11 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
             </ul>
           </section>
 
+          <p v-if="targetName" class="result-target">目标位置：{{ targetName }}</p>
+
           <p v-if="failedCount" class="partial-note">
             成功的项已照常生效，失败/跳过的项留在原地，不会整批回滚。关闭后失败项保持选中，可重新发起原操作。
           </p>
-          <p v-else class="partial-note">全部处理完成。</p>
         </div>
 
         <footer class="dialog-footer">
@@ -143,13 +139,6 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-}
-.result-summary {
-  margin: 0 0 12px;
-  color: #333;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
 }
 .overview-item {
   display: inline-flex;
@@ -226,11 +215,6 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
-}
-.item-name small {
-  display: block;
-  color: #238466;
-  font-size: 11px;
 }
 .item-reason {
   min-width: 0;

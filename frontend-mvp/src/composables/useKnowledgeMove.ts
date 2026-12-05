@@ -17,10 +17,6 @@ import { canConfigureKnowledge } from '@/types/knowledge-permission'
 // ─── 对外类型 ───────────────────────────────────────────────────────────────
 
 export type MoveItemKind = 'kb' | 'folder' | 'file'
-/** 移动后可见范围：跟随目标位置（继承上级） / 保留原单独设置 */
-export type VisibilityPolicy = 'follow' | 'keep'
-/** 目标位置已存在同名项时：自动加（2） / 跳过 */
-export type DuplicatePolicy = 'rename' | 'skip'
 export type MoveStatus = 'success' | 'skipped' | 'failed'
 
 export interface MoveSelection {
@@ -31,8 +27,6 @@ export interface MoveSelection {
   kbId: string
   kbName: string
   locationPath: string
-  /** 是否取消继承、单独设过可见范围 */
-  independentPermission: boolean
 }
 
 export interface MoveTargetOption {
@@ -51,40 +45,14 @@ export interface MoveTargetOption {
   unavailableReason?: string
 }
 
-export interface MoveSoftHint {
-  sourceDocumentId: string
-  /** 本批中被移动的同步副本名称 */
-  documentName: string
-  /** 同库内另一份副本所属任务名 */
-  taskName: string
-  /** 另一份副本的当前完整路径 */
-  path: string
-  otherCopyCount: number
-}
-
 export interface MoveAnalysis {
-  count: number
-  target: MoveTargetOption | null
-  /** D1：移动永不跨库/跨空间，恒为 false，仅保留字段兼容既有二次确认逻辑 */
-  crossSpace: boolean
-  independentCount: number
-  duplicateNames: string[]
-  visibilityChange: string
-  /** D1：本批目标与选中项是否同库 */
-  sameKnowledgeBase: boolean
-  /** D1：批量跨库整体阻断 */
+  /** 本批选中项分布在多个知识库时整体阻断，不做部分移动 */
   blockedCrossKb: boolean
   blockedCrossKbReason: string
-  /** D2：本次移动将原子回写当前落点的同步副本篇数 */
-  syncCopyCount: number
-  /** D7：同源同库软提示（命中需勾选确认，非硬阻断） */
-  softHints: MoveSoftHint[]
 }
 
 export interface MoveRequest {
   targetId: string
-  policy: VisibilityPolicy
-  duplicatePolicy: DuplicatePolicy
 }
 
 export interface MoveResult {
@@ -92,7 +60,6 @@ export interface MoveResult {
   name: string
   status: MoveStatus
   reason?: string
-  finalName?: string
   request: MoveRequest
   /** D2：本次移动命中并回写了映射当前落点 */
   syncDestinationUpdated?: boolean
@@ -180,7 +147,6 @@ interface LocatedItem {
   siblings: SourceKnowledgeNode[] | null
   index: number
   locationPath: string
-  independentPermission: boolean
 }
 
 function findNode(
@@ -197,25 +163,6 @@ function findNode(
     }
   }
   return null
-}
-
-function spaceLabel(space: KnowledgeSpace): string {
-  return space === 'personal' ? '个人空间' : '公共空间'
-}
-
-/** 生成「名称（2）.扩展名」形式的不冲突名称 */
-function uniqueName(name: string, existing: Set<string>): string {
-  const dot = name.lastIndexOf('.')
-  const hasExtension = dot > 0
-  const stem = hasExtension ? name.slice(0, dot) : name
-  const extension = hasExtension ? name.slice(dot) : ''
-  let suffix = 2
-  let candidate = `${stem}（${suffix}）${extension}`
-  while (existing.has(candidate)) {
-    suffix += 1
-    candidate = `${stem}（${suffix}）${extension}`
-  }
-  return candidate
 }
 
 export function useKnowledgeMove(options: KnowledgeMoveOptions) {
@@ -264,7 +211,6 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
         siblings: null,
         index: baseIndex,
         locationPath: base.name,
-        independentPermission: base.permission?.inheritParent === false,
       }
     }
     for (const kb of items.value) {
@@ -281,7 +227,6 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
         siblings: found.siblings,
         index: found.index,
         locationPath: [kb.name, ...found.parentChain.map((node) => node.name)].join(' / '),
-        independentPermission: found.node.permission?.inheritParent === false,
       }
     }
     return null
@@ -398,7 +343,6 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
         kbId: loc.kb.id,
         kbName: loc.kb.name,
         locationPath: loc.locationPath,
-        independentPermission: loc.independentPermission,
       })
     }
     return list
@@ -412,89 +356,18 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     return ids.length === 1 ? ids[0]! : null
   })
 
-  /**
-   * D7 软提示：本批选中的同步副本若在同一知识库内还有未一并移动的同源副本，
-   * 提交前需勾选确认。自身映射、本批其它选中项与其它知识库的副本都不计入。
-   */
-  function collectSoftHints(anchor: string | null): MoveSoftHint[] {
-    if (!importTasks || !anchor) return []
-    const selectedResourceIds = new Set<string>()
-    const selectedSyncDocs = new Map<string, string>()
-    const collectSelected = (node: SourceKnowledgeNode) => {
-      selectedResourceIds.add(node.id)
-      if (node.kind === 'file' && node.sourceDocumentId && !selectedSyncDocs.has(node.sourceDocumentId)) {
-        selectedSyncDocs.set(node.sourceDocumentId, node.name)
-      }
-      node.children?.forEach(collectSelected)
-    }
-    for (const id of selectedIds.value) {
-      const loc = locate(id)
-      if (loc?.node) collectSelected(loc.node)
-    }
-
-    const hints: MoveSoftHint[] = []
-    for (const [sourceDocumentId, documentName] of selectedSyncDocs) {
-      let otherCopyCount = 0
-      let taskName = ''
-      let path = ''
-      for (const task of importTasks.value) {
-        for (const mapping of task.documentMappings) {
-          if (mapping.sourceDocumentId !== sourceDocumentId) continue
-          if (selectedResourceIds.has(mapping.localFileId)) continue
-          const other = locate(mapping.localFileId)
-          if (!other?.node || other.node.kind !== 'file' || other.kb.id !== anchor) continue
-          otherCopyCount += 1
-          if (!taskName) {
-            taskName = task.name || task.importTaskId
-            path = `${other.locationPath} / ${other.node.name}`
-          }
-        }
-      }
-      if (otherCopyCount > 0) hints.push({ sourceDocumentId, documentName, taskName, path, otherCopyCount })
-    }
-    return hints
-  }
-
-  // ─── 提交前分析（驱动确认弹窗文案与二次确认） ─────────────────────────────
-  function analyzeMove(targetId: string): MoveAnalysis {
-    const target = moveTargets.value.find((item) => item.id === targetId) ?? null
-    const selections = selectedTargets.value
+  // ─── 提交前分析（只保留跨库整体阻断） ─────────────────────────────────────
+  function analyzeMove(): MoveAnalysis {
     const blockedCrossKb = crossKbBlocked.value
     const blockedCrossKbReason = blockedCrossKb
-      ? `已选中的 ${selections.length} 项分布在 ${selectionKbIds.value.size} 个知识库，本期移动不支持跨库，请分开操作`
+      ? `已选中的 ${selectedTargets.value.length} 项分布在 ${selectionKbIds.value.size} 个知识库，本期移动不支持跨库，请分开操作`
       : ''
-    const sameKnowledgeBase = Boolean(target) && !blockedCrossKb
-    // D1：移动恒在同一知识库内发生，不再产生跨库/跨空间变化；crossSpace 恒为 false，
-    //     二次确认改由「同库内可见范围变化」（独立权限项）驱动。
-    const crossSpace = false
-    const independentCount = selections.filter((item) => item.independentPermission).length
-    const syncCopyCount = selections.reduce((total, item) => {
-      const loc = locate(item.id)
-      return total + (loc?.node?.sourceDocumentId ? 1 : 0)
-    }, 0)
-    const children = targetChildren(targetId)
-    const occupied = new Set(children?.map((node) => node.name) ?? [])
-    const duplicateNames = selections
-      .filter((item) => {
-        if (item.kind === 'kb' || !occupied.has(item.name)) return false
-        // 源就是目标位置时属于「无需移动」，不算重名冲突
-        const loc = locate(item.id)
-        return loc?.siblings !== children
-      })
-      .map((item) => item.name)
-
-    let visibilityChange = '尚未选择目标位置'
-    if (target) {
-      const to = spaceLabel(target.space)
-      visibilityChange = `可见范围保持在「${to}」，默认跟随目标位置`
-    }
-    const softHints = collectSoftHints(blockedCrossKb ? null : anchorKbId.value)
-    return { count: selections.length, target, crossSpace, independentCount, duplicateNames, visibilityChange, sameKnowledgeBase, blockedCrossKb, blockedCrossKbReason, syncCopyCount, softHints }
+    return { blockedCrossKb, blockedCrossKbReason }
   }
 
   // ─── 执行移动（剪切；逐项成功/跳过/失败，不整批回滚） ─────────────────────
-  function applyVisibility(node: SourceKnowledgeNode, policy: VisibilityPolicy) {
-    if (policy === 'keep') return
+  /** 移动后可见范围一律跟随目标位置（继承上级） */
+  function applyVisibility(node: SourceKnowledgeNode) {
     const previous = node.permission
     if (!previous) return // 无独立快照即天然继承上级
     node.permission = { ...previous, inheritParent: true, revision: previous.revision + 1 }
@@ -533,19 +406,15 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
       return { ...resultBase, status: 'skipped', reason: '已在目标位置，无需移动' }
     }
 
-    const occupied = new Set(children.map((child) => child.name))
-    let finalName = node.name
-    if (occupied.has(finalName)) {
-      // D7：同步副本在目标位置命中同名一律阻断，不得自动加「（2）」后缀（修正现状）；
-      //     普通文件维持既有 rename/skip 语义，不改全局默认。
-      if (node.sourceDocumentId) {
-        return { ...resultBase, status: 'failed', reason: '同步副本在目标位置已存在同名文档，移动会产生重复副本，已阻断' }
+    // 目标位置已存在同名项时该项判失败，不覆盖、不自动改名，失败原因在移动结果弹窗展示。
+    if (children.some((child) => child.name === node.name)) {
+      return {
+        ...resultBase,
+        status: 'failed',
+        reason: node.sourceDocumentId
+          ? '目标位置已存在同名文档，移动会产生重复副本，未移动'
+          : '目标位置已存在同名项，未移动（不覆盖、不自动改名）',
       }
-      if (request.duplicatePolicy === 'skip') {
-        return { ...resultBase, status: 'skipped', reason: '目标位置已存在同名项，已跳过（不覆盖）' }
-      }
-      finalName = uniqueName(finalName, occupied)
-      occupied.add(finalName)
     }
 
     // D1：移动不得跨库——目标必须与源同库（防御式校验，UI 已按同库枚举目标）。
@@ -555,8 +424,7 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
 
     // 剪切：先从原位置移除，再放入目标容器
     siblings.splice(loc.index, 1)
-    node.name = finalName
-    applyVisibility(node, request.policy)
+    applyVisibility(node)
     children.push(node)
 
     // D2：剪切完成后原子回写命中映射的当前落点（同库一层内移动不触发重新同步）。
@@ -565,7 +433,6 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
     return {
       ...resultBase,
       status: 'success',
-      ...(finalName !== resultBase.name ? { finalName } : {}),
       ...(syncUpdated > 0 ? { syncDestinationUpdated: true } : {}),
     }
   }
@@ -665,7 +532,7 @@ export function useKnowledgeMove(options: KnowledgeMoveOptions) {
   // ─── 批量删除 ────────────────────────────────────────────────────────────
   function executeDelete(onlyIds?: string[]): MoveResult[] {
     const ids = onlyIds ?? [...selectedIds.value]
-    const request: MoveRequest = { targetId: '', policy: 'keep', duplicatePolicy: 'skip' }
+    const request: MoveRequest = { targetId: '' }
     const results: MoveResult[] = []
     // 单删与批删收敛为同一路径（REQ-SYNC-009）：先收集成功删除的资源子树 id，
     // 删除完成后统一交给 applyDeleteToMappings 处置映射（写停止标记、任务保留、

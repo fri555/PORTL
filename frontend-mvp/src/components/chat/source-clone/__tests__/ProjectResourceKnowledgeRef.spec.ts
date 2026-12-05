@@ -305,7 +305,7 @@ describe('项目资源池：云端资源可以是从知识库导入的文档（B
     const move = useKnowledgeMove({ items, roleOf: () => 'MANAGER' })
     move.replaceSelection(['alpha-folder'])
     await nextTick()
-    const [result] = move.executeMove({ targetId: 'alpha-folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'alpha-folder-b' })
     expect(result).toMatchObject({ id: 'alpha-folder', status: 'failed' })
     expect(result.reason).toContain('本期仅支持文件移动')
 
