@@ -85,7 +85,7 @@ describe('useKnowledgeMove', () => {
     await nextTick()
 
     expect(move.moveTargets.value).toEqual([])
-    const [result] = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-one-level' })
     expect(result).toMatchObject({ id: 'folder-deep', name: '深层文件夹', status: 'failed' })
     expect(result?.reason).toBe('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
     const kbSource = items.value.find(item => item.id === 'kb-source')!
@@ -102,7 +102,7 @@ describe('useKnowledgeMove', () => {
     await nextTick()
 
     expect(move.moveTargets.value).toEqual([])
-    const [result] = move.executeMove({ targetId: 'kb-target', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'kb-target' })
     expect(result).toMatchObject({ status: 'failed', itemKind: 'kb' })
     expect(result?.reason).toContain('仅支持文件移动')
   })
@@ -114,7 +114,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-source'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'folder-deep-2', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-deep-2' })
     expect(result).toMatchObject({ id: 'file-source', status: 'failed' })
     expect(result.reason).toBe('本期不支持更深层级')
     // 失败项保留勾选且树未被打扰
@@ -174,13 +174,12 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-source', 'file-target'])
     await nextTick()
 
-    const analysis = move.analyzeMove('folder-one-level')
+    const analysis = move.analyzeMove()
     expect(analysis.blockedCrossKb).toBe(true)
     expect(analysis.blockedCrossKbReason).toContain('本期移动不支持跨库')
-    expect(analysis.sameKnowledgeBase).toBe(false)
     expect(move.moveTargets.value).toEqual([])
 
-    const results = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
+    const results = move.executeMove({ targetId: 'folder-one-level' })
     expect(results.map(result => result.status)).toEqual(['failed', 'failed'])
     expect(results.every(result => !result.syncDestinationUpdated)).toBe(true)
     expect(items.value).toEqual(before)
@@ -217,166 +216,11 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-source'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'folder-deep', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-deep' })
     expect(result).toMatchObject({ id: 'file-source', status: 'success', syncDestinationUpdated: true })
     const mapping = importTasks.value[0]!.documentMappings[0]!
     expect(mapping.currentDestinationId).toBe('folder-deep')
     expect(mapping.currentDestinationPath).toBe('来源知识库 / 深层文件夹')
-  })
-
-  // D7：同源同库软提示——同库另有未一并移动的同源副本时命中；自身映射与跨库副本不计入。
-  it('reports a same-knowledge-base soft hint for another copy of the selected sync document', async () => {
-    const items = ref<SourceKnowledgeBase[]>([
-      {
-        id: 'kb-dup',
-        name: '副本库',
-        owner: '测试用户',
-        createdAt: '2026-11-15',
-        space: 'public',
-        nodes: [
-          {
-            id: 'folder-a',
-            name: '甲',
-            kind: 'folder',
-            owner: '测试用户',
-            updatedAt: '2026-11-15',
-            children: [
-              { id: 'file-a', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-            ],
-          },
-          {
-            id: 'folder-b',
-            name: '乙',
-            kind: 'folder',
-            owner: '测试用户',
-            updatedAt: '2026-11-15',
-            children: [
-              { id: 'file-b', name: '方案备份.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-            ],
-          },
-        ],
-      },
-      {
-        id: 'kb-other',
-        name: '其他库',
-        owner: '测试用户',
-        createdAt: '2026-11-15',
-        space: 'public',
-        nodes: [
-          { id: 'file-c', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-        ],
-      },
-    ])
-    const importTasks = ref<DingTalkImportTask[]>([
-      {
-        importTaskId: 'task-main',
-        name: '主任务',
-        platformUserId: 'u1',
-        userAlias: '测试',
-        destinationId: 'folder-a',
-        destinationPath: '副本库 / 甲',
-        latestSyncAt: '2026-11-15',
-        status: '同步成功',
-        documentMappings: [
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-a', status: '成功', currentDestinationId: 'folder-a', currentDestinationPath: '副本库 / 甲' },
-        ],
-      },
-      {
-        importTaskId: 'task-archive',
-        name: '归档任务',
-        platformUserId: 'u1',
-        userAlias: '测试',
-        destinationId: 'folder-b',
-        destinationPath: '副本库 / 乙',
-        latestSyncAt: '2026-11-15',
-        status: '同步成功',
-        documentMappings: [
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-b', status: '成功', currentDestinationId: 'folder-b', currentDestinationPath: '副本库 / 乙' },
-        ],
-      },
-      {
-        importTaskId: 'task-other',
-        name: '外部任务',
-        platformUserId: 'u1',
-        userAlias: '测试',
-        destinationId: 'kb-other',
-        destinationPath: '其他库',
-        latestSyncAt: '2026-11-15',
-        status: '同步成功',
-        documentMappings: [
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-c', status: '成功', currentDestinationId: 'kb-other', currentDestinationPath: '其他库' },
-        ],
-      },
-    ])
-    const move = moveFor(items, importTasks)
-    move.replaceSelection(['file-a'])
-    await nextTick()
-
-    const analysis = move.analyzeMove('kb-dup')
-    expect(analysis.softHints).toHaveLength(1)
-    expect(analysis.softHints[0]).toMatchObject({
-      sourceDocumentId: 'doc-dup',
-      documentName: '方案.pdf',
-      taskName: '归档任务',
-      otherCopyCount: 1,
-    })
-    expect(analysis.softHints[0]!.path).toContain('乙')
-    expect(analysis.softHints[0]!.path).toContain('方案备份.pdf')
-    expect(analysis.softHints[0]!.path).not.toContain('其他库')
-  })
-
-  it('clears the soft hint when same-source copies are selected together and excludes cross-knowledge-base copies', async () => {
-    const items = ref<SourceKnowledgeBase[]>([
-      {
-        id: 'kb-dup',
-        name: '副本库',
-        owner: '测试用户',
-        createdAt: '2026-11-15',
-        space: 'public',
-        nodes: [
-          { id: 'file-a', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-          { id: 'file-b', name: '方案备份.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-        ],
-      },
-      {
-        id: 'kb-other',
-        name: '其他库',
-        owner: '测试用户',
-        createdAt: '2026-11-15',
-        space: 'public',
-        nodes: [
-          { id: 'file-c', name: '方案.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15', sourceDocumentId: 'doc-dup' },
-        ],
-      },
-    ])
-    const importTasks = ref<DingTalkImportTask[]>([
-      {
-        importTaskId: 'task-main',
-        platformUserId: 'u1',
-        userAlias: '测试',
-        destinationId: 'kb-dup',
-        destinationPath: '副本库',
-        latestSyncAt: '2026-11-15',
-        status: '同步成功',
-        documentMappings: [
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-a', status: '成功' },
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-b', status: '成功' },
-          { sourceDocumentId: 'doc-dup', sourceName: '方案', localFileId: 'file-c', status: '成功' },
-        ],
-      },
-    ])
-    const move = moveFor(items, importTasks)
-
-    move.replaceSelection(['file-a', 'file-b'])
-    await nextTick()
-    expect(move.analyzeMove('kb-dup').softHints).toHaveLength(0)
-
-    move.replaceSelection(['file-a'])
-    await nextTick()
-    const hints = move.analyzeMove('kb-dup').softHints
-    expect(hints).toHaveLength(1)
-    expect(hints[0]!.path).toContain('方案备份.pdf')
-    expect(hints[0]!.path).not.toContain('其他库')
   })
 
   // D7：同步副本同名一律硬阻断，不得自动加「（2）」后缀（历史实现会加后缀）。
@@ -416,12 +260,58 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-a'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-b' })
     expect(result.status).toBe('failed')
     expect(result.reason).toContain('同名')
     const kb = items.value[0]!
     expect(kb.nodes![0]!.children!.map(node => node.id)).toEqual(['file-a'])
     expect(kb.nodes![1]!.children!.map(node => node.id)).toEqual(['file-b'])
+    expect(move.selectedIds.value.has('file-a')).toBe(true)
+  })
+
+  // 重名一律判失败：普通文件命中同名同样不覆盖、不自动加「（2）」后缀，原因在结果里给出。
+  it('fails a plain file that collides by name at the target position instead of renaming it', async () => {
+    const items = ref<SourceKnowledgeBase[]>([
+      {
+        id: 'kb-plain',
+        name: '普通库',
+        owner: '测试用户',
+        createdAt: '2026-11-15',
+        space: 'public',
+        nodes: [
+          {
+            id: 'folder-a',
+            name: '甲',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-a', name: '制度.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15' },
+            ],
+          },
+          {
+            id: 'folder-b',
+            name: '乙',
+            kind: 'folder',
+            owner: '测试用户',
+            updatedAt: '2026-11-15',
+            children: [
+              { id: 'file-b', name: '制度.pdf', kind: 'file', owner: '测试用户', updatedAt: '2026-11-15' },
+            ],
+          },
+        ],
+      },
+    ])
+    const move = moveFor(items)
+    move.replaceSelection(['file-a'])
+    await nextTick()
+
+    const [result] = move.executeMove({ targetId: 'folder-b' })
+    expect(result.status).toBe('failed')
+    expect(result.reason).toBe('目标位置已存在同名项，未移动（不覆盖、不自动改名）')
+    const kb = items.value[0]!
+    expect(kb.nodes![0]!.children!.map(node => node.id)).toEqual(['file-a'])
+    expect(kb.nodes![1]!.children!.map(node => node.name)).toEqual(['制度.pdf'])
     expect(move.selectedIds.value.has('file-a')).toBe(true)
   })
 
@@ -483,7 +373,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-stop'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-b' })
     expect(result).toMatchObject({ status: 'success', syncDestinationUpdated: true })
     const mapping = importTasks.value[0]!.documentMappings[0]!
     expect(mapping.currentDestinationId).toBe('folder-b')
@@ -521,7 +411,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['folder-deep'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'folder-one-level', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-one-level' })
     expect(result.status).toBe('failed')
     expect(result).not.toHaveProperty('syncDestinationUpdated')
     const mapping = importTasks.value[0]!.documentMappings[0]!
@@ -590,7 +480,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['pkg'])
     await nextTick()
 
-    const [result] = move.executeMove({ targetId: 'kb-legacy', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'kb-legacy' })
     expect(result).toMatchObject({ status: 'failed' })
     expect(result?.reason).toContain('仅支持文件移动')
     const [direct, nested] = importTasks.value[0]!.documentMappings
@@ -628,7 +518,7 @@ describe('useKnowledgeMove', () => {
     await nextTick()
 
     expect(move.moveTargets.value).toEqual([])
-    const results = move.executeMove({ targetId: 'fb', policy: 'follow', duplicatePolicy: 'rename' })
+    const results = move.executeMove({ targetId: 'fb' })
     expect(results.map(result => result.status)).toEqual(['failed', 'failed'])
     expect(results.every(result => result.reason?.includes('仅支持文件移动'))).toBe(true)
     const fb = items.value[0]!.nodes!.find(node => node.id === 'fb')!
@@ -655,7 +545,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-move', 'file-stay'])
     await nextTick()
 
-    const results = move.executeMove({ targetId: 'folder-b', policy: 'follow', duplicatePolicy: 'skip' })
+    const results = move.executeMove({ targetId: 'folder-b' })
 
     expect(results.map(result => result.status)).toEqual(['success', 'skipped'])
     expect(results[1]!.reason).toBeTruthy()
@@ -767,7 +657,7 @@ describe('useKnowledgeMove', () => {
     await nextTick()
 
     expect(move.forbiddenIds.value).toEqual(new Set(['folder-deep', 'folder-deep-2']))
-    const [result] = move.executeMove({ targetId: 'folder-deep', policy: 'follow', duplicatePolicy: 'rename' })
+    const [result] = move.executeMove({ targetId: 'folder-deep' })
     expect(result).toMatchObject({ status: 'failed' })
     expect(result?.reason).toContain('仅支持文件移动')
   })
@@ -779,7 +669,7 @@ describe('useKnowledgeMove', () => {
     move.replaceSelection(['file-source', 'file-target'])
     await nextTick()
 
-    const analysis = move.analyzeMove('folder-one-level')
+    const analysis = move.analyzeMove()
     expect(analysis.blockedCrossKb).toBe(true)
     expect(analysis.blockedCrossKbReason).toContain('2 项')
     expect(analysis.blockedCrossKbReason).toContain('2 个知识库')

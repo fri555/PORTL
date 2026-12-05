@@ -23,100 +23,147 @@ const selection: MoveSelection = {
   kbId: 'kb-1',
   kbName: '目标知识库',
   locationPath: '目标知识库',
-  independentPermission: false,
 }
 
-function buildAnalysis(hasSoftHint: boolean): MoveAnalysis {
+const deepTarget: MoveTargetOption = {
+  id: 'folder-deep',
+  name: '考勤与休假',
+  path: '目标知识库 / 目标文件夹 / 考勤与休假',
+  space: 'public',
+  kind: 'folder',
+  depth: 2,
+  writable: true,
+  kbId: 'kb-1',
+  selectable: false,
+  unavailableReason: '本期不支持更深层级',
+}
+
+const kbTarget: MoveTargetOption = {
+  id: 'kb-1',
+  name: '目标知识库',
+  path: '目标知识库',
+  space: 'public',
+  kind: 'kb',
+  depth: 0,
+  writable: true,
+  kbId: 'kb-1',
+  selectable: true,
+}
+
+function buildAnalysis(blockedCrossKb: boolean): MoveAnalysis {
   return {
-    count: 1,
-    target,
-    crossSpace: false,
-    independentCount: 0,
-    duplicateNames: [],
-    visibilityChange: '可见范围保持在「公共空间」，默认跟随目标位置',
-    sameKnowledgeBase: true,
-    blockedCrossKb: false,
-    blockedCrossKbReason: '',
-    syncCopyCount: 1,
-    softHints: hasSoftHint
-      ? [{
-          sourceDocumentId: 'doc-1',
-          documentName: '方案.pdf',
-          taskName: '归档任务',
-          path: '目标知识库 / 乙 / 方案备份.pdf',
-          otherCopyCount: 1,
-        }]
-      : [],
+    blockedCrossKb,
+    blockedCrossKbReason: blockedCrossKb ? '已选中的 2 项分布在 2 个知识库，本期移动不支持跨库，请分开操作' : '',
   }
 }
 
-function mountDialog(hasSoftHint: boolean) {
+function mountDialog(blockedCrossKb = false) {
   return mount(MoveFilesDialog, {
     props: {
       targets: [target],
       selections: [selection],
-      forbiddenIds: new Set<string>(),
-      analyze: () => buildAnalysis(hasSoftHint),
+      analyze: () => buildAnalysis(blockedCrossKb),
     },
     global: { stubs: { Teleport: true } },
     attachTo: document.body,
   })
 }
 
-async function openConfirmStep(wrapper: ReturnType<typeof mountDialog>) {
-  await wrapper.get('[data-testid="move-target-folder-target"]').trigger('click')
-  const next = wrapper.findAll('button').find(button => button.text() === '下一步')
-  expect(next).toBeDefined()
-  await next!.trigger('click')
+function submitButton(wrapper: ReturnType<typeof mountDialog>) {
+  return wrapper.findAll('button').find(button => button.text() === '确认移动')!
 }
 
-describe('MoveFilesDialog soft hint', () => {
-  it('uses file-only movement copy', () => {
-    const wrapper = mountDialog(false)
+describe('MoveFilesDialog', () => {
+  it('uses file-only movement copy in a single step', () => {
+    const wrapper = mountDialog()
     try {
       expect(wrapper.get('.dialog-header h2').text()).toBe('移动文件')
       expect(wrapper.get('.move-hint').text()).toContain('本期仅支持文件移动')
       expect(wrapper.get('.move-hint').text()).toContain('知识库与文件夹不支持移动')
+      expect(wrapper.get('.move-hint').text()).not.toContain('不会重新同步')
       expect(wrapper.text()).not.toContain('文件夹不能被移入文件夹')
+      // 确认环节已删除：不再出现汇总、可见范围处理方式、同名处理与同源副本软提示
+      expect(wrapper.find('.move-summary').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('可见范围处理方式')
+      expect(wrapper.text()).not.toContain('同名处理')
+      expect(wrapper.find('[data-testid="move-soft-hint"]').exists()).toBe(false)
+      expect(wrapper.findAll('button').some(button => button.text() === '下一步')).toBe(false)
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('requires acknowledging the same-source hint before submitting', async () => {
+  it('keeps the submit button disabled until a target position is chosen', async () => {
+    const wrapper = mountDialog()
+    try {
+      expect((submitButton(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      await wrapper.get('[data-testid="move-target-folder-target"]').trigger('click')
+      expect((submitButton(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('submits the chosen target in one step', async () => {
+    const wrapper = mountDialog()
+    try {
+      await wrapper.get('[data-testid="move-target-folder-target"]').trigger('click')
+      await submitButton(wrapper).trigger('click')
+      expect(wrapper.emitted('confirm')?.[0]?.[0]).toEqual({ targetId: 'folder-target' })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('renders targets as a tree with deeper levels visible but disabled', () => {
+    const wrapper = mount(MoveFilesDialog, {
+      props: {
+        targets: [kbTarget, target, deepTarget],
+        selections: [selection],
+        analyze: () => buildAnalysis(false),
+      },
+      global: { stubs: { Teleport: true } },
+      attachTo: document.body,
+    })
+    try {
+      const rows = wrapper.findAll('[role="treeitem"]')
+      expect(rows.map(row => row.attributes('aria-level'))).toEqual(['1', '2', '3'])
+      expect(rows[0].attributes('aria-expanded')).toBe('true')
+      expect(rows[2].attributes('aria-expanded')).toBeUndefined()
+      expect((rows[2].get('.target-choice').element as HTMLButtonElement).disabled).toBe(true)
+      expect(rows[2].text()).toContain('本期不支持更深层级')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('hides descendants when a parent is collapsed', async () => {
+    const wrapper = mount(MoveFilesDialog, {
+      props: {
+        targets: [kbTarget, target, deepTarget],
+        selections: [selection],
+        analyze: () => buildAnalysis(false),
+      },
+      global: { stubs: { Teleport: true } },
+      attachTo: document.body,
+    })
+    try {
+      await wrapper.get('.target-expand').trigger('click')
+      expect(wrapper.findAll('[role="treeitem"]')).toHaveLength(1)
+      await wrapper.get('.target-expand').trigger('click')
+      expect(wrapper.findAll('[role="treeitem"]')).toHaveLength(3)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('blocks the whole batch when the selection spans knowledge bases', async () => {
     const wrapper = mountDialog(true)
     try {
-      await openConfirmStep(wrapper)
-      expect(wrapper.get('[data-testid="move-soft-hint"]').text()).toContain('归档任务')
-
-      const submit = wrapper.findAll('button').find(button => button.text() === '确认移动')!
-      expect((submit.element as HTMLButtonElement).disabled).toBe(true)
-
-      await wrapper.get('[data-testid="move-soft-hint-ack"]').setValue(true)
-      const enabledSubmit = wrapper.findAll('button').find(button => button.text() === '确认移动')!
-      expect((enabledSubmit.element as HTMLButtonElement).disabled).toBe(false)
-
-      await enabledSubmit.trigger('click')
-      expect(wrapper.emitted('confirm')?.[0]?.[0]).toEqual({
-        targetId: 'folder-target',
-        policy: 'follow',
-        duplicatePolicy: 'rename',
-      })
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('submits without the soft acknowledgement when there is no same-source hint', async () => {
-    const wrapper = mountDialog(false)
-    try {
-      await openConfirmStep(wrapper)
-      expect(wrapper.find('[data-testid="move-soft-hint"]').exists()).toBe(false)
-
-      const submit = wrapper.findAll('button').find(button => button.text() === '确认移动')!
-      expect((submit.element as HTMLButtonElement).disabled).toBe(false)
-      await submit.trigger('click')
-      expect(wrapper.emitted('confirm')).toHaveLength(1)
+      expect(wrapper.get('[data-testid="move-cross-kb-block"]').text()).toContain('本期不支持跨知识库移动')
+      expect((submitButton(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      await submitButton(wrapper).trigger('click')
+      expect(wrapper.emitted('confirm')).toBeUndefined()
     } finally {
       wrapper.unmount()
     }

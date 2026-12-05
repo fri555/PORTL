@@ -103,7 +103,7 @@ describe('KnowledgeSidebar node actions', () => {
       expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ kbId: 'kb-one', nodeId: 'file-synced', kind: 'file' })
       await synced.get('button[aria-label="会议纪要.docx更多操作"]').trigger('click')
       expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '预览', '移动', '权限管理', '删除',
+        '预览', '下载', '移动', '权限管理', '删除',
       ])
     } finally {
       wrapper.unmount()
@@ -277,7 +277,7 @@ describe('KnowledgeSidebar node actions', () => {
       await wrapper.get('button[aria-label="制度.pdf更多操作"]').trigger('click')
       const menu = wrapper.get('[role="menu"]')
       expect(menu.findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-        '预览', '移动', '权限管理', '删除',
+        '预览', '下载', '移动', '权限管理', '删除',
       ])
       await menu.get('[role="menuitem"][aria-label="移动"]').trigger('click')
       expect(wrapper.emitted('node-action')?.at(-1)).toEqual([{ kind: 'move', target: file, kbId: 'kb-one' }])

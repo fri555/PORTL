@@ -12,7 +12,8 @@ import {
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 
 type KnowledgeTarget = SourceKnowledgeBase | SourceKnowledgeNode
-type KnowledgeAction = 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete'
+type KnowledgeAction = 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete' | 'download'
+type BatchGate = { visible: boolean; enabled: boolean }
 
 const props = withDefaults(
   defineProps<{
@@ -23,10 +24,18 @@ const props = withDefaults(
     canAction?: (action: KnowledgeAction, target: KnowledgeTarget) => boolean
     selectedIds?: Set<string>
     filtered?: boolean
-    canMove?: boolean
+    batch?: { move: BatchGate; download: BatchGate; delete: BatchGate }
   }>(),
-  { detail: null, nodes: () => [], selectedIds: () => new Set<string>(), canMove: true },
+  { detail: null, nodes: () => [], selectedIds: () => new Set<string>() },
 )
+
+const batchGates = computed(() => props.batch ?? {
+  move: { visible: true, enabled: true },
+  download: { visible: true, enabled: true },
+  delete: { visible: true, enabled: true },
+})
+
+const isDownloadable = (node: SourceKnowledgeNode) => Boolean(node.downloadUrl?.trim()) || node.content !== undefined
 
 const emit = defineEmits<{
   select: [item: SourceKnowledgeBase]
@@ -35,6 +44,7 @@ const emit = defineEmits<{
   'toggle-select': [id: string]
   'toggle-all': [ids: string[], checked: boolean]
   move: []
+  'batch-download': []
   'batch-delete': []
   'clear-selection': []
 }>()
@@ -146,8 +156,9 @@ onBeforeUnmount(() => {
         <small v-if="hasOtherLocationSelection">（含其它位置或筛选外的已选项）</small>
       </span>
       <div class="knowledge-table__batch-actions">
-        <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" :disabled="!canMove" :title="canMove ? '移动所选文件' : '仅支持文件移动，请取消选择知识库或文件夹'" @click="emit('move')">移动</button>
-        <button type="button" class="knowledge-table__batch-button danger" aria-label="批量删除" @click="emit('batch-delete')">批量删除</button>
+        <button v-if="batchGates.move.visible" type="button" class="knowledge-table__batch-button" aria-label="批量移动" :disabled="!batchGates.move.enabled" @click="emit('move')">移动</button>
+        <button v-if="batchGates.download.visible" type="button" class="knowledge-table__batch-button ghost" aria-label="批量下载" :disabled="!batchGates.download.enabled" @click="emit('batch-download')">下载</button>
+        <button v-if="batchGates.delete.visible" type="button" class="knowledge-table__batch-button danger" aria-label="批量删除" :disabled="!batchGates.delete.enabled" @click="emit('batch-delete')">删除</button>
         <button type="button" class="knowledge-table__batch-button ghost" aria-label="取消选择" @click="emit('clear-selection')">取消选择</button>
       </div>
     </div>
@@ -302,6 +313,7 @@ onBeforeUnmount(() => {
                 <Eye :size="14" />预览
               </button>
               <button v-if="node.kind === 'file' && node.content !== undefined" type="button" role="menuitem" :disabled="canAction && !canAction('edit-document', node)" @click="chooseAction($event, 'edit-document', node)">编辑文档</button>
+              <button v-if="node.kind === 'file' && (!canAction || canAction('download', node))" type="button" role="menuitem" :disabled="!isDownloadable(node)" @click="chooseAction($event, 'download', node)">下载</button>
               <button type="button" role="menuitem" :disabled="canAction && !canAction('rename', node)" @click="chooseAction($event, 'rename', node)">重命名</button>
               <button type="button" role="menuitem" :disabled="canAction && !canAction('permission', node)" @click="chooseAction($event, 'permission', node)">权限管理</button>
               <button type="button" role="menuitem" class="knowledge-table__menu-delete" :disabled="canAction && !canAction('delete', node)" :title="canAction && !canAction('delete', node) ? '需要可管理权限' : ''" @click="chooseAction($event, 'delete', node)">删除</button>
