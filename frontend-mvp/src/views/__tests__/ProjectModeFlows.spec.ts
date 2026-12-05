@@ -122,20 +122,20 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(validateProjectName('ABC', ['ABC ']).reason).toBe('duplicate')
   })
 
-  it('删除项目会连带清除项目提示词与资源池文件，会话保留并变为未分组', () => {
+  it('删除项目只解散分组：项目提示词快照与资源池文件保留，会话保留并变为未分组', () => {
     const store = useProjectsStore()
     store.putSessionPromptSnapshot('expert-top-status', 'project-a', composeSessionSystemPrompt('智能体基础提示词', '项目补充提示词'))
     store.removeProject('project-a')
 
     expect(store.projects.some(project => project.id === 'project-a')).toBe(false)
-    expect(store.projects.find(project => project.id === 'project-a')?.systemPrompt).toBeUndefined()
-    expect(store.files.filter(file => file.scope === 'project' && file.projectId === 'project-a')).toHaveLength(0)
-    // 其他项目的资源池与会话内文件不受影响
-    expect(store.files.map(file => file.id)).toEqual(['file-b1', 'file-s1'])
+    // 项目提示词快照与资源池文件不随分组解散而清除
+    expect(store.sessionPromptSnapshot('expert-top-status')?.systemPrompt).toContain('项目补充提示词')
+    expect(store.files.filter(file => file.scope === 'project' && file.projectId === 'project-a').map(file => file.id))
+      .toEqual(['file-a1', 'file-a2', 'file-a3'])
+    expect(store.files.map(file => file.id)).toEqual(['file-a1', 'file-a2', 'file-a3', 'file-b1', 'file-s1'])
     // 会话本身没有被删除，只是不再有归属，即未分组
     expect(store.projectOfSession('expert-top-status')).toBeUndefined()
     expect(store.sessionFiles('expert-top-status').map(file => file.id)).toEqual(['file-s1'])
-    expect(store.sessionPromptSnapshot('expert-top-status')).toBeUndefined()
   })
 
   it('仅项目内新建会话固化提示词快照，且拼接顺序是智能体系统提示词在前', async () => {
@@ -231,7 +231,7 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(getComputedStyle(looseGroup).order).toBe('3')
   })
 
-  it('项目「更多」菜单承载重命名/移动/删除，删除弹窗使用权威文案并带任务计数', async () => {
+  it('项目「更多」菜单承载重命名/删除，删除弹窗使用权威文案并带任务计数', async () => {
     const store = useProjectsStore()
     const { wrapper } = await mountAt('/chat?sidebar=1')
     const renameDialog = () => wrapper.get('[role="dialog"][aria-label="重命名项目"]')
@@ -248,7 +248,7 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     await wrapper.get('[data-testid="project-menu-trigger-project-a"]').trigger('click')
     const menu = wrapper.get('[data-testid="project-menu-project-a"]')
     expect(menu.text()).toContain('重命名')
-    expect(menu.text()).toContain('移动')
+    expect(menu.text()).not.toContain('移动')
     expect(menu.text()).toContain('删除')
 
     await menuItem(menu, '重命名').trigger('click')
@@ -286,7 +286,7 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     await flushPromises()
 
     expect(store.projects.some(project => project.id === 'project-a')).toBe(false)
-    expect(store.files.filter(file => file.scope === 'project' && file.projectId === 'project-a')).toHaveLength(0)
+    expect(store.files.filter(file => file.scope === 'project' && file.projectId === 'project-a')).toHaveLength(3)
     expect(wrapper.find('[data-testid="project-project-a"]').exists()).toBe(false)
     const looseGroup = wrapper.get('[data-testid="all-sessions-group"]')
     expect(looseGroup.find('[data-testid="session-expert-top-status"]').exists()).toBe(true)
@@ -364,32 +364,24 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(router.currentRoute.value.query.project).toBeUndefined()
   })
 
-  it('项目「移动」调整项目区顺序：手动顺序优先，到边界即禁用', async () => {
+  it('项目菜单只有重命名与删除，项目顺序按项目内最新任务时间倒序、无任务时取项目创建时间，且不提供手动调整', async () => {
     const store = useProjectsStore()
     store.projects = [
-      { id: 'project-late', name: '早建立·最近活跃', sessionIds: [], createdAt: '2026-01-01 09:00', updatedAt: '2026-11-30 09:00' },
-      { id: 'project-fresh', name: '新建立·久未活跃', sessionIds: [], createdAt: '2026-11-20 09:00', updatedAt: '2026-11-21 09:00' },
+      { id: 'project-late', name: '早建立·无任务', sessionIds: [], createdAt: '2026-01-01 09:00', updatedAt: '2026-11-30 09:00' },
+      { id: 'project-fresh', name: '新建立·无任务', sessionIds: [], createdAt: '2026-11-20 09:00', updatedAt: '2026-11-21 09:00' },
+      { id: 'project-with-task', name: '有任务', sessionIds: ['expert-sales-change'], createdAt: '2026-01-02 09:00', updatedAt: '2026-01-03 09:00' },
     ]
     const { wrapper } = await mountAt('/chat?sidebar=1')
     await openProjectGroup(wrapper)
     const cardIds = () => wrapper.findAll('[data-testid^="project-project-"]').map(el => el.attributes('data-testid')!.replace('project-', ''))
-    // 未手动排过序时按更新时间倒序
-    expect(store.projectList.map(item => item.id)).toEqual(['project-late', 'project-fresh'])
-    expect(cardIds()).toEqual(['project-late', 'project-fresh'])
+    // 有任务的项目取项目内最新任务时间；无任务的项目取项目创建时间，与 updatedAt 无关
+    expect(cardIds()).toEqual(['project-with-task', 'project-fresh', 'project-late'])
 
     await wrapper.get('[data-testid="project-menu-trigger-project-late"]').trigger('click')
-    await wrapper.get('[data-testid="project-move-entry"]').trigger('click')
-    const submenu = wrapper.get('[data-testid="project-move-submenu"]')
-    // 已在顶部：上移与移至顶部不可用
-    expect(submenu.get('[data-testid="project-move-up"]').attributes('disabled')).toBeDefined()
-    expect(submenu.get('[data-testid="project-move-top"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="project-move-down"]').trigger('click')
-    await flushPromises()
-
-    expect(store.projectList.map(item => item.id)).toEqual(['project-fresh', 'project-late'])
-    expect(cardIds()).toEqual(['project-fresh', 'project-late'])
-    // 移动不算活跃信号：updatedAt 不被刷新
-    expect(store.projects.find(project => project.id === 'project-late')?.updatedAt).toBe('2026-11-30 09:00')
+    const menu = wrapper.get('[data-testid="project-menu-project-late"]')
+    expect(menu.findAll('button').map(button => button.text().trim())).toEqual(['重命名', '删除'])
+    expect(menu.find('[data-testid="project-move-entry"]').exists()).toBe(false)
+    expect(cardIds()).toEqual(['project-with-task', 'project-fresh', 'project-late'])
   })
 
   it('新建项目：空态提示、创建后自动展开并给出任务空态', async () => {

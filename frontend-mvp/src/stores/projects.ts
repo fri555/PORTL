@@ -343,15 +343,11 @@ function createProjectsStore() {
   }
 
   /**
-   * R4：删除项目 = 项目分组、项目提示词（含已固化的会话提示词快照）与资源池文件一并清除；
-   * 项目内会话保留，归属随项目分组消失而清空，即移回侧栏「最近会话」。不设回收站、不提供撤销。
+   * R4：删除项目 = 分组解散。项目提示词（含已固化的会话提示词快照）与资源池文件一并保留，
+   * 项目内会话保留，归属随项目分组消失而清空，即移回侧栏「最近」。不设回收站、不提供撤销。
    */
   function removeProject(id: string) {
     projects.value = projects.value.filter(item => item.id !== id)
-    files.value = files.value.filter(file => !(file.scope === 'project' && file.projectId === id))
-    promptSnapshots.value = Object.fromEntries(
-      Object.entries(promptSnapshots.value).filter(([, snapshot]) => snapshot.projectId !== id),
-    )
     if (activeProjectId.value === id) activeProjectId.value = ''
   }
 

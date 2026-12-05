@@ -11,20 +11,19 @@ import SessionRowMenu from '@/components/chat/source-clone/SessionRowMenu.vue'
 import { getBusinessExpertAvatarUrl } from '@/mock/businessExpertAvatars'
 import { dailyAssistant } from '@/mock/agents'
 import {
-  ArrowDown,
-  ArrowUp,
   ArrowUpDown,
   CalendarRange,
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsDown,
-  ChevronsUp,
   Folder,
+  FolderOpen,
   FolderPlus,
   ListFilter,
+  Maximize2,
   MessageSquarePlus,
   MessagesSquare,
+  Minimize2,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -180,12 +179,12 @@ function expandProject(id: string) {
   next.add(id)
   expandedProjectIds.value = next
 }
-const allProjectsExpanded = computed(() => projectsStore.projectList.length > 0
-  && projectsStore.projectList.every(project => expandedProjectIds.value.has(project.id)))
+const allProjectsExpanded = computed(() => orderedProjects.value.length > 0
+  && orderedProjects.value.every(project => expandedProjectIds.value.has(project.id)))
 function toggleAllProjects() {
   expandedProjectIds.value = allProjectsExpanded.value
     ? new Set<string>()
-    : new Set(projectsStore.projectList.map(project => project.id))
+    : new Set(orderedProjects.value.map(project => project.id))
 }
 // 只从 URL 进入某个项目主页时把对应项目展开，保证左右两侧讲的是同一个项目。
 watch(() => props.activeProjectId, id => { if (id) expandProject(id) }, { immediate: true })
@@ -268,8 +267,21 @@ const pinnedLimit = ref(GROUP_PAGE_SIZE)
 const filteredPinned = computed(() => pinnedItems.value.filter(matchesSessionFilter))
 const visiblePinned = computed(() => filteredPinned.value.slice(0, pinnedLimit.value))
 const sessionById = computed(() => new Map(allItems.value.map(item => [item.id, item] as const)))
+/** 项目排序键＝项目内最新任务的排序字段时间；项目内无任务时取项目创建时间。 */
+function projectSortKey(project: SidebarProjectRef): string {
+  let latest = ''
+  for (const id of project.sessionIds) {
+    const item = sessionById.value.get(id)
+    if (!item) continue
+    const key = sortKeyOf(item)
+    if (key > latest) latest = key
+  }
+  return latest || project.createdAt
+}
+const orderedProjects = computed(() => [...projectsStore.projectList]
+  .sort((a, b) => projectSortKey(b).localeCompare(projectSortKey(a)) || b.id.localeCompare(a.id)))
 const projectLimits = ref<Record<string, number>>({})
-type SidebarProjectRef = { id: string; sessionIds: string[] }
+type SidebarProjectRef = { id: string; sessionIds: string[]; createdAt: string }
 function filteredProjectSessions(project: SidebarProjectRef) {
   return project.sessionIds
     .map(id => sessionById.value.get(id))
@@ -355,10 +367,6 @@ function toggleMenu(event: MouseEvent, key: string) {
   openMenuId.value = key
 }
 
-const projectMenuRef = ref<HTMLElement | null>(null)
-const projectMoveOpen = ref(false)
-const projectSubmenuStyle = ref<Record<string, string>>({ left: 'calc(100% + 4px)' })
-/** 模板里当字符串用，避免把 string | null 传进事件处理函数。 */
 const activeProjectMenuId = computed(() => openProjectMenuId.value ?? '')
 function toggleProjectMenu(event: MouseEvent, projectId: string) {
   event.stopPropagation()
@@ -369,29 +377,7 @@ function toggleProjectMenu(event: MouseEvent, projectId: string) {
     return
   }
   placeMenu(event, PROJECT_MENU_WIDTH)
-  projectMoveOpen.value = false
   openProjectMenuId.value = projectId
-}
-function toggleProjectMove() {
-  projectMoveOpen.value = !projectMoveOpen.value
-  if (!projectMoveOpen.value) return
-  const rect = projectMenuRef.value?.getBoundingClientRect()
-  const overflows = rect ? rect.right + 4 + PROJECT_MENU_WIDTH > window.innerWidth - 8 : false
-  projectSubmenuStyle.value = overflows ? { right: 'calc(100% + 4px)' } : { left: 'calc(100% + 4px)' }
-}
-function projectIndexOf(projectId: string): number {
-  return projectsStore.projectList.findIndex(project => project.id === projectId)
-}
-function canMoveProject(projectId: string, direction: 'up' | 'down' | 'top' | 'bottom'): boolean {
-  const index = projectIndexOf(projectId)
-  const last = projectsStore.projectList.length - 1
-  if (index < 0) return false
-  if (direction === 'up' || direction === 'top') return index > 0
-  return index < last
-}
-function moveProject(projectId: string, direction: 'up' | 'down' | 'top' | 'bottom') {
-  projectsStore.moveProject(projectId, direction)
-  closeMenu()
 }
 
 function runProjectMenuAction(event: MouseEvent, action: 'rename-project' | 'delete-project', projectId: string) {
@@ -434,7 +420,6 @@ function moveSessionTo(sessionId: string, projectId: string) {
 function closeMenu() {
   openMenuId.value = null
   openProjectMenuId.value = null
-  projectMoveOpen.value = false
   closeFilterMenu()
 }
 function removeSession(id:string) { removedIds.value.add(id); pinnedOrder.value=pinnedOrder.value.filter(item=>item!==id); refreshRelativeTime() }
@@ -519,7 +504,7 @@ onBeforeUnmount(() => {
             </button>
             <SessionRowMenu
               v-if="openMenuId === menuKey('pinned', session.id)"
-              :folders="projectsStore.projectList"
+              :folders="orderedProjects"
               :current-project-id="projectOf(session.id)"
               :position="menuPosition"
               pinned
@@ -541,19 +526,20 @@ onBeforeUnmount(() => {
       <section :style="{ order: 2 }" class="source-chat-sidebar__section" data-testid="project-group">
         <div class="source-chat-sidebar__heading" id="project-session-heading">
           <button class="group-toggle" :aria-label="projectGroupOpen ? '收起项目' : '展开项目'" :aria-expanded="projectGroupOpen" @click="projectGroupOpen = !projectGroupOpen">
-            <span>项目</span><span class="pinned-count">{{ projectsStore.projectList.length }}</span>
+            <span>项目</span><span class="pinned-count">{{ orderedProjects.length }}</span>
             <ChevronDown :size="12" :class="{ closed: !projectGroupOpen }" />
           </button>
           <button
             class="group-add"
             type="button"
+            :disabled="!orderedProjects.length"
             :title="allProjectsExpanded ? '全部收起' : '全部展开'"
             :aria-label="allProjectsExpanded ? '全部收起' : '全部展开'"
             data-testid="project-expand-all"
             @click="toggleAllProjects"
           >
-            <ChevronsUp v-if="allProjectsExpanded" :size="15" :stroke-width="1.8" />
-            <ChevronsDown v-else :size="15" :stroke-width="1.8" />
+            <Minimize2 v-if="allProjectsExpanded" :size="15" :stroke-width="1.8" />
+            <Maximize2 v-else :size="15" :stroke-width="1.8" />
           </button>
           <button class="group-add" type="button" title="新建项目" aria-label="新建项目" data-testid="new-project-entry" @click="emit('new-project', '')">
             <FolderPlus :size="16" :stroke-width="1.8" />
@@ -564,7 +550,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="projectGroupOpen" class="source-chat-sidebar__list project-list">
           <article
-            v-for="project in projectsStore.projectList"
+            v-for="project in orderedProjects"
             :key="project.id"
             class="project-card"
             :class="{ 'project-card--active': project.id === activeProjectId }"
@@ -579,9 +565,9 @@ onBeforeUnmount(() => {
                 data-testid="project-card-toggle"
                 @click="toggleProject(project.id)"
               >
-                <Folder :size="16" />
+                <FolderOpen v-if="isProjectExpanded(project.id)" :size="16" />
+                <Folder v-else :size="16" />
                 <strong class="project-card__name">{{ project.name }}</strong>
-                <ChevronDown :size="12" :class="{ closed: !isProjectExpanded(project.id) }" />
               </button>
               <button
                 class="project-card__add"
@@ -630,7 +616,7 @@ onBeforeUnmount(() => {
                 </button>
                 <SessionRowMenu
                   v-if="openMenuId === menuKey('project', session.id)"
-                  :folders="projectsStore.projectList"
+                  :folders="orderedProjects"
                   :current-project-id="project.id"
                   :position="menuPosition"
                   :pinned="pinnedOrder.includes(session.id)"
@@ -643,16 +629,14 @@ onBeforeUnmount(() => {
               </div>
               <button v-if="filteredProjectSessions(project).length > projectLimitOf(project.id)" class="project-card__page" type="button" @click="showMoreProject(project.id)">查看更多（{{ filteredProjectSessions(project).length - projectLimitOf(project.id) }}）</button>
               <button v-else-if="projectLimitOf(project.id) > GROUP_PAGE_SIZE" class="project-card__page" type="button" @click="collapseProject(project.id)">收起</button>
-              <p v-if="!project.sessionIds.length" class="project-card__empty" data-testid="project-empty-folder">暂无任务</p>
-              <p v-else-if="!filteredProjectSessions(project).length" class="group-empty">没有符合条件的任务</p>
+              <p v-if="!filteredProjectSessions(project).length" class="project-card__empty" data-testid="project-empty-folder">暂无任务</p>
             </div>
           </article>
-          <p v-if="!projectsStore.projectList.length" class="sidebar-empty" data-testid="project-empty-group">还没有项目，点「新建项目」创建</p>
+          <p v-if="!orderedProjects.length" class="sidebar-empty" data-testid="project-empty-group">还没有项目，点「新建项目」创建</p>
         </div>
         <Teleport to="body">
           <div
             v-if="activeProjectMenuId"
-            ref="projectMenuRef"
             class="project-card__menu"
             :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
             role="menu"
@@ -660,24 +644,7 @@ onBeforeUnmount(() => {
             @click.stop
           >
             <button role="menuitem" data-testid="project-rename-entry" @click="runProjectMenuAction($event, 'rename-project', activeProjectMenuId)"><Pencil :size="14" />重命名</button>
-            <button
-              role="menuitem"
-              data-testid="project-move-entry"
-              aria-haspopup="menu"
-              :aria-expanded="projectMoveOpen"
-              @click="toggleProjectMove"
-            >
-              <Folder :size="14" />移动<ChevronRight :size="13" class="project-card__menu-arrow" />
-            </button>
-            <span class="project-card__menu-sep" role="presentation"></span>
             <button class="project-card__delete" role="menuitem" data-testid="project-delete-entry" @click="runProjectMenuAction($event, 'delete-project', activeProjectMenuId)"><Trash2 :size="14" />删除</button>
-
-            <div v-if="projectMoveOpen" class="project-card__submenu" :style="projectSubmenuStyle" role="menu" data-testid="project-move-submenu">
-              <button type="button" role="menuitem" data-testid="project-move-top" :disabled="!canMoveProject(activeProjectMenuId, 'top')" @click="moveProject(activeProjectMenuId, 'top')"><ChevronsUp :size="14" />移至顶部</button>
-              <button type="button" role="menuitem" data-testid="project-move-up" :disabled="!canMoveProject(activeProjectMenuId, 'up')" @click="moveProject(activeProjectMenuId, 'up')"><ArrowUp :size="14" />上移</button>
-              <button type="button" role="menuitem" data-testid="project-move-down" :disabled="!canMoveProject(activeProjectMenuId, 'down')" @click="moveProject(activeProjectMenuId, 'down')"><ArrowDown :size="14" />下移</button>
-              <button type="button" role="menuitem" data-testid="project-move-bottom" :disabled="!canMoveProject(activeProjectMenuId, 'bottom')" @click="moveProject(activeProjectMenuId, 'bottom')"><ChevronsDown :size="14" />移至底部</button>
-            </div>
           </div>
         </Teleport>
       </section>
@@ -722,7 +689,6 @@ onBeforeUnmount(() => {
               <span><strong>时间范围</strong><small>{{ timeRangeLabel }}</small></span>
               <ChevronRight :size="14" />
             </button>
-            <span class="session-filter-sep" role="presentation"></span>
             <button
               type="button"
               class="session-filter-sort"
@@ -811,7 +777,7 @@ onBeforeUnmount(() => {
             </button>
             <SessionRowMenu
               v-if="openMenuId === menuKey('all', session.id)"
-              :folders="projectsStore.projectList"
+              :folders="orderedProjects"
               :current-project-id="projectOf(session.id)"
               :position="menuPosition"
               :pinned="pinnedOrder.includes(session.id)"
@@ -1080,26 +1046,21 @@ onBeforeUnmount(() => {
 .project-card--active > .project-card__row .project-card__main > svg:first-child { color: #0066ff; }
 .project-card__name { overflow: hidden; min-width: 0; flex: 1; font-size: 14px; font-weight: 400; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
 .project-card__main > svg:first-child { flex: 0 0 16px; color: #6c7a8c; }
-.project-card__main > svg:last-child { flex: 0 0 12px; color: #9aa0a8; transition: transform 0.15s ease; }
-.project-card__add { display: grid; width: 26px; height: 26px; flex: 0 0 26px; place-items: center; border: 0; border-radius: 8px; color: #6b7280; background: #f0f1f3; cursor: pointer; }
-.project-card__add:hover { color: #111; background: #e5e7eb; }
+.project-card__add { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border: 0; border-radius: 6px; color: #8a9099; background: transparent; opacity: 0; cursor: pointer; transition: opacity 0.15s ease, background-color 0.15s ease; }
+.project-card:hover .project-card__add,
+.project-card:focus-within .project-card__add,
+.project-card__add:focus-visible { opacity: 1; }
+.project-card__add:hover { color: #333; background: #e9ebef; }
 .project-card__more { display: grid; width: 22px; height: 22px; flex: 0 0 22px; margin-right: 8px; place-items: center; border: 0; border-radius: 6px; color: #8a9099; background: transparent; opacity: 0; cursor: pointer; transition: opacity 0.15s ease, background-color 0.15s ease; }
 .project-card:hover .project-card__more,
 .project-card:focus-within .project-card__more,
 .project-card__more:focus-visible { opacity: 1; }
 .project-card__more:hover { color: #333; background: #e9ebef; }
 .project-card__menu { position: fixed; z-index: 1200; width: 168px; padding: 5px; border: 1px solid #ededed; border-radius: 10px; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); }
-.project-card__menu button,
-.project-card__submenu button { display: flex; width: 100%; height: 32px; align-items: center; gap: 9px; padding: 0 9px; border: 0; border-radius: 7px; color: #333; background: #fff; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
-.project-card__menu button:hover,
-.project-card__submenu button:hover { background: #f5f6f7; }
-.project-card__menu button[disabled] { color: #b6bbc2; cursor: not-allowed; }
-.project-card__menu button[disabled]:hover { background: #fff; }
-.project-card__menu-arrow { margin-left: auto; color: #9aa0a8; }
+.project-card__menu button { display: flex; width: 100%; height: 32px; align-items: center; gap: 9px; padding: 0 9px; border: 0; border-radius: 7px; color: #333; background: #fff; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
+.project-card__menu button:hover { background: #f5f6f7; }
 .project-card__menu .project-card__delete { color: #dc2626; }
 .project-card__menu .project-card__delete:hover { background: #fdf2f2; }
-.project-card__menu-sep { display: block; height: 1px; margin: 3px 6px; background: #eef0f3; }
-.project-card__submenu { position: absolute; top: 0; width: 168px; padding: 5px; border: 1px solid #ededed; border-radius: 10px; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); }
 .project-card__sessions { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 0 12px 4px 30px; }
 .project-card__session-row { position: relative; display: flex; min-width: 0; align-items: center; }
 .project-card__session { display: flex; width: 100%; height: 36px; align-items: center; gap: 10px; padding: 7px 12px; border: 0; border-radius: 8px; color: #111; background: transparent; font-size: 14px; line-height: 22px; text-align: left; cursor: pointer; }
