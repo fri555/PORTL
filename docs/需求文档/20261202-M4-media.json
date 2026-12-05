@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "source": "D:\\工作\\portal\\docs\\需求文档\\20261202-【PRD】天马工作台1.7.0-文件移动（M4）-钉钉版.md",
+  "images": [
+    {
+      "ordinal": 1,
+      "name": "10-proto-move-target.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\10-proto-move-target.png",
+      "alt": "图1",
+      "anchor": {
+        "candidate_uuid": "u000013",
+        "text": "图 1 选择目标位置：同库库根与一层文件夹可选，已选项打勾",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 2,
+      "name": "11-proto-move-confirm.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\11-proto-move-confirm.png",
+      "alt": "图2",
+      "anchor": {
+        "candidate_uuid": "u000016",
+        "text": "图 2 确认移动：汇总本次移动项数、目标位置、可见范围变化与同步落点影响",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 3,
+      "name": "12-proto-move-result.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\12-proto-move-result.png",
+      "alt": "图3",
+      "anchor": {
+        "candidate_uuid": "u000019",
+        "text": "图 3 移动结果：逐项反馈，同步副本带「同步落点已更新」标签",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 4,
+      "name": "13-proto-import-default-destination.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\13-proto-import-default-destination.png",
+      "alt": "图1",
+      "anchor": {
+        "candidate_uuid": "u000197",
+        "text": "图 1 导入文件弹窗：「默认导入至」作为新添加文档的初始落点",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 5,
+      "name": "14-proto-import-destinations.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\14-proto-import-destinations.png",
+      "alt": "图2",
+      "anchor": {
+        "candidate_uuid": "u000200",
+        "text": "图 2 已选文档列表：每行行内「此文档落点」可分别设置，示例中首篇与其余分属不同文件夹",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 6,
+      "name": "15-proto-access-tasks.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\15-proto-access-tasks.png",
+      "alt": "图3",
+      "anchor": {
+        "candidate_uuid": "u000203",
+        "text": "图 3 知识接入·任务列表「保存位置」列：落点一致显示路径，分散显示「已分布至 N 个位置」，筛选器同步按当前落点命中",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 7,
+      "name": "16-proto-sync-records.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\16-proto-sync-records.png",
+      "alt": "图4",
+      "anchor": {
+        "candidate_uuid": "u000206",
+        "text": "图 4 知识接入·记录列表「保存位置」列：与任务列表同一口径",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    },
+    {
+      "ordinal": 8,
+      "name": "17-proto-task-detail.png",
+      "path": "D:\\工作\\portal\\docs\\需求文档\\attachments\\20261202-M4\\17-proto-task-detail.png",
+      "alt": "图5",
+      "anchor": {
+        "candidate_uuid": "u000209",
+        "text": "图 5 任务详情：逐文档展示当前保存位置、同步状态与是否已停止同步",
+        "block_type": "p",
+        "occurrence": 1
+      },
+      "where": "after",
+      "requires_remote_anchor_verification": true
+    }
+  ],
+  "note": "Resolve actual anchor block IDs from the created document before media insertion; this script does not upload."
+}

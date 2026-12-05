@@ -1,0 +1,65 @@
+[
+  {
+    "ordinal": 1,
+    "name": "01-multiversion-list.png",
+    "path": "attachments/20261130-M2/01-multiversion-list.png",
+    "alt": "图 1",
+    "anchor_uuid": "u000016",
+    "anchor_text": "pspanspan图 1 元素替换-任务列表",
+    "where": "after"
+  },
+  {
+    "ordinal": 2,
+    "name": "02-result-version-panel.png",
+    "path": "attachments/20261130-M2/02-result-version-panel.png",
+    "alt": "图 2",
+    "anchor_uuid": "u000019",
+    "anchor_text": "pspanspan图 2 元素替换-结果页",
+    "where": "after"
+  },
+  {
+    "ordinal": 3,
+    "name": "03-retry-reason.png",
+    "path": "attachments/20261130-M2/03-retry-reason.png",
+    "alt": "图 3",
+    "anchor_uuid": "u000022",
+    "anchor_text": "pspanspan图 3 编辑重试-评价弹窗",
+    "where": "after"
+  },
+  {
+    "ordinal": 4,
+    "name": "03-retry-config.png",
+    "path": "attachments/20261130-M2/03-retry-config.png",
+    "alt": "图 4",
+    "anchor_uuid": "u000025",
+    "anchor_text": "pspanspan图 4 编辑重试-配置页",
+    "where": "after"
+  },
+  {
+    "ordinal": 5,
+    "name": "04-strategy-dropdown.png",
+    "path": "attachments/20261130-M2/04-strategy-dropdown.png",
+    "alt": "图 5",
+    "anchor_uuid": "u000028",
+    "anchor_text": "pspanspan图 5 编辑重试-推荐策略",
+    "where": "after"
+  },
+  {
+    "ordinal": 6,
+    "name": "05-single-list.png",
+    "path": "attachments/20261130-M2/05-single-list.png",
+    "alt": "图 6",
+    "anchor_uuid": "u000031",
+    "anchor_text": "pspanspan图 6 能力广场-任务列表",
+    "where": "after"
+  },
+  {
+    "ordinal": 7,
+    "name": "06-single-result.png",
+    "path": "attachments/20261130-M2/06-single-result.png",
+    "alt": "图 7",
+    "anchor_uuid": "u000034",
+    "anchor_text": "pspanspan图 7 能力广场-结果页",
+    "where": "after"
+  }
+]

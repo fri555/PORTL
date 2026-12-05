@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 12px/1.5 Inter, "Microsoft YaHei", sans-serif; color: #111; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  h1 { font-size: 13px; font-weight: 600; margin: 0; }
+  p { margin: 0; color: #666; font-size: 11px; }
+  input[type=file] { font-size: 11px; }
+  textarea { flex: 1; min-height: 110px; width: 100%; resize: none; border: 1px solid #DCDFE6; border-radius: 6px; padding: 8px; font: 11px/1.4 Consolas, monospace; outline: none; }
+  textarea:focus { border-color: #1070FF; }
+  button { height: 32px; border: 0; border-radius: 6px; background: #111; color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { font-size: 11px; color: #666; min-height: 32px; white-space: pre-wrap; }
+  #status .e { color: #ED4545; }
+  #status .w { color: #B26A00; }
+</style>
+</head>
+<body>
+  <h1>UI Pack 导入</h1>
+  <p>选择 build_plugin_pack.py 生成的 uipack.json，或直接粘贴内容。</p>
+  <input type="file" id="file" accept=".json,application/json">
+  <textarea id="ta" spellcheck="false" placeholder="{ &quot;format&quot;: &quot;uipack&quot;, ... }"></textarea>
+  <button id="go">导入到当前文件</button>
+  <div id="status">就绪。导入会新建一页，不影响现有页面。</div>
+  <script>
+    var fileEl = document.getElementById('file');
+    var ta = document.getElementById('ta');
+    var go = document.getElementById('go');
+    var st = document.getElementById('status');
+
+    fileEl.addEventListener('change', function (e) {
+      var f = e.target.files[0];
+      if (!f) return;
+      var r = new FileReader();
+      r.onload = function () {
+        ta.value = String(r.result);
+        st.textContent = '已读取 ' + f.name + '（' + Math.round(f.size / 1024) + ' KB）';
+      };
+      r.readAsText(f);
+    });
+
+    go.addEventListener('click', function () {
+      var s = ta.value.trim();
+      if (!s) { st.textContent = '请先选择文件或粘贴 uipack.json'; return; }
+      go.disabled = true;
+      st.textContent = '导入中，请稍候…';
+      parent.postMessage({ pluginMessage: { type: 'import', payload: s } }, '*');
+    });
+
+    window.onmessage = function (e) {
+      var m = e.data && e.data.pluginMessage;
+      if (!m) return;
+      go.disabled = false;
+      if (m.type === 'done') {
+        var r = m.result || {};
+        var html = '完成：' + (r.frames || 0) + ' 个画板 / ' + (r.nodes || 0) + ' 个图层 / ' + (r.components || 0) + ' 个组件';
+        if (r.warnings && r.warnings.length) {
+          html += '<br><span class="w">' + r.warnings.length + ' 条回退提示：</span><br>' +
+            r.warnings.slice(0, 8).map(function (w) { return '· ' + String(w).replace(/</g, '&lt;'); }).join('<br>');
+        }
+        st.innerHTML = html;
+      } else if (m.type === 'error') {
+        st.innerHTML = '<span class="e">导入失败：' + String(m.message || '').replace(/</g, '&lt;') + '</span>';
+      }
+    };
+  </script>
+</body>
+</html>
