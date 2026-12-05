@@ -716,7 +716,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await openSyncRecords(wrapper)
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     await flushPromises()
-    await wrapper.get('button[aria-label="查看同步记录R007"]').trigger('click')
+    await wrapper.get('[aria-label="查看同步记录R007"]').trigger('click')
     await flushPromises()
 
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
@@ -755,7 +755,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     const recordRow = wrapper.findAll('[data-testid="dingtalk-sync-record"]').find(row => row.text().includes('新员工入职指南'))!
     expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('已分布至 2 个位置')
-    await recordRow.get('button[aria-label="查看同步记录R001"]').trigger('click')
+    await recordRow.trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain('集团制度知识库 / 行政制度')
     expect(detail.text()).toContain('集团制度知识库 / 人事制度')
