@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Check, ChevronRight, Folder, MessagesSquare, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-vue-next'
+import { Check, ChevronRight, Folder, FolderMinus, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-vue-next'
 
 /** 任务行「更多」菜单：重命名 / 置顶 / 移动（级联）/ 删除。 */
 const props = withDefaults(defineProps<{
   folders: ReadonlyArray<{ id: string; name: string }>
-  /** 任务当前归属的项目 id；空串表示仍在最近。 */
+  /** 任务当前归属的项目 id；空串表示未归入任何项目。 */
   currentProjectId?: string
   pinned?: boolean
   /** 菜单挂在 body 上的固定坐标，由触发按钮的位置算出，避免被侧栏滚动容器裁掉。 */
@@ -20,7 +20,7 @@ const emit = defineEmits<{
   pin: []
   rename: []
   remove: []
-  /** projectId 为空串表示移出到最近。 */
+  /** projectId 为空串表示移出分组。 */
   'move-to': [projectId: string]
   'create-project': []
 }>()
@@ -61,7 +61,6 @@ function toggleMove() {
       >
         <Folder :size="14" />移动<ChevronRight :size="13" class="source-chat-sidebar__menu-arrow" />
       </button>
-      <span class="source-chat-sidebar__menu-sep" role="presentation"></span>
       <button class="source-chat-sidebar__menu-delete" role="menuitem" data-testid="session-delete-entry" @click="emit('remove')"><Trash2 :size="14" />删除</button>
 
       <div v-if="moveOpen" class="source-chat-sidebar__submenu" :style="submenuStyle" role="menu" data-testid="session-move-submenu">
@@ -77,8 +76,8 @@ function toggleMove() {
           <span class="source-chat-sidebar__menu-check"><Check v-if="folder.id === props.currentProjectId" :size="12" /></span>
           <span class="source-chat-sidebar__menu-name">{{ folder.name }}</span>
         </button>
-        <button v-if="props.currentProjectId" type="button" role="menuitem" data-testid="move-recent" @click="emit('move-to', '')"><MessagesSquare :size="14" />最近</button>
         <span class="source-chat-sidebar__menu-sep" role="presentation"></span>
+        <button v-if="props.currentProjectId" type="button" role="menuitem" data-testid="move-recent" @click="emit('move-to', '')"><FolderMinus :size="14" />移出分组</button>
         <button type="button" role="menuitem" data-testid="move-create-project" @click="emit('create-project')"><Plus :size="14" />新建项目</button>
       </div>
     </div>

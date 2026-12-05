@@ -56,6 +56,10 @@ const projectNameIssue = computed<ProjectNameIssue | ''>(() => {
 })
 const projectNameError = computed(() => (projectNameIssue.value ? PROJECT_NAME_ISSUE_LABEL[projectNameIssue.value] : ''))
 const projectFormValid = computed(() => !projectNameIssue.value)
+const projectFormSubtitle = computed(() => {
+  if (projectFormMode.value === 'rename') return `名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符，不能与已有项目重名。`
+  return pendingMoveSessionId.value ? '创建后会把所选任务移入该项目。' : '把相关任务归到同一个项目，方便找回和继续。'
+})
 const deleteProjectTarget = ref('')
 /** 删除确认弹窗只需会话数量；N 为 0 时该行仍显示。 */
 const deleteProjectStats = computed(() => {
@@ -140,7 +144,7 @@ function openNewProject(pendingSessionId = '') {
   projectFormId.value = ''
   pendingMoveSessionId.value = pendingSessionId
   projectNameDraft.value = ''
-  projectNameTouched.value = false
+  projectNameTouched.value = true
   projectFormOpen.value = true
 }
 function openRenameProject(id: string) {
@@ -149,7 +153,7 @@ function openRenameProject(id: string) {
   projectFormMode.value = 'rename'
   projectFormId.value = id
   projectNameDraft.value = project.name
-  projectNameTouched.value = false
+  projectNameTouched.value = true
   projectFormOpen.value = true
 }
 function closeProjectForm() {
@@ -374,23 +378,29 @@ onBeforeUnmount(() => {
       />
       <div v-if="projectFormOpen" class="chat-dialog-overlay" @mousedown.self="closeProjectForm">
         <section class="action-dialog" role="dialog" aria-modal="true" :aria-label="projectFormMode === 'rename' ? '重命名项目' : '新建项目'">
-          <header><strong>{{ projectFormMode === 'rename' ? '重命名项目' : '新建项目' }}</strong><button type="button" aria-label="关闭" @click="closeProjectForm"><X :size="18" /></button></header>
+          <header>
+            <strong>{{ projectFormMode === 'rename' ? '重命名项目' : '新建项目' }}</strong>
+            <span class="dialog-subtitle">{{ projectFormSubtitle }}</span>
+            <button type="button" aria-label="关闭" @click="closeProjectForm"><X :size="18" /></button>
+          </header>
           <label class="dialog-field">
-            <span>项目名称<span class="dialog-field__count" data-testid="project-name-count">{{ projectNameChars }} / {{ PROJECT_NAME_MAX_LENGTH }}</span></span>
-            <input
-              v-model="projectNameDraft"
-              autofocus
-              :maxlength="PROJECT_NAME_MAX_LENGTH"
-              placeholder="例如：耶运动旗舰店经营分析"
-              aria-label="项目名称"
-              :class="{ 'is-invalid': projectNameTouched && !projectFormValid }"
-              :aria-invalid="projectNameTouched && !projectFormValid ? 'true' : 'false'"
-              @input="projectNameTouched = true"
-              @keyup.enter="submitProjectForm"
-            />
+            <span>项目名称</span>
+            <div class="dialog-field__control">
+              <input
+                v-model="projectNameDraft"
+                autofocus
+                :maxlength="PROJECT_NAME_MAX_LENGTH"
+                placeholder="例如：耶运动旗舰店经营分析"
+                aria-label="项目名称"
+                :class="{ 'is-invalid': projectNameTouched && !projectFormValid }"
+                :aria-invalid="projectNameTouched && !projectFormValid ? 'true' : 'false'"
+                @input="projectNameTouched = true"
+                @keyup.enter="submitProjectForm"
+              />
+              <span class="dialog-field__count" data-testid="project-name-count">{{ projectNameChars }} / {{ PROJECT_NAME_MAX_LENGTH }}</span>
+            </div>
           </label>
           <p v-if="projectNameTouched && projectNameError" class="dialog-error" role="alert" data-testid="project-name-error">{{ projectNameError }}</p>
-          <p v-else class="dialog-hint">{{ projectFormMode === 'rename' ? `名称最多 ${PROJECT_NAME_MAX_LENGTH} 个字符，不能与已有项目重名。` : pendingMoveSessionId ? '创建后会把所选任务移入该项目。' : '把相关任务归到同一个项目，方便找回和继续。' }}</p>
           <footer>
             <button type="button" @click="closeProjectForm">取消</button>
             <button class="primary" type="button" :disabled="!projectFormValid" data-testid="project-form-submit" @click="submitProjectForm">{{ projectFormMode === 'rename' ? '保存' : '创建' }}</button>
@@ -642,7 +652,17 @@ onBeforeUnmount(() => {
 .action-dialog header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
+}
+.action-dialog header button {
+  margin-left: auto;
+}
+.dialog-subtitle {
+  min-width: 0;
+  flex: 1;
+  color: #8a9099;
+  font-size: 12px;
+  line-height: 18px;
 }
 .action-dialog input {
   box-sizing: border-box;
@@ -683,9 +703,11 @@ onBeforeUnmount(() => {
 }
 
 /* 项目模式弹窗 */
-.dialog-field { display: grid; gap: 6px; margin: 14px 0 8px; }
+.dialog-field { display: grid; gap: 6px; margin: 16px 0 8px; }
 .dialog-field span { color: #8a9099; font-size: 12px; }
-.dialog-field__count { float: right; color: #a0a5ad; font-size: 11px; font-variant-numeric: tabular-nums; }
+.dialog-field__control { position: relative; }
+.dialog-field__control input { margin-top: 0; padding-right: 58px; }
+.dialog-field .dialog-field__count { position: absolute; top: 50%; right: 11px; transform: translateY(-50%); color: #a0a5ad; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .dialog-field input.is-invalid { border-color: #df342e; }
 .dialog-error { margin: 0 0 4px; color: #df342e; font-size: 12px; line-height: 18px; }
 .dialog-danger { margin: 18px 0 8px; color: #333; font-size: 13px; line-height: 21px; }
