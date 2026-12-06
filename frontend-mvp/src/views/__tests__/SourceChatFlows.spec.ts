@@ -117,7 +117,7 @@ describe('authenticated source chat flows', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toContain('/chat/')
     expect(wrapper.get('[data-testid="conversation-log"]').attributes('role')).toBe('log')
-    await wrapper.get('button[title="新对话"]').trigger('click')
+    await wrapper.get('[data-testid="sidebar-primary-nav"] button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/chat')
   })

@@ -61,7 +61,7 @@ describe('V1.3 conversation review fixes', () => {
     await flushPromises()
     const firstId = router.currentRoute.value.params.sessionId
     expect(wrapper.get('[data-testid="conversation-approval-mode"]').text()).toContain('自主执行')
-    await wrapper.get('button[title="新对话"]').trigger('click')
+    await wrapper.get('[data-testid="sidebar-primary-nav"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="approval-mode-trigger"]').text()).toContain('默认权限')
     await wrapper.get('textarea').setValue('整理第二条任务')

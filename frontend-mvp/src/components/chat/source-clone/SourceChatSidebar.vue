@@ -30,7 +30,6 @@ import {
   Pencil,
   Plus,
   Search,
-  SquarePen,
   Trash2,
   Users,
 } from 'lucide-vue-next'
@@ -449,9 +448,6 @@ onBeforeUnmount(() => {
       <div class="source-chat-sidebar__tools" :data-sidebar-collapsed="props.collapsed">
         <button class="source-chat-sidebar__icon-button" type="button" aria-label="搜索会话" title="搜索会话" @click="emit('search')">
           <Search :size="17" :stroke-width="1.8" />
-        </button>
-        <button class="source-chat-sidebar__icon-button" type="button" aria-label="新对话" title="新对话" @click="emit('new-chat')">
-          <SquarePen :size="17" :stroke-width="1.8" />
         </button>
         <button class="source-chat-sidebar__icon-button" type="button" :aria-label="props.collapsed ? '展开侧边栏' : '折叠侧边栏'" :title="props.collapsed ? '展开侧边栏' : '折叠侧边栏'" @click="props.collapsed ? emit('expand') : emit('collapse')">
           <PanelLeftOpen v-if="props.collapsed" :size="17" :stroke-width="1.8" />
