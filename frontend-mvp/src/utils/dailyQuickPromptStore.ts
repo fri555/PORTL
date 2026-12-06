@@ -5,12 +5,11 @@ export const customQuickPromptLimit = 10
 
 export const quickPromptGroupOptions = ['协同办公', '数据分析', '内容创作', 'PPT制作', '选品找货', '知识检索'] as const
 
-export type QuickPromptGroup = (typeof quickPromptGroupOptions)[number]
-
 export interface DailyQuickPrompt {
   id: string
   name: string
-  group: QuickPromptGroup
+  /** 所属分类：固定分类或管理员自建分类，见 quickPromptCategoryStore。 */
+  group: string
   body: string
   /** 用户自建的提示词：标题后展示「自定义」橙色标签，并计入 customQuickPromptLimit。 */
   isCustom?: boolean

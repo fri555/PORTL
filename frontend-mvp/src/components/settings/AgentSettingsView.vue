@@ -14,7 +14,7 @@ import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge
 import ResourcePermissionDialog, { type PermissionMember } from '@/components/common/ResourcePermissionDialog.vue'
 import { SKILL_DESCRIPTION_MISSING_HINT, useSkillDescription, type SkillInfo } from '@/composables/useSkillDescription'
 import { UPLOAD_FORMAT_OPTIONS, readAllowedFormats, writeAllowedFormats } from '@/utils/uploadFormats'
-import { quickPromptGroupOptions, type QuickPromptGroup } from '@/utils/dailyQuickPromptStore'
+import { categoryNameMaxLength, ensureQuickPromptCategory, quickPromptCategories } from '@/utils/quickPromptCategoryStore'
 
 type AgentStatus = 'active' | 'disabled'
 
@@ -112,36 +112,13 @@ function isValidCaseTemplateId(id: string) {
 function normalizeCaseTemplateIds(ids: string[] | undefined) {
   return [...new Set((ids ?? []).filter(id => isValidCaseTemplateId(id)))]
 }
-const caseCategoryOptions = ref<string[]>([...quickPromptGroupOptions])
-const caseCategoryTab = ref<string>(quickPromptGroupOptions[0])
-const caseCategoryAdding = ref(false)
-const newCaseCategory = ref('')
 const visibleCaseTemplates = computed(() => isDailyAssistant.value
-  ? prototypeCases.filter(item => isDailyCase(item) && item.category === caseCategoryTab.value)
+  ? prototypeCases.filter(item => isDailyCase(item) && item.category === activeCategory.value)
   : draft.caseTemplateIds
     .map(id => prototypeCases.find(item => item.id === id))
     .filter((item): item is PrototypeCase => Boolean(item)))
 function caseCover(item: PrototypeCase) {
   return item.image?.dataUrl ?? item.artifacts?.find(asset => asset.dataUrl.startsWith('data:image/') || asset.dataUrl.includes('/cases/'))?.dataUrl ?? ''
-}
-function resetCaseCategories() {
-  const extras = prototypeCases
-    .filter(item => isDailyCase(item))
-    .map(item => item.category ?? '')
-    .filter((category): category is string => Boolean(category) && !quickPromptGroupOptions.includes(category as QuickPromptGroup))
-  caseCategoryOptions.value = [...quickPromptGroupOptions, ...new Set(extras)]
-  caseCategoryTab.value = caseCategoryOptions.value.find(category => prototypeCases.some(item => isDailyCase(item) && item.category === category)) ?? caseCategoryOptions.value[0]
-  caseCategoryAdding.value = false
-  newCaseCategory.value = ''
-}
-function addCaseCategory() {
-  const name = newCaseCategory.value.trim()
-  if (!name) { notify('请输入分类名称'); return }
-  if (name.length > 8) { notify('分类名称不超过 8 个字'); return }
-  if (!caseCategoryOptions.value.includes(name)) caseCategoryOptions.value.push(name)
-  caseCategoryTab.value = name
-  caseCategoryAdding.value = false
-  newCaseCategory.value = ''
 }
 
 const usageForm = reactive(createUsageForm())
@@ -206,32 +183,36 @@ const draft = reactive({
   usageInstructions: '',
 })
 
-// ── 耶虎（日常办公）提示词分类 ──
-const promptCategoryOptions = ref<string[]>([...quickPromptGroupOptions])
-const promptCategoryTab = ref<string>(quickPromptGroupOptions[0])
-const promptCategoryAdding = ref(false)
-const newPromptCategory = ref('')
+// ── 快捷提示词与案例共用分类 ──
+const activeCategory = ref<string>(quickPromptCategories[0])
+const categoryAdding = ref(false)
+const newCategory = ref('')
 const visibleQuickPrompts = computed(() => isDailyAssistant.value
-  ? draft.dailyQuickPrompts.filter(prompt => prompt.group === promptCategoryTab.value)
+  ? draft.dailyQuickPrompts.filter(prompt => prompt.group === activeCategory.value)
   : draft.dailyQuickPrompts)
-function resetPromptCategories(prompts: QuickPromptDraft[]) {
-  const extras = prompts
-    .map(prompt => prompt.group)
-    .filter((group): group is string =>
-      !quickPromptGroupOptions.includes(group as QuickPromptGroup))
-  promptCategoryOptions.value = [...quickPromptGroupOptions, ...new Set(extras)]
-  promptCategoryTab.value = promptCategoryOptions.value.find(category => prompts.some(prompt => prompt.group === category)) ?? promptCategoryOptions.value[0]
-  promptCategoryAdding.value = false
-  newPromptCategory.value = ''
+function syncCategories(prompts: QuickPromptDraft[]) {
+  for (const prompt of prompts) ensureQuickPromptCategory(prompt.group)
+  for (const item of prototypeCases) if (isDailyCase(item) && item.category) ensureQuickPromptCategory(item.category)
+  const hasContent = (category: string) => prompts.some(prompt => prompt.group === category)
+    || prototypeCases.some(item => isDailyCase(item) && item.category === category)
+  activeCategory.value = quickPromptCategories.find(hasContent) ?? quickPromptCategories[0]
+  closeCategoryAdding()
 }
-function addPromptCategory() {
-  const name = newPromptCategory.value.trim()
-  if (!name) { notify('请输入分类名称'); return }
-  if (name.length > 8) { notify('分类名称不超过 8 个字'); return }
-  if (!promptCategoryOptions.value.includes(name)) promptCategoryOptions.value.push(name)
-  promptCategoryTab.value = name
-  promptCategoryAdding.value = false
-  newPromptCategory.value = ''
+function closeCategoryAdding() {
+  categoryAdding.value = false
+  newCategory.value = ''
+}
+function createCategory(raw: string) {
+  const name = raw.trim()
+  if (!name) { notify('请输入分类名称'); return '' }
+  if (name.length > categoryNameMaxLength) { notify(`分类名称不超过 ${categoryNameMaxLength} 个字`); return '' }
+  return ensureQuickPromptCategory(name)
+}
+function addFilterCategory() {
+  const name = createCategory(newCategory.value)
+  if (!name) return
+  activeCategory.value = name
+  closeCategoryAdding()
 }
 
 
@@ -389,7 +370,6 @@ function toggleSkillPublished(skill: SkillInfo) {
 function resetDraft() {
   knowledgeSearch.value = ''
   usageError.value = ''
-  resetCaseCategories()
   checkedUsage.value = false
   checkedPublication.value = false
   checkedName.value = false
@@ -413,7 +393,7 @@ function resetDraft() {
     usageInstructions: USAGE_TEMPLATE,
   })
   Object.assign(usageForm, createUsageForm())
-  resetPromptCategories(draft.dailyQuickPrompts)
+  syncCategories(draft.dailyQuickPrompts)
 }
 
 function openCreate() {
@@ -429,7 +409,7 @@ function openEdit(agent: AgentRow) {
   resetDraft()
   const existingDraft = getExpertDraft(agent.id)
   const prompts = (existingDraft?.quickPromptDefinitions ?? existingDraft?.quickCommands.map(content => ({ title: content.slice(0, 20), content })) ?? [])
-    .map(prompt => ({ ...prompt, group: (prompt as { group?: string }).group ?? quickPromptGroupOptions[0], id: `qp-${++qpIdSeq}` }))
+    .map(prompt => ({ ...prompt, group: (prompt as { group?: string }).group ?? quickPromptCategories[0], id: `qp-${++qpIdSeq}` }))
   Object.assign(draft, {
     version: existingDraft?.version ?? 1,
     name: agent.name,
@@ -451,7 +431,7 @@ function openEdit(agent: AgentRow) {
     activeAgent: existingDraft?.capabilities?.activeAgent ?? false,
     usageInstructions: getExpertDraft(agent.id)?.usageInstructions ?? agent.usageInstructions ?? USAGE_TEMPLATE,
   })
-  resetPromptCategories(prompts)
+  syncCategories(prompts)
   const selectedIds = [...new Set(existingDraft?.capabilities?.selectedDocumentIds ?? [])]
   const resolvedNames = new Set(selectedIds.map(id => knowledgeDocs.value.find(document => document.id === id)?.name).filter((name): name is string => Boolean(name)))
   const legacyNames = (existingDraft?.capabilities?.selectedDocumentNames ?? []).filter(name => !resolvedNames.has(name))
@@ -691,7 +671,8 @@ function openAddPrompt() {
   promptEditId.value = ''
   promptFormTitle.value = ''
   promptFormContent.value = ''
-  promptFormGroup.value = isDailyAssistant.value ? promptCategoryTab.value : ''
+  promptFormGroup.value = isDailyAssistant.value ? activeCategory.value : ''
+  closeCategoryAdding()
   promptModalOpen.value = true
 }
 function openEditPrompt(id: string) {
@@ -701,11 +682,19 @@ function openEditPrompt(id: string) {
   promptEditId.value = id
   promptFormTitle.value = qp.title
   promptFormContent.value = qp.content
-  promptFormGroup.value = qp.group
+  promptFormGroup.value = ensureQuickPromptCategory(qp.group)
+  closeCategoryAdding()
   promptModalOpen.value = true
 }
 function closePromptModal() {
   promptModalOpen.value = false
+  closeCategoryAdding()
+}
+function addPromptFormCategory() {
+  const name = createCategory(newCategory.value)
+  if (!name) return
+  promptFormGroup.value = name
+  closeCategoryAdding()
 }
 function confirmPrompt() {
   const title = promptFormTitle.value.trim()
@@ -719,7 +708,7 @@ function confirmPrompt() {
   } else {
     draft.dailyQuickPrompts.push({ id: `qp-${++qpIdSeq}`, title, content, group: promptFormGroup.value })
   }
-  if (isDailyAssistant.value && promptFormGroup.value) promptCategoryTab.value = promptFormGroup.value
+  if (isDailyAssistant.value && promptFormGroup.value) activeCategory.value = promptFormGroup.value
   promptModalOpen.value = false
 }
 
@@ -737,7 +726,7 @@ const caseArtifactInput = ref<HTMLInputElement | null>(null)
 const caseAssetLoading = ref(false)
 const caseAssetError = ref('')
 const caseDepartmentOptions = ['通用', '商品', '直播', 'B2B', 'B2C', '门店']
-const emptyCaseForm = () => ({ title: '', intro: '', user: '', agent: editingId.value === dailyAssistant.id ? '耶虎' : (draft.name || ''), tag: '通用', value: '', prompt: '', image: undefined as PrototypeCaseAsset | undefined, artifacts: [] as PrototypeCaseAsset[] })
+const emptyCaseForm = () => ({ title: '', intro: '', user: '', agent: editingId.value === dailyAssistant.id ? '耶虎' : (draft.name || ''), tag: '通用', category: activeCategory.value, value: '', prompt: '', image: undefined as PrototypeCaseAsset | undefined, artifacts: [] as PrototypeCaseAsset[] })
 const caseForm = reactive(emptyCaseForm())
 const isYehuCase = computed(() => caseForm.agent.trim() === '耶虎')
 const caseUserOpen = ref(false)
@@ -798,6 +787,7 @@ function openAddCase() {
   caseImagePreviewOpen.value = false
   resetCaseInvalid()
   Object.assign(caseForm, emptyCaseForm())
+  closeCategoryAdding()
   caseModalOpen.value = true
 }
 function openEditCase(id: string) {
@@ -810,7 +800,8 @@ function openEditCase(id: string) {
   caseUserKeyword.value = ''
   caseImagePreviewOpen.value = false
   resetCaseInvalid()
-  Object.assign(caseForm, { title: item.title.slice(0, CASE_TITLE_MAX), intro: item.intro ?? '', user: item.user ?? '', agent: item.agent, tag: item.tag, value: item.value, prompt: item.prompt, image: item.image, artifacts: [...(item.artifacts ?? [])] })
+  Object.assign(caseForm, { title: item.title.slice(0, CASE_TITLE_MAX), intro: item.intro ?? '', user: item.user ?? '', agent: item.agent, tag: item.tag, category: item.category ? ensureQuickPromptCategory(item.category) : activeCategory.value, value: item.value, prompt: item.prompt, image: item.image, artifacts: [...(item.artifacts ?? [])] })
+  closeCategoryAdding()
   caseModalOpen.value = true
 }
 function closeCaseModal() {
@@ -818,6 +809,13 @@ function closeCaseModal() {
   caseUserOpen.value = false
   caseImagePreviewOpen.value = false
   resetCaseInvalid()
+  closeCategoryAdding()
+}
+function addCaseFormCategory() {
+  const name = createCategory(newCategory.value)
+  if (!name) return
+  caseForm.category = name
+  closeCategoryAdding()
 }
 async function uploadCaseImage(event: Event) {
   const input = event.target as HTMLInputElement
@@ -860,7 +858,7 @@ function confirmCase() {
     intro: caseForm.intro.trim(),
     agent: caseForm.agent.trim() || draft.name.trim(),
     tag: caseForm.tag.trim() || '通用',
-    ...(isYehuCase.value ? { category: existing?.category || caseCategoryTab.value } : existing?.category ? { category: existing.category } : {}),
+    ...(isYehuCase.value ? { category: caseForm.category || activeCategory.value } : existing?.category ? { category: existing.category } : {}),
     value: caseForm.value.trim(),
     prompt: caseForm.prompt.trim(),
     ...(existing?.dept ? { dept: existing.dept } : {}),
@@ -876,6 +874,7 @@ function confirmCase() {
     const created = addCaseTemplate(payload)
     if (!isDailyAssistant.value) draft.caseTemplateIds.push(created.id)
   }
+  if (isYehuCase.value) activeCategory.value = caseForm.category || activeCategory.value
   caseModalOpen.value = false
   notify(caseModalMode.value === 'edit' ? '案例已更新' : '案例已新增')
 }
@@ -1323,32 +1322,34 @@ function toggleLimited(list: string[], value: string, limit: number) {
           </div>
 
           <div v-else-if="activeStep === 4" class="min-h-[450px] space-y-8" data-testid="agent-prompt-case-step">
+            <div v-if="isDailyAssistant" class="flex flex-wrap items-center gap-2" data-testid="agent-shared-categories">
+              <span class="text-xs text-zinc-400">分类</span>
+              <button
+                v-for="category in quickPromptCategories"
+                :key="category"
+                type="button"
+                class="h-7 rounded-full border px-3 text-xs transition"
+                :class="activeCategory === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
+                :data-testid="`agent-category-${category}`"
+                @click="activeCategory = category"
+              >{{ category }}</button>
+              <template v-if="categoryAdding">
+                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-7 w-24 rounded-full border border-zinc-300 px-3 text-xs outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-new-category" @keyup.enter="addFilterCategory" />
+                <button type="button" class="h-7 rounded-full bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-category-confirm" @click="addFilterCategory">确定</button>
+                <button type="button" class="h-7 rounded-full px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
+              </template>
+              <button v-else type="button" class="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-add-category" @click="categoryAdding = true"><Plus class="h-3 w-3" />新增分类</button>
+            </div>
+
             <section>
               <div class="flex items-center justify-between">
                 <div>
                   <h2 class="text-lg font-semibold">快捷提示词</h2>
-                  <p class="mt-1 text-xs text-zinc-400">{{ isDailyAssistant ? '耶虎为日常办公模式，先选择分类，再维护该分类下的提示词' : '配置常用提示词，方便快捷调用' }}</p>
+                  <p class="mt-1 text-xs text-zinc-400">{{ isDailyAssistant ? '耶虎为日常办公模式，先选择上方分类，再维护该分类下的提示词与案例' : '配置常用提示词，方便快捷调用' }}</p>
                 </div>
                 <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-add" @click="openAddPrompt">
                   <Plus class="h-3.5 w-3.5" />添加提示词
                 </button>
-              </div>
-              <div v-if="isDailyAssistant" class="mt-4 flex flex-wrap items-center gap-2" data-testid="agent-prompt-categories">
-                <button
-                  v-for="category in promptCategoryOptions"
-                  :key="category"
-                  type="button"
-                  class="h-7 rounded-full border px-3 text-xs transition"
-                  :class="promptCategoryTab === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
-                  :data-testid="`agent-prompt-category-${category}`"
-                  @click="promptCategoryTab = category"
-                >{{ category }}</button>
-                <template v-if="promptCategoryAdding">
-                  <input v-model="newPromptCategory" maxlength="8" class="h-7 w-24 rounded-full border border-zinc-300 px-3 text-xs outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-prompt-new-category" @keyup.enter="addPromptCategory" />
-                  <button type="button" class="h-7 rounded-full bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-category-confirm" @click="addPromptCategory">确定</button>
-                  <button type="button" class="h-7 rounded-full px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="promptCategoryAdding = false; newPromptCategory = ''">取消</button>
-                </template>
-                <button v-else type="button" class="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-prompt-add-category" @click="promptCategoryAdding = true"><Plus class="h-3 w-3" />新增分类</button>
               </div>
               <div class="mt-4 space-y-2">
                 <div v-for="qp in visibleQuickPrompts" :key="qp.id" class="flex items-start justify-between gap-3 rounded-lg border border-zinc-200 px-4 py-3 hover:bg-zinc-50">
@@ -1374,23 +1375,6 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50" data-testid="agent-case-add" @click="openAddCase">
                   <Plus class="h-3.5 w-3.5" />新增案例
                 </button>
-              </div>
-              <div v-if="isDailyAssistant" class="mt-4 flex flex-wrap items-center gap-2" data-testid="agent-case-categories">
-                <button
-                  v-for="category in caseCategoryOptions"
-                  :key="category"
-                  type="button"
-                  class="h-7 rounded-full border px-3 text-xs transition"
-                  :class="caseCategoryTab === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
-                  :data-testid="`agent-case-category-${category}`"
-                  @click="caseCategoryTab = category"
-                >{{ category }}</button>
-                <template v-if="caseCategoryAdding">
-                  <input v-model="newCaseCategory" maxlength="8" class="h-7 w-24 rounded-full border border-zinc-300 px-3 text-xs outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-case-new-category" @keyup.enter="addCaseCategory" />
-                  <button type="button" class="h-7 rounded-full bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-case-category-confirm" @click="addCaseCategory">确定</button>
-                  <button type="button" class="h-7 rounded-full px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="caseCategoryAdding = false; newCaseCategory = ''">取消</button>
-                </template>
-                <button v-else type="button" class="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-case-add-category" @click="caseCategoryAdding = true"><Plus class="h-3 w-3" />新增分类</button>
               </div>
               <div class="mt-4 space-y-2">
                 <div
@@ -1478,6 +1462,20 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <small class="absolute right-3 top-3 text-zinc-300">{{ promptFormTitle.length }}/20</small>
               </span>
             </label>
+            <label v-if="isDailyAssistant" class="block">
+              <span class="text-sm font-medium">分类 <b class="text-red-500">*</b></span>
+              <span class="mt-2 flex items-center gap-2">
+                <select v-model="promptFormGroup" class="h-10 flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" data-testid="agent-prompt-field-group">
+                  <option v-for="category in quickPromptCategories" :key="category" :value="category">{{ category }}</option>
+                </select>
+                <button type="button" class="h-10 shrink-0 rounded-lg border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-prompt-dialog-add-category" @click="categoryAdding = true">新建分类</button>
+              </span>
+              <span v-if="categoryAdding" class="mt-2 flex items-center gap-2">
+                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-9 flex-1 rounded-lg border border-zinc-300 px-3 text-sm outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-prompt-dialog-new-category" @keyup.enter="addPromptFormCategory" />
+                <button type="button" class="h-9 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-dialog-category-confirm" @click="addPromptFormCategory">确定</button>
+                <button type="button" class="h-9 shrink-0 rounded-lg px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
+              </span>
+            </label>
             <label class="block">
               <span class="text-sm font-medium">提示词内容 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
@@ -1508,6 +1506,20 @@ function toggleLimited(list: string[], value: string, limit: number) {
               <span class="relative mt-2 block">
                 <input v-model="caseForm.title" ref="caseTitleRef" :aria-invalid="caseInvalid.title || undefined" :class="{ 'usage-invalid': caseInvalid.title }" data-testid="agent-case-field-title" :maxlength="CASE_TITLE_MAX" class="h-10 w-full rounded-lg border border-zinc-200 px-3 pr-14 text-sm outline-none focus:border-zinc-400" placeholder="例如：大促复盘：6 家店铺一晚上出完" />
                 <small class="absolute right-3 top-3 text-zinc-300">{{ caseForm.title.length }}/{{ CASE_TITLE_MAX }}</small>
+              </span>
+            </label>
+            <label v-if="isYehuCase" class="block">
+              <span class="text-sm font-medium">分类 <b class="text-red-500">*</b></span>
+              <span class="mt-2 flex items-center gap-2">
+                <select v-model="caseForm.category" class="h-10 flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" data-testid="agent-case-field-category">
+                  <option v-for="category in quickPromptCategories" :key="category" :value="category">{{ category }}</option>
+                </select>
+                <button type="button" class="h-10 shrink-0 rounded-lg border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-case-dialog-add-category" @click="categoryAdding = true">新建分类</button>
+              </span>
+              <span v-if="categoryAdding" class="mt-2 flex items-center gap-2">
+                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-9 flex-1 rounded-lg border border-zinc-300 px-3 text-sm outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-case-dialog-new-category" @keyup.enter="addCaseFormCategory" />
+                <button type="button" class="h-9 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-case-dialog-category-confirm" @click="addCaseFormCategory">确定</button>
+                <button type="button" class="h-9 shrink-0 rounded-lg px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
               </span>
             </label>
             <label class="block">

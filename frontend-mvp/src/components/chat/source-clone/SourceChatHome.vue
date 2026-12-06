@@ -33,7 +33,8 @@ import { expertAgents as marketAgents } from '@/utils/expertPrototypeStore'
 import QuickPromptPanel from './QuickPromptPanel.vue'
 import CaseCard from './CaseCard.vue'
 import CaseTemplateDialogs from './CaseTemplateDialogs.vue'
-import { defaultDailyQuickPrompts, quickPromptGroupOptions, type DailyQuickPrompt, type QuickPromptGroup } from '@/utils/dailyQuickPromptStore'
+import { defaultDailyQuickPrompts, type DailyQuickPrompt } from '@/utils/dailyQuickPromptStore'
+import { quickPromptCategories } from '@/utils/quickPromptCategoryStore'
 import { getDailyCases, incrementCaseClone, prototypeCases, type PrototypeCase } from '@/utils/casePrototypeStore'
 import ApprovalModeControl, { type ApprovalMode } from './ApprovalModeControl.vue'
 import { setPendingHomeAttachments, type HomeAttachmentMeta } from '@/composables/useHomeAttachments'
@@ -278,10 +279,10 @@ watch(approvalMode, (mode) => {
 })
 
 const quickPrompts = ref<DailyQuickPrompt[]>(defaultDailyQuickPrompts.map((item) => ({ ...item })))
-const activeGroup = ref<QuickPromptGroup | ''>('')
+const activeGroup = ref<string>('')
 const managerOpen = ref(false)
-const promptGroups = computed<QuickPromptGroup[]>(() => [...quickPromptGroupOptions])
-const selectedGroup = computed<' ' | QuickPromptGroup>(() =>
+const promptGroups = computed<string[]>(() => [...quickPromptCategories])
+const selectedGroup = computed<string>(() =>
   promptGroups.value.find((group) => group === activeGroup.value) ?? promptGroups.value[0] ?? '',
 )
 const activePrompts = computed(() => {
