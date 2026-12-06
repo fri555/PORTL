@@ -712,8 +712,6 @@ function confirmPrompt() {
   const content = promptFormContent.value.trim()
   if (!title) { notify('请输入提示词卡片'); return }
   if (!content) { notify('请输入提示词内容'); return }
-  if (title.length > 20) { notify('提示词卡片不超过20字'); return }
-  if (content.length > 500) { notify('提示词内容不超过500字'); return }
   if (isDailyAssistant.value && !promptFormGroup.value) { notify('请选择分类'); return }
   if (promptModalMode.value === 'edit') {
     const qp = draft.dailyQuickPrompts.find(p => p.id === promptEditId.value)
@@ -738,7 +736,7 @@ const caseImageInput = ref<HTMLInputElement | null>(null)
 const caseArtifactInput = ref<HTMLInputElement | null>(null)
 const caseAssetLoading = ref(false)
 const caseAssetError = ref('')
-const caseDepartmentOptions = ['通用', '商品', '直播', 'B2B', 'B2C', '门店', '品牌', '会员', '培训', '官方']
+const caseDepartmentOptions = ['通用', '商品', '直播', 'B2B', 'B2C', '门店']
 const emptyCaseForm = () => ({ title: '', intro: '', user: '', agent: editingId.value === dailyAssistant.id ? '耶虎' : (draft.name || ''), tag: '通用', value: '', prompt: '', image: undefined as PrototypeCaseAsset | undefined, artifacts: [] as PrototypeCaseAsset[] })
 const caseForm = reactive(emptyCaseForm())
 const isYehuCase = computed(() => caseForm.agent.trim() === '耶虎')
@@ -746,6 +744,31 @@ const caseUserOpen = ref(false)
 const caseUserKeyword = ref('')
 const caseUserRef = ref<HTMLElement | null>(null)
 const caseImagePreviewOpen = ref(false)
+const caseCoverPreview = ref<{ src: string; title: string } | null>(null)
+const CASE_TITLE_MAX = 20
+const caseRequiredOrder = ['title', 'intro', 'value', 'tag', 'user', 'prompt', 'image'] as const
+type CaseRequiredKey = (typeof caseRequiredOrder)[number]
+const caseInvalid = reactive<Record<CaseRequiredKey, boolean>>({ title: false, intro: false, value: false, tag: false, user: false, prompt: false, image: false })
+const caseTitleRef = ref<HTMLInputElement | null>(null)
+const caseIntroRef = ref<HTMLTextAreaElement | null>(null)
+const caseValueRef = ref<HTMLTextAreaElement | null>(null)
+const caseTagRef = ref<HTMLSelectElement | null>(null)
+const caseUserTriggerRef = ref<HTMLButtonElement | null>(null)
+const casePromptRef = ref<HTMLTextAreaElement | null>(null)
+const caseImageRef = ref<HTMLButtonElement | null>(null)
+function caseFieldFilled(key: CaseRequiredKey) {
+  return key === 'image' ? Boolean(caseForm.image) : Boolean(caseForm[key].trim())
+}
+function resetCaseInvalid() {
+  for (const key of caseRequiredOrder) caseInvalid[key] = false
+}
+function focusCaseField(key: CaseRequiredKey) {
+  const fields = { title: caseTitleRef, intro: caseIntroRef, value: caseValueRef, tag: caseTagRef, user: caseUserTriggerRef, prompt: casePromptRef, image: caseImageRef }
+  fields[key].value?.focus()
+}
+watch(() => caseRequiredOrder.map(caseFieldFilled), filled => {
+  caseRequiredOrder.forEach((key, index) => { if (filled[index]) caseInvalid[key] = false })
+})
 const caseUserOptions = computed(() => Array.from(new Set(prototypeCases.map(item => item.user.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')))
 const caseUserMatches = computed(() => {
   const keyword = caseUserKeyword.value.trim()
@@ -773,6 +796,7 @@ function openAddCase() {
   caseUserOpen.value = false
   caseUserKeyword.value = ''
   caseImagePreviewOpen.value = false
+  resetCaseInvalid()
   Object.assign(caseForm, emptyCaseForm())
   caseModalOpen.value = true
 }
@@ -785,13 +809,15 @@ function openEditCase(id: string) {
   caseUserOpen.value = false
   caseUserKeyword.value = ''
   caseImagePreviewOpen.value = false
-  Object.assign(caseForm, { title: item.title, intro: item.intro ?? '', user: item.user ?? '', agent: item.agent, tag: item.tag, value: item.value, prompt: item.prompt, image: item.image, artifacts: [...(item.artifacts ?? [])] })
+  resetCaseInvalid()
+  Object.assign(caseForm, { title: item.title.slice(0, CASE_TITLE_MAX), intro: item.intro ?? '', user: item.user ?? '', agent: item.agent, tag: item.tag, value: item.value, prompt: item.prompt, image: item.image, artifacts: [...(item.artifacts ?? [])] })
   caseModalOpen.value = true
 }
 function closeCaseModal() {
   caseModalOpen.value = false
   caseUserOpen.value = false
   caseImagePreviewOpen.value = false
+  resetCaseInvalid()
 }
 async function uploadCaseImage(event: Event) {
   const input = event.target as HTMLInputElement
@@ -820,10 +846,14 @@ async function uploadCaseArtifacts(event: Event) {
 function removeCaseImage() { caseForm.image = undefined }
 function removeCaseArtifact(id: string) { caseForm.artifacts.splice(caseForm.artifacts.findIndex(item => item.id === id), 1) }
 function confirmCase() {
-  const title = caseForm.title.trim()
-  if (!title) { notify('请输入案例标题'); return }
-  if (!caseForm.prompt.trim()) { notify('请输入提示词'); return }
   if (caseAssetLoading.value) return
+  const missing = caseRequiredOrder.filter(key => !caseFieldFilled(key))
+  if (missing.length) {
+    for (const key of caseRequiredOrder) caseInvalid[key] = !caseFieldFilled(key)
+    void nextTick(() => focusCaseField(missing[0]!))
+    return
+  }
+  const title = caseForm.title.trim().slice(0, CASE_TITLE_MAX)
   const existing = prototypeCases.find(item => item.id === caseEditId.value)
   const payload = {
     title,
@@ -1371,7 +1401,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
                   :data-case-id="item.id"
                 >
                   <div class="h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-zinc-100">
-                    <img v-if="caseCover(item)" :src="caseCover(item)" :alt="item.title" class="h-full w-full object-cover" loading="lazy" decoding="async" />
+                    <img v-if="caseCover(item)" :src="caseCover(item)" :alt="item.title" class="h-full w-full cursor-zoom-in object-cover" loading="lazy" decoding="async" data-testid="agent-case-cover-preview" @click="caseCoverPreview = { src: caseCover(item), title: item.title }" />
                     <CaseArt v-else :kind="item.art || 'report'" />
                   </div>
                   <div class="min-w-0 flex-1">
@@ -1451,7 +1481,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
             <label class="block">
               <span class="text-sm font-medium">提示词内容 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
-                <textarea v-model="promptFormContent" maxlength="500" rows="6" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="详细的提示词内容..." />
+                <textarea v-model="promptFormContent" maxlength="500" rows="6" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出" />
                 <small class="absolute bottom-3 right-3 text-zinc-300">{{ promptFormContent.length }}/500</small>
               </span>
             </label>
@@ -1476,36 +1506,36 @@ function toggleLimited(list: string[], value: string, limit: number) {
             <label class="block">
               <span class="text-sm font-medium">案例标题 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
-                <input v-model="caseForm.title" data-testid="agent-case-field-title" maxlength="50" class="h-10 w-full rounded-lg border border-zinc-200 px-3 pr-14 text-sm outline-none focus:border-zinc-400" placeholder="例如：大促复盘：6 家店铺一晚上出完" />
-                <small class="absolute right-3 top-3 text-zinc-300">{{ caseForm.title.length }}/50</small>
+                <input v-model="caseForm.title" ref="caseTitleRef" :aria-invalid="caseInvalid.title || undefined" :class="{ 'usage-invalid': caseInvalid.title }" data-testid="agent-case-field-title" :maxlength="CASE_TITLE_MAX" class="h-10 w-full rounded-lg border border-zinc-200 px-3 pr-14 text-sm outline-none focus:border-zinc-400" placeholder="例如：大促复盘：6 家店铺一晚上出完" />
+                <small class="absolute right-3 top-3 text-zinc-300">{{ caseForm.title.length }}/{{ CASE_TITLE_MAX }}</small>
               </span>
             </label>
             <label class="block">
-              <span class="text-sm font-medium">案例简介</span>
+              <span class="text-sm font-medium">案例简介 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
-                <textarea v-model="caseForm.intro" data-testid="agent-case-field-intro" maxlength="200" rows="2" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="一句话说明案例做了什么，例如：一次导入 6 家店铺大促数据，按店铺输出动销结构与下一步动作" />
+                <textarea v-model="caseForm.intro" ref="caseIntroRef" :aria-invalid="caseInvalid.intro || undefined" :class="{ 'usage-invalid': caseInvalid.intro }" data-testid="agent-case-field-intro" maxlength="200" rows="2" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="一句话说明案例做了什么，例如：一次导入 6 家店铺大促数据，按店铺输出动销结构与下一步动作" />
                 <small class="absolute bottom-3 right-3 text-zinc-300">{{ caseForm.intro.length }}/200</small>
               </span>
             </label>
             <label class="block">
-              <span class="text-sm font-medium">业务价值</span>
+              <span class="text-sm font-medium">业务价值 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
-                <textarea v-model="caseForm.value" data-testid="agent-case-field-value" maxlength="100" rows="3" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="例如：复盘从 1 天压到 40 分钟" />
+                <textarea v-model="caseForm.value" ref="caseValueRef" :aria-invalid="caseInvalid.value || undefined" :class="{ 'usage-invalid': caseInvalid.value }" data-testid="agent-case-field-value" maxlength="100" rows="3" class="w-full resize-none rounded-lg border border-zinc-200 p-3 pb-8 text-sm outline-none focus:border-zinc-400" placeholder="例如：复盘从 1 天压到 40 分钟" />
                 <small class="absolute bottom-3 right-3 text-zinc-300">{{ caseForm.value.length }}/100</small>
               </span>
             </label>
             <div class="grid gap-4 sm:grid-cols-2">
               <label class="block">
-                <span class="text-sm font-medium">业务方向</span>
-                <select v-model="caseForm.tag" data-testid="agent-case-field-tag" class="mt-2 h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400">
+                <span class="text-sm font-medium">业务方向 <b class="text-red-500">*</b></span>
+                <select v-model="caseForm.tag" ref="caseTagRef" :aria-invalid="caseInvalid.tag || undefined" :class="['mt-2 h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400', { 'usage-invalid': caseInvalid.tag }]" data-testid="agent-case-field-tag">
                   <option v-for="department in caseDepartmentOptions" :key="department" :value="department">{{ department }}</option>
                   <option v-if="caseForm.tag && !caseDepartmentOptions.includes(caseForm.tag)" :value="caseForm.tag">{{ caseForm.tag }}</option>
                 </select>
               </label>
               <div class="block">
-                <span class="text-sm font-medium">落地人</span>
+                <span class="text-sm font-medium">落地人 <b class="text-red-500">*</b></span>
                 <div ref="caseUserRef" class="relative mt-2">
-                  <button type="button" class="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" :class="caseForm.user ? 'text-zinc-900' : 'text-zinc-400'" data-testid="agent-case-user-trigger" aria-haspopup="listbox" :aria-expanded="caseUserOpen" @click="toggleCaseUser">
+                  <button type="button" ref="caseUserTriggerRef" :aria-invalid="caseInvalid.user || undefined" class="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" :class="[caseForm.user ? 'text-zinc-900' : 'text-zinc-400', { 'usage-invalid': caseInvalid.user }]" data-testid="agent-case-user-trigger" aria-haspopup="listbox" :aria-expanded="caseUserOpen" @click="toggleCaseUser">
                     <span class="truncate">{{ caseForm.user || '请选择执行人' }}</span>
                     <ChevronDown class="h-4 w-4 flex-none text-zinc-400 transition" :class="caseUserOpen ? 'rotate-180' : ''" />
                   </button>
@@ -1524,10 +1554,10 @@ function toggleLimited(list: string[], value: string, limit: number) {
             </div>
             <label class="block">
               <span class="text-sm font-medium">提示词 <b class="text-red-500">*</b></span>
-              <textarea v-model="caseForm.prompt" data-testid="agent-case-field-prompt" maxlength="500" rows="4" class="mt-2 w-full resize-none rounded-lg border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400" placeholder="填写用户可直接复用的提示词内容..." />
+              <textarea v-model="caseForm.prompt" ref="casePromptRef" :aria-invalid="caseInvalid.prompt || undefined" :class="['mt-2 w-full resize-none rounded-lg border border-zinc-200 p-3 text-sm outline-none focus:border-zinc-400', { 'usage-invalid': caseInvalid.prompt }]" data-testid="agent-case-field-prompt" maxlength="500" rows="4" placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出" />
             </label>
             <div class="rounded-xl border border-zinc-200 p-4" data-testid="agent-case-field-uploads">
-              <span class="text-sm font-medium">案例图片</span>
+              <span class="text-sm font-medium">案例图片 <b class="text-red-500">*</b></span>
               <div class="mt-3">
                 <div v-if="caseForm.image" class="group relative h-24 w-40 overflow-hidden rounded-lg border border-zinc-200">
                   <img :src="caseForm.image.dataUrl" alt="案例图片预览" class="h-full w-full cursor-zoom-in object-cover" data-testid="agent-case-image-preview" @click="caseImagePreviewOpen = true" />
@@ -1535,10 +1565,10 @@ function toggleLimited(list: string[], value: string, limit: number) {
                     <span class="grid h-8 w-8 place-items-center rounded-full bg-white/90 text-zinc-700"><Trash2 class="h-4 w-4" /></span>
                   </button>
                 </div>
-                <button v-else type="button" class="grid h-24 w-40 place-items-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50 text-zinc-400 transition hover:border-zinc-400 hover:text-zinc-500" data-testid="agent-case-image-dropzone" aria-label="上传案例图片" :disabled="caseAssetLoading" @click="caseImageInput?.click()">
+                <button v-else type="button" ref="caseImageRef" :aria-invalid="caseInvalid.image || undefined" class="grid h-24 w-40 place-items-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50 text-zinc-400 transition hover:border-zinc-400 hover:text-zinc-500" :class="{ 'usage-invalid': caseInvalid.image }" data-testid="agent-case-image-dropzone" aria-label="上传案例图片" :disabled="caseAssetLoading" @click="caseImageInput?.click()">
                   <Plus class="h-5 w-5" />
                 </button>
-                <p class="mt-2 text-xs text-zinc-400">支持 JPG、PNG、WebP、GIF，单张不超过 10MB；未上传时继续使用默认图形</p>
+                <p class="mt-2 text-xs text-zinc-400">支持 JPG、PNG、WebP、GIF，单张不超过 10MB</p>
               </div>
               <input ref="caseImageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" aria-label="上传案例图片" @change="uploadCaseImage" />
 
@@ -1568,6 +1598,12 @@ function toggleLimited(list: string[], value: string, limit: number) {
     <div v-if="caseModalOpen && caseImagePreviewOpen && caseForm.image" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-6" data-testid="agent-case-image-lightbox" @mousedown.self="caseImagePreviewOpen = false">
       <img :src="caseForm.image.dataUrl" :alt="caseForm.image.name" class="max-h-[86vh] max-w-[86vw] rounded-lg object-contain" />
       <button type="button" class="absolute right-6 top-6 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-zinc-700 hover:bg-white" aria-label="关闭案例图片预览" @click="caseImagePreviewOpen = false"><X class="h-4 w-4" /></button>
+    </div>
+
+    <!-- 案例列表封面大图预览 -->
+    <div v-if="caseCoverPreview" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-6" data-testid="agent-case-cover-lightbox" @mousedown.self="caseCoverPreview = null">
+      <img :src="caseCoverPreview.src" :alt="caseCoverPreview.title" class="max-h-[86vh] max-w-[86vw] rounded-lg object-contain" />
+      <button type="button" class="absolute right-6 top-6 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-zinc-700 hover:bg-white" aria-label="关闭案例封面预览" @click="caseCoverPreview = null"><X class="h-4 w-4" /></button>
     </div>
   </div>
 </template>

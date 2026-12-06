@@ -384,15 +384,20 @@ describe('天马智擎项目模式（增删改查 / 项目提示词 / 资源池�
     expect(cardIds()).toEqual(['project-with-task', 'project-fresh', 'project-late'])
   })
 
-  it('新建项目：空态提示、创建后自动展开并给出任务空态', async () => {
+  it('新建项目：无项目时只展示「创建新项目」入口，创建后自动展开并给出任务空态', async () => {
     const store = useProjectsStore()
     store.projects = []
     const { wrapper, router } = await mountAt('/chat?sidebar=1')
-    await openProjectGroup(wrapper)
-    expect(wrapper.get('[data-testid="project-empty-group"]').text()).toBe('还没有项目，点「新建项目」创建')
-    expect(wrapper.get('[data-testid="new-project-entry"]').attributes('aria-label')).toBe('新建项目')
+    // 无项目时标题行只留「项目」标签，不提供收起、全部展开、新建与筛选入口
+    expect(wrapper.find('[data-testid="project-group"] .group-toggle').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-expand-all"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="new-project-entry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="session-filter-trigger-project"]').exists()).toBe(false)
+    const createEntry = () => wrapper.get('[data-testid="project-empty-group"]')
+    expect(createEntry().text()).toBe('创建新项目')
+    expect(createEntry().attributes('aria-label')).toBe('创建新项目')
 
-    await wrapper.get('[data-testid="new-project-entry"]').trigger('click')
+    await createEntry().trigger('click')
     const createDialog = () => wrapper.get('[role="dialog"][aria-label="新建项目"]')
     expect(createDialog().get('[data-testid="project-name-count"]').text()).toBe('0 / 20')
     await createDialog().get('input[aria-label="项目名称"]').setValue('双十一大促')

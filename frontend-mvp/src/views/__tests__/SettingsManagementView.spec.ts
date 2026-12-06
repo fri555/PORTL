@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -7,7 +7,12 @@ import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import { getExpertDraft, saveExpertDraft } from '@/utils/expertPrototypeStore'
 
-async function mountSettings(path = '/settings/agents') {
+vi.mock('@/utils/caseAssets', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/utils/caseAssets')>()),
+  readCaseImage: vi.fn(async (file: File) => ({ id: 'case-image-1', name: file.name, size: file.size, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })),
+}))
+
+async function mountSettings(path = '/settings/agents', attachTo?: HTMLElement) {
   localStorage.clear()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -24,7 +29,14 @@ async function mountSettings(path = '/settings/agents') {
   })
   router.push(path)
   await router.isReady()
-  return mount(SettingsManagementView, { global: { plugins: [pinia, router] } })
+  return mount(SettingsManagementView, { attachTo, global: { plugins: [pinia, router] } })
+}
+
+async function uploadCaseImage(wrapper: Awaited<ReturnType<typeof mountSettings>>) {
+  const input = wrapper.get('input[type="file"][accept="image/png,image/jpeg,image/webp,image/gif"]')
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['x'], 'cover.png', { type: 'image/png' })] })
+  await input.trigger('change')
+  await flushPromises()
 }
 
 describe('SettingsManagementView', () => {
@@ -181,7 +193,7 @@ describe('SettingsManagementView', () => {
     await wrapper.get('[data-testid="agent-prompt-add"]').trigger('click')
     expect(wrapper.find('[data-testid="agent-prompt-field-group"]').exists()).toBe(false)
     await wrapper.get('input[placeholder="用于在列表中快速识别该提示词"]').setValue('门店周报')
-    await wrapper.get('textarea[placeholder="详细的提示词内容..."]').setValue('按门店输出上周经营周报')
+    await wrapper.get('textarea[placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出"]').setValue('按门店输出上周经营周报')
     await wrapper.findAll('button').find(button => button.text() === '确定')!.trigger('click')
     expect(wrapper.get('[data-testid="agent-prompt-categories"]').text()).toContain('经营分析')
     expect(wrapper.text()).toContain('门店周报')
@@ -197,10 +209,12 @@ describe('SettingsManagementView', () => {
     expect(wrapper.find('[data-testid="agent-case-field-category"]').exists()).toBe(false)
     await wrapper.get('[data-testid="agent-case-field-title"]').setValue('新增案例：周会纪要')
     await wrapper.get('[data-testid="agent-case-field-intro"]').setValue('把周会录音整理成结构化纪要。')
+    await wrapper.get('[data-testid="agent-case-field-value"]').setValue('纪要整理从 2 小时压到 10 分钟')
     await wrapper.get('[data-testid="agent-case-user-trigger"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-field-user"]').setValue('东')
     await wrapper.findAll('[data-testid="agent-case-user-option"]').find(option => option.text() === '东离')!.trigger('click')
     await wrapper.get('[data-testid="agent-case-field-prompt"]').setValue('帮我把周会录音整理成纪要和待办')
+    await uploadCaseImage(wrapper)
     await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(1)
@@ -216,6 +230,51 @@ describe('SettingsManagementView', () => {
 
     await wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('新增案例：周会纪要（改）'))!.get('button[aria-label^="删除案例模板"]').trigger('click')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
+  })
+
+  it('blocks saving a case until every required field is filled and focuses the first missing field', async () => {
+    const wrapper = await mountSettings('/settings/agents', document.body)
+    await wrapper.findAll('button').find(button => button.text().includes('创建智能体'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-case-modal"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="agent-case-field-title"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-field-intro"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-field-value"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-user-trigger"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-field-prompt"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-image-dropzone"]').classes()).toContain('usage-invalid')
+    expect(wrapper.get('[data-testid="agent-case-field-tag"]').classes()).not.toContain('usage-invalid')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="agent-case-field-title"]').element)
+  })
+
+  it('truncates a case title to 20 characters when saving', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    await wrapper.findAll('button').find(button => button.text().includes('创建智能体'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-title"]').setValue('一二三四五六七八九十一二三四五六七八九十甲乙丙')
+    await wrapper.get('[data-testid="agent-case-field-intro"]').setValue('把周会录音整理成结构化纪要。')
+    await wrapper.get('[data-testid="agent-case-field-value"]').setValue('纪要整理从 2 小时压到 10 分钟')
+    await wrapper.get('[data-testid="agent-case-user-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-user"]').setValue('东')
+    await wrapper.findAll('[data-testid="agent-case-user-option"]').find(option => option.text() === '东离')!.trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-prompt"]').setValue('帮我把周会录音整理成纪要和待办')
+    await uploadCaseImage(wrapper)
+    await wrapper.get('[data-testid="agent-case-confirm"]').trigger('click')
+    await flushPromises()
+
+    const created = wrapper.findAll('[data-testid^="agent-case-option-"]').find(option => option.text().includes('一二三四五六七八九十一二三四五六七八九十'))
+    expect(created?.exists()).toBe(true)
+    expect(created!.text()).not.toContain('甲乙丙')
   })
 
   it('uses a wider card workspace for tool and skill selection', async () => {

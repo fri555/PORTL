@@ -218,7 +218,7 @@ function remove(item: DailyQuickPrompt) {
                 v-model="draftBody"
                 aria-label="提示词正文"
                 :maxlength="BODY_MAX"
-                placeholder="请输入提示词内容"
+                placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出"
               />
               <span class="qp-field__counter">{{ draftBody.length }}/{{ BODY_MAX }}</span>
             </div>
