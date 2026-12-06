@@ -12,6 +12,7 @@ import CaseArt from '@/components/chat/source-clone/CaseArt.vue'
 import { formatCaseAssetSize, MAX_CASE_ARTIFACTS, readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 import ResourcePermissionDialog, { type PermissionMember } from '@/components/common/ResourcePermissionDialog.vue'
+import CategoryCombobox from './CategoryCombobox.vue'
 import { SKILL_DESCRIPTION_MISSING_HINT, useSkillDescription, type SkillInfo } from '@/composables/useSkillDescription'
 import { UPLOAD_FORMAT_OPTIONS, readAllowedFormats, writeAllowedFormats } from '@/utils/uploadFormats'
 import { categoryNameMaxLength, ensureQuickPromptCategory, quickPromptCategories } from '@/utils/quickPromptCategoryStore'
@@ -690,11 +691,9 @@ function closePromptModal() {
   promptModalOpen.value = false
   closeCategoryAdding()
 }
-function addPromptFormCategory() {
-  const name = createCategory(newCategory.value)
-  if (!name) return
-  promptFormGroup.value = name
-  closeCategoryAdding()
+function selectPromptFormCategory(raw: string) {
+  const name = createCategory(raw)
+  if (name) promptFormGroup.value = name
 }
 function confirmPrompt() {
   const title = promptFormTitle.value.trim()
@@ -811,11 +810,9 @@ function closeCaseModal() {
   resetCaseInvalid()
   closeCategoryAdding()
 }
-function addCaseFormCategory() {
-  const name = createCategory(newCategory.value)
-  if (!name) return
-  caseForm.category = name
-  closeCategoryAdding()
+function selectCaseFormCategory(raw: string) {
+  const name = createCategory(raw)
+  if (name) caseForm.category = name
 }
 async function uploadCaseImage(event: Event) {
   const input = event.target as HTMLInputElement
@@ -1462,20 +1459,10 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <small class="absolute right-3 top-3 text-zinc-300">{{ promptFormTitle.length }}/20</small>
               </span>
             </label>
-            <label v-if="isDailyAssistant" class="block">
+            <div v-if="isDailyAssistant" class="block">
               <span class="text-sm font-medium">分类 <b class="text-red-500">*</b></span>
-              <span class="mt-2 flex items-center gap-2">
-                <select v-model="promptFormGroup" class="h-10 flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" data-testid="agent-prompt-field-group">
-                  <option v-for="category in quickPromptCategories" :key="category" :value="category">{{ category }}</option>
-                </select>
-                <button type="button" class="h-10 shrink-0 rounded-lg border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-prompt-dialog-add-category" @click="categoryAdding = true">新建分类</button>
-              </span>
-              <span v-if="categoryAdding" class="mt-2 flex items-center gap-2">
-                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-9 flex-1 rounded-lg border border-zinc-300 px-3 text-sm outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-prompt-dialog-new-category" @keyup.enter="addPromptFormCategory" />
-                <button type="button" class="h-9 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-prompt-dialog-category-confirm" @click="addPromptFormCategory">确定</button>
-                <button type="button" class="h-9 shrink-0 rounded-lg px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
-              </span>
-            </label>
+              <CategoryCombobox v-model="promptFormGroup" :options="quickPromptCategories" testid="agent-prompt-field-group" aria-label="选择或输入提示词分类" class="mt-2" @create="selectPromptFormCategory" />
+            </div>
             <label class="block">
               <span class="text-sm font-medium">提示词内容 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">
@@ -1508,20 +1495,10 @@ function toggleLimited(list: string[], value: string, limit: number) {
                 <small class="absolute right-3 top-3 text-zinc-300">{{ caseForm.title.length }}/{{ CASE_TITLE_MAX }}</small>
               </span>
             </label>
-            <label v-if="isYehuCase" class="block">
+            <div v-if="isYehuCase" class="block">
               <span class="text-sm font-medium">分类 <b class="text-red-500">*</b></span>
-              <span class="mt-2 flex items-center gap-2">
-                <select v-model="caseForm.category" class="h-10 flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-zinc-400" data-testid="agent-case-field-category">
-                  <option v-for="category in quickPromptCategories" :key="category" :value="category">{{ category }}</option>
-                </select>
-                <button type="button" class="h-10 shrink-0 rounded-lg border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-case-dialog-add-category" @click="categoryAdding = true">新建分类</button>
-              </span>
-              <span v-if="categoryAdding" class="mt-2 flex items-center gap-2">
-                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-9 flex-1 rounded-lg border border-zinc-300 px-3 text-sm outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-case-dialog-new-category" @keyup.enter="addCaseFormCategory" />
-                <button type="button" class="h-9 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-case-dialog-category-confirm" @click="addCaseFormCategory">确定</button>
-                <button type="button" class="h-9 shrink-0 rounded-lg px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
-              </span>
-            </label>
+              <CategoryCombobox v-model="caseForm.category" :options="quickPromptCategories" testid="agent-case-field-category" aria-label="选择或输入案例分类" class="mt-2" @create="selectCaseFormCategory" />
+            </div>
             <label class="block">
               <span class="text-sm font-medium">案例简介 <b class="text-red-500">*</b></span>
               <span class="relative mt-2 block">

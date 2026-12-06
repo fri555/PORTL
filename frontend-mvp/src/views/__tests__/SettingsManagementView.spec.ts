@@ -161,7 +161,7 @@ describe('SettingsManagementView', () => {
     expect(wrapper.find('[data-testid="agent-case-field-agent"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agent-case-field-tag"]').element).toHaveProperty('tagName', 'SELECT')
     expect(wrapper.find('[data-testid="agent-case-field-subcategory"]').exists()).toBe(false)
-    expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLSelectElement).value).toBe('协同办公')
+    expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('协同办公')
     expect(wrapper.find('[data-testid="agent-case-field-dept"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agent-case-field-intro"]').attributes('maxlength')).toBe('200')
     expect(wrapper.get('[data-testid="agent-case-user-trigger"]').text()).toContain('请选择执行人')
@@ -187,12 +187,14 @@ describe('SettingsManagementView', () => {
 
     await wrapper.get('[data-testid="agent-category-知识检索"]').trigger('click')
     await wrapper.get('[data-testid="agent-prompt-add"]').trigger('click')
-    expect((wrapper.get('[data-testid="agent-prompt-field-group"]').element as HTMLSelectElement).value).toBe('知识检索')
+    const promptCategory = wrapper.get('[data-testid="agent-prompt-field-group"]')
+    expect((promptCategory.element as HTMLInputElement).value).toBe('知识检索')
+    await promptCategory.trigger('focus')
+    expect(wrapper.findAll('[data-testid="agent-prompt-field-group-option"]').length).toBeGreaterThan(0)
 
-    await wrapper.get('[data-testid="agent-prompt-dialog-add-category"]').trigger('click')
-    await wrapper.get('[data-testid="agent-prompt-dialog-new-category"]').setValue('门店运营')
-    await wrapper.get('[data-testid="agent-prompt-dialog-category-confirm"]').trigger('click')
-    expect((wrapper.get('[data-testid="agent-prompt-field-group"]').element as HTMLSelectElement).value).toBe('门店运营')
+    await promptCategory.setValue('门店运营')
+    await wrapper.get('[data-testid="agent-prompt-field-group-create"]').trigger('click')
+    expect((wrapper.get('[data-testid="agent-prompt-field-group"]').element as HTMLInputElement).value).toBe('门店运营')
 
     await wrapper.get('input[placeholder="用于在列表中快速识别该提示词"]').setValue('门店周报')
     await wrapper.get('textarea[placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出"]').setValue('按门店输出上周经营周报')
@@ -210,9 +212,8 @@ describe('SettingsManagementView', () => {
     await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
 
     await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
-    await wrapper.get('[data-testid="agent-case-dialog-add-category"]').trigger('click')
-    await wrapper.get('[data-testid="agent-case-dialog-new-category"]').setValue('直播复盘')
-    await wrapper.get('[data-testid="agent-case-dialog-category-confirm"]').trigger('click')
+    await wrapper.get('[data-testid="agent-case-field-category"]').setValue('直播复盘')
+    await wrapper.get('[data-testid="agent-case-field-category-create"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-field-title"]').setValue('直播复盘案例')
     await wrapper.get('[data-testid="agent-case-field-intro"]').setValue('把直播数据整理成复盘。')
     await wrapper.get('[data-testid="agent-case-field-value"]').setValue('复盘从 1 天压到 1 小时')
@@ -227,6 +228,36 @@ describe('SettingsManagementView', () => {
     expect(wrapper.get('[data-testid="agent-category-直播复盘"]').classes()).toContain('bg-blue-50')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]').map(option => option.text())).toEqual([expect.stringContaining('直播复盘案例')])
   })
+
+  it('selects a hit from the category combobox and reverts unmatched input on blur', async () => {
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-daily-assistant"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
+
+    const field = wrapper.get('[data-testid="agent-case-field-category"]')
+    await field.setValue('数据分析')
+    const options = wrapper.findAll('[data-testid="agent-case-field-category-option"]')
+    expect(options.map(option => option.text())).toEqual(['数据分析'])
+    expect(wrapper.find('[data-testid="agent-case-field-category-create"]').exists()).toBe(false)
+    await options[0]!.trigger('click')
+    expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('数据分析')
+
+    await field.setValue('临时输入')
+    expect(wrapper.get('[data-testid="agent-case-field-category-create"]').text()).toContain('临时输入')
+    await field.trigger('blur')
+    expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('数据分析')
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v1') ?? '').not.toContain('临时输入')
+
+    await field.setValue('季度复盘')
+    await field.trigger('keyup', { key: 'Enter' })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('季度复盘')
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v1') ?? '').toContain('季度复盘')
+  })
+
 
   it('adds and edits only the configured cases of a new agent', async () => {
     const wrapper = await mountSettings('/settings/agents')
