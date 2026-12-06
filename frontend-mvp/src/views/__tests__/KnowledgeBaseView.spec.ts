@@ -768,7 +768,7 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     expect(resumed.failureReason).toBeUndefined()
   })
 
-  it('keeps task and record lists on the default destination while the detail shows the moved copy', async () => {
+  it('hides the task-level destination in both lists while the detail shows the moved copy', async () => {
     const wrapper = await openView('/knowledge', 'admin')
     const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')
@@ -784,11 +784,11 @@ describe('KnowledgeBaseView F3 dingtalk task editing and appended-document plant
     await wrapper.get('[data-testid="knowledge-action-row"] button[aria-label="知识接入"]').trigger('click')
     await flushPromises()
     const taskRow = wrapper.findAll('[data-testid="dingtalk-sync-task"]').find(row => row.text().includes('T001'))!
-    expect(taskRow.get('[data-testid="task-destination"]').text()).toBe('集团制度知识库 / 人事制度')
+    expect(taskRow.find('[data-testid="task-destination"]').exists()).toBe(false)
 
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     const recordRow = wrapper.findAll('[data-testid="dingtalk-sync-record"]').find(row => row.text().includes('新员工入职指南'))!
-    expect(recordRow.get('[data-testid="record-destination"]').text()).toBe('集团制度知识库 / 人事制度')
+    expect(recordRow.find('[data-testid="record-destination"]').exists()).toBe(false)
     await recordRow.trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain('集团制度知识库 / 行政制度')
