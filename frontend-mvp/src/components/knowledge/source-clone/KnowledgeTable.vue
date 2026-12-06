@@ -12,8 +12,7 @@ import {
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 
 type KnowledgeTarget = SourceKnowledgeBase | SourceKnowledgeNode
-type KnowledgeAction = 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete' | 'download'
-type BatchGate = { visible: boolean; enabled: boolean }
+type KnowledgeAction = 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete' | 'download'
 
 const props = withDefaults(
   defineProps<{
@@ -24,16 +23,9 @@ const props = withDefaults(
     canAction?: (action: KnowledgeAction, target: KnowledgeTarget) => boolean
     selectedIds?: Set<string>
     filtered?: boolean
-    batch?: { move: BatchGate; download: BatchGate; delete: BatchGate }
   }>(),
   { detail: null, nodes: () => [], selectedIds: () => new Set<string>() },
 )
-
-const batchGates = computed(() => props.batch ?? {
-  move: { visible: true, enabled: true },
-  download: { visible: true, enabled: true },
-  delete: { visible: true, enabled: true },
-})
 
 const isDownloadable = (node: SourceKnowledgeNode) => Boolean(node.downloadUrl?.trim()) || node.content !== undefined
 
@@ -106,7 +98,7 @@ function toggleMenu(event: MouseEvent, item: KnowledgeTarget) {
 
   const trigger = event.currentTarget as HTMLElement
   const rect = trigger.getBoundingClientRect()
-  const menuHeight = 'kind' in item && item.kind === 'file' ? item.content !== undefined ? 182 : 148 : 116
+  const menuHeight = 'kind' in item && item.kind === 'file' ? item.content !== undefined ? 214 : 180 : 116
   const viewportPadding = 8
   const openAbove = rect.bottom + menuHeight + viewportPadding > window.innerHeight
   menuPlacement.value = openAbove ? 'top' : 'bottom'
@@ -156,9 +148,9 @@ onBeforeUnmount(() => {
         <small v-if="hasOtherLocationSelection">（含其它位置或筛选外的已选项）</small>
       </span>
       <div class="knowledge-table__batch-actions">
-        <button v-if="batchGates.move.visible" type="button" class="knowledge-table__batch-button" aria-label="批量移动" :disabled="!batchGates.move.enabled" @click="emit('move')">移动</button>
-        <button v-if="batchGates.download.visible" type="button" class="knowledge-table__batch-button ghost" aria-label="批量下载" :disabled="!batchGates.download.enabled" @click="emit('batch-download')">下载</button>
-        <button v-if="batchGates.delete.visible" type="button" class="knowledge-table__batch-button danger" aria-label="批量删除" :disabled="!batchGates.delete.enabled" @click="emit('batch-delete')">删除</button>
+        <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" @click="emit('move')">移动</button>
+        <button type="button" class="knowledge-table__batch-button ghost" aria-label="批量下载" @click="emit('batch-download')">下载</button>
+        <button type="button" class="knowledge-table__batch-button danger" aria-label="批量删除" @click="emit('batch-delete')">删除</button>
         <button type="button" class="knowledge-table__batch-button ghost" aria-label="取消选择" @click="emit('clear-selection')">取消选择</button>
       </div>
     </div>
@@ -314,6 +306,7 @@ onBeforeUnmount(() => {
               </button>
               <button v-if="node.kind === 'file' && node.content !== undefined" type="button" role="menuitem" :disabled="canAction && !canAction('edit-document', node)" @click="chooseAction($event, 'edit-document', node)">编辑文档</button>
               <button v-if="node.kind === 'file' && (!canAction || canAction('download', node))" type="button" role="menuitem" :disabled="!isDownloadable(node)" @click="chooseAction($event, 'download', node)">下载</button>
+              <button v-if="node.kind === 'file'" type="button" role="menuitem" :disabled="canAction && !canAction('move', node)" :title="canAction && !canAction('move', node) ? '需要可管理权限' : ''" @click="chooseAction($event, 'move', node)">移动</button>
               <button type="button" role="menuitem" :disabled="canAction && !canAction('rename', node)" @click="chooseAction($event, 'rename', node)">重命名</button>
               <button type="button" role="menuitem" :disabled="canAction && !canAction('permission', node)" @click="chooseAction($event, 'permission', node)">权限管理</button>
               <button type="button" role="menuitem" class="knowledge-table__menu-delete" :disabled="canAction && !canAction('delete', node)" :title="canAction && !canAction('delete', node) ? '需要可管理权限' : ''" @click="chooseAction($event, 'delete', node)">删除</button>

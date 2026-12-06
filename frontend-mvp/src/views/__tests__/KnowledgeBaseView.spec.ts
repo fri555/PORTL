@@ -3,10 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { toRaw } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import JSZip from 'jszip'
+import { toast } from 'vue-sonner'
 import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
+import KnowledgeTable from '@/components/knowledge/source-clone/KnowledgeTable.vue'
 import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
 import KnowledgeAccessPanel from '@/components/knowledge/source-clone/KnowledgeAccessPanel.vue'
 import KnowledgeInsightsPanel from '@/components/knowledge/source-clone/KnowledgeInsightsPanel.vue'
@@ -15,10 +18,14 @@ import BatchMoveResultDialog from '@/components/knowledge/source-clone/BatchMove
 import { boundDingTalkIdentity, personalDingTalkDocuments } from '@/components/knowledge/source-clone/dingtalkPrototype'
 import type { DingTalkImportTask, SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
 
+vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
+
 describe('KnowledgeBaseView source clone', () => {
   let wrapper: ReturnType<typeof mount>
 
   beforeEach(() => {
+    vi.mocked(toast.error).mockClear()
+    vi.mocked(toast.warning).mockClear()
     const pinia = createPinia(); setActivePinia(pinia); useAppStore().login({ ...mockUser, role: 'admin' })
     wrapper = mount(KnowledgeBaseView, {
       attachTo: document.body,
@@ -179,38 +186,56 @@ describe('KnowledgeBaseView source clone', () => {
     expect(wrapper.get('[data-testid="knowledge-file-preview"]').text()).toContain('考勤管理制度_v3.pdf')
   })
 
-  it('offers batch delete only while selecting knowledge bases on the all-knowledge-base list', async () => {
+  it('keeps every batch action clickable and explains an unsupported selection with a toast', async () => {
     await wrapper.get('input[aria-label="选择集团制度知识库"]').setValue(true)
     const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
-    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['删除', '取消选择'])
+    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['移动', '下载', '删除', '取消选择'])
+    expect(bar.findAll('.knowledge-table__batch-button').some(button => button.attributes('disabled') !== undefined)).toBe(false)
+
+    await bar.get('button[aria-label="批量移动"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
+    expect(wrapper.findComponent(MoveFilesDialog).exists()).toBe(false)
+
+    await bar.get('button[aria-label="批量下载"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('仅支持下载文件，请取消选择知识库或文件夹后重试')
   })
 
-  it('greys batch move and download while a folder is selected inside a knowledge base', async () => {
+  it('blocks batch move and download with a toast while a folder is selected inside a knowledge base', async () => {
     await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
     await wrapper.get('input[aria-label="选择行政制度"]').setValue(true)
     const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
-    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['移动', '下载', '删除', '取消选择'])
-    expect(bar.get('button[aria-label="批量移动"]').attributes()).toHaveProperty('disabled')
-    expect(bar.get('button[aria-label="批量下载"]').attributes()).toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量移动"]').attributes()).not.toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量下载"]').attributes()).not.toHaveProperty('disabled')
     expect(bar.get('button[aria-label="批量删除"]').attributes()).not.toHaveProperty('disabled')
+
+    await bar.get('button[aria-label="批量移动"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
+    expect(wrapper.findComponent(MoveFilesDialog).exists()).toBe(false)
+    await bar.get('button[aria-label="批量下载"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('仅支持下载文件，请取消选择知识库或文件夹后重试')
   })
 
-  it('greys batch delete when the selection contains an agent-referenced document', async () => {
+  it('refuses batch delete for an agent-referenced document with a toast instead of greying the button', async () => {
     await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
     await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
     await wrapper.get('input[aria-label="选择新员工入职指南.docx"]').setValue(true)
     const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
-    expect(bar.get('button[aria-label="批量移动"]').attributes()).not.toHaveProperty('disabled')
-    expect(bar.get('button[aria-label="批量删除"]').attributes()).toHaveProperty('disabled')
+    expect(bar.get('button[aria-label="批量删除"]').attributes()).not.toHaveProperty('disabled')
+
+    await bar.get('button[aria-label="批量删除"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('文档已被智能体引用，请先解除引用')
+    expect(wrapper.find('[data-testid="batch-delete-dialog"]').exists()).toBe(false)
   })
 
-  it('enables batch move and download once the selection is limited to files', async () => {
+  it('opens the move dialog from the batch bar once the selection is limited to files', async () => {
     await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
     await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
     await wrapper.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
-    const bar = wrapper.get('[data-testid="knowledge-batch-bar"]')
-    expect(bar.get('button[aria-label="批量移动"]').attributes()).not.toHaveProperty('disabled')
-    expect(bar.get('button[aria-label="批量下载"]').attributes()).not.toHaveProperty('disabled')
+    await wrapper.get('[data-testid="knowledge-batch-bar"]').get('button[aria-label="批量移动"]').trigger('click')
+
+    expect(wrapper.getComponent(MoveFilesDialog).props('selections')).toEqual([
+      expect.objectContaining({ id: 'policy-handbook', name: '员工手册2026版.docx', kind: 'file' }),
+    ])
   })
 
   it('keeps the current sidebar knowledge base visible while choosing a move target', async () => {
@@ -254,11 +279,74 @@ describe('KnowledgeBaseView source clone', () => {
     expect(wrapper.get('[role="dialog"]').text()).toContain('所属知识库')
   })
 
-  it('offers download in the single file action menu of the knowledge base list', async () => {
+  it('offers move in the single file action menu of the knowledge base list', async () => {
     await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
     await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
     await wrapper.get('button[aria-label="员工手册2026版.docx操作菜单"]').trigger('click')
-    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '下载', '重命名', '权限管理', '删除'])
+    expect(wrapper.get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(['预览', '下载', '移动', '重命名', '权限管理', '删除'])
+
+    await wrapper.get('[role="menu"]').findAll('[role="menuitem"]').find(item => item.text() === '移动')!.trigger('click')
+    expect(wrapper.getComponent(MoveFilesDialog).props('selections')).toEqual([
+      expect.objectContaining({ id: 'policy-handbook', name: '员工手册2026版.docx', kind: 'file' }),
+    ])
+  })
+
+  it('packs a multi-file batch download into one zip and reports the outcome', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    const nodes = wrapper.getComponent(KnowledgeTable).props('nodes')!
+    nodes.find(node => node.name === '员工手册2026版.docx')!.content = 'handbook body'
+    nodes.find(node => node.name === '新员工入职指南.docx')!.content = 'onboarding body'
+    await wrapper.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
+    await wrapper.get('input[aria-label="选择新员工入职指南.docx"]').setValue(true)
+
+    const blobs: Blob[] = []
+    const createObjectURL = vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:mock' })
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await wrapper.get('[data-testid="knowledge-batch-bar"]').get('button[aria-label="批量下载"]').trigger('click')
+      await vi.waitFor(() => expect(wrapper.findComponent(BatchMoveResultDialog).exists()).toBe(true))
+
+      const result = wrapper.getComponent(BatchMoveResultDialog)
+      expect(result.props('title')).toBe('下载结果')
+      expect(result.props('targetLabel')).toBe('压缩包')
+      expect(result.props('targetName')).toMatch(/^知识中心批量下载-[\d-]+\.zip$/)
+      expect(result.props('results')).toEqual([
+        expect.objectContaining({ id: 'policy-handbook', status: 'success' }),
+        expect.objectContaining({ id: 'policy-import-onboarding', status: 'success' }),
+      ])
+      expect(anchorClick).toHaveBeenCalledTimes(1)
+      const zip = await JSZip.loadAsync(await blobs.at(-1)!.arrayBuffer())
+      expect(Object.keys(zip.files)).toEqual(['员工手册2026版.docx', '新员工入职指南.docx'])
+      expect(await zip.file('员工手册2026版.docx')!.async('string')).toBe('handbook body')
+    } finally {
+      anchorClick.mockRestore()
+      Reflect.deleteProperty(URL, 'createObjectURL')
+    }
+  })
+
+  it('downloads a single selected file directly and still reports the result', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    wrapper.getComponent(KnowledgeTable).props('nodes')!.find(node => node.name === '员工手册2026版.docx')!.content = 'handbook body'
+    await wrapper.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
+
+    const blobs: Blob[] = []
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: (blob: Blob) => { blobs.push(blob); return 'blob:mock' } })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await wrapper.get('[data-testid="knowledge-batch-bar"]').get('button[aria-label="批量下载"]').trigger('click')
+      await vi.waitFor(() => expect(wrapper.findComponent(BatchMoveResultDialog).exists()).toBe(true))
+
+      const result = wrapper.getComponent(BatchMoveResultDialog)
+      expect(result.props('targetLabel')).toBe('文件')
+      expect(result.props('targetName')).toBe('员工手册2026版.docx')
+      expect(await blobs.at(-1)!.text()).toBe('handbook body')
+    } finally {
+      anchorClick.mockRestore()
+      Reflect.deleteProperty(URL, 'createObjectURL')
+    }
   })
 
   it('keeps knowledge-base permissions compatible with the previous release', async () => {

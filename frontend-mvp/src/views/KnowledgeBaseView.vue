@@ -36,6 +36,7 @@ import { canImportDingTalkSource, initializeDingTalkPermissions } from '@/utils/
 import { applyKnowledgeOwnershipTransfer } from '@/utils/knowledgeOwnership'
 import type { KnowledgeOwnershipTransfer } from '@/types/knowledge-source'
 import { toast } from 'vue-sonner'
+import JSZip from 'jszip'
 import { useModuleSidebar } from '@/composables/useModuleSidebar'
 import { useKnowledgeMove, type MoveRequest, type MoveResult } from '@/composables/useKnowledgeMove'
 
@@ -77,7 +78,9 @@ const batchDeleteConfirmOpen = ref(false)
 const resultOpen = ref(false)
 const resultTitle = ref('移动结果')
 const resultTargetName = ref('')
-const resultKind = ref<'move' | 'delete'>('move')
+const resultTargetLabel = ref('')
+const resultNote = ref('')
+const resultKind = ref<'move' | 'delete' | 'download'>('move')
 const batchResults = ref<MoveResult[]>([])
 
 function toggleSelect(id: string) {
@@ -89,12 +92,29 @@ function toggleAll(ids: string[], checked: boolean) {
 function clearSelection() {
   move.clearSelection()
 }
+/** 批量按钮一律可点：类型、跨库与权限都在点击后校验，失败用 toast 说明原因。 */
 function openMoveDialog() {
   if (!selectedIds.value.size) return
-  if (!batchActions.value.move.enabled) {
+  const targets = selectedResolvable.value
+  if (targets.length !== selectedIds.value.size) {
+    toast.error('部分选中项已不在原位置，请刷新后重试')
+    return
+  }
+  if (!targets.every(isKnowledgeFile)) {
     toast.error('本期仅支持文件移动，请取消选择知识库或文件夹后重试')
     return
   }
+  const analysis = move.analyzeMove()
+  if (analysis.blockedCrossKb) {
+    toast.error(analysis.blockedCrossKbReason)
+    return
+  }
+  const denied = targets.filter(target => !canResourceAction('move', target))
+  if (denied.length === targets.length) {
+    toast.error('所选文件都没有移动权限')
+    return
+  }
+  if (denied.length) toast.warning(`有 ${denied.length} 个文件没有移动权限，移动时会被跳过`)
   closeCreateMenu()
   closeMobileSidebar()
   dialog.value = null
@@ -108,12 +128,25 @@ function confirmMove(request: MoveRequest) {
   resultKind.value = 'move'
   resultTitle.value = '移动结果'
   resultTargetName.value = targetPath
+  resultTargetLabel.value = ''
+  resultNote.value = ''
   moveDialogOpen.value = false
   resultOpen.value = true
   pruneViewState()
 }
 function openBatchDelete() {
   if (!selectedIds.value.size) return
+  const targets = selectedResolvable.value
+  if (targets.some(hasKnowledgeReferences)) {
+    toast.error('文档已被智能体引用，请先解除引用')
+    return
+  }
+  const denied = targets.filter(target => !canResourceAction('delete', target))
+  if (denied.length === targets.length) {
+    toast.error('所选项都没有删除权限')
+    return
+  }
+  if (denied.length) toast.warning(`有 ${denied.length} 项没有删除权限，删除时会被跳过`)
   closeCreateMenu()
   dialog.value = null
   dialogTarget.value = null
@@ -124,6 +157,8 @@ function confirmBatchDelete() {
   resultKind.value = 'delete'
   resultTitle.value = '删除结果'
   resultTargetName.value = ''
+  resultTargetLabel.value = ''
+  resultNote.value = ''
   batchDeleteConfirmOpen.value = false
   resultOpen.value = true
   pruneViewState()
@@ -215,7 +250,7 @@ function loadImportTasks(): DingTalkImportTask[] {
 const importTasks = ref<DingTalkImportTask[]>(loadImportTasks())
 const move = useKnowledgeMove({ items, roleOf: effectiveResourceRole, importTasks })
 const { selectedIds, moveTargets, selectedTargets } = move
-// ─── PRD M4：批量操作（按钮集合随上下文与当前节点权限变化，所选不支持则置灰）───
+// ─── PRD M4：批量操作（按钮恒可点，类型/跨库/权限在点击后校验并 toast）───
 const isKnowledgeFile = (target: SourceKnowledgeBase | SourceKnowledgeNode) => 'kind' in target && target.kind === 'file'
 function resolveKnowledgeTarget(id: string): SourceKnowledgeBase | SourceKnowledgeNode | null {
   const base = items.value.find(item => item.id === id)
@@ -229,34 +264,6 @@ function resolveKnowledgeTarget(id: string): SourceKnowledgeBase | SourceKnowled
 const selectedResolvable = computed(() => [...selectedIds.value]
   .map(resolveKnowledgeTarget)
   .filter((target): target is SourceKnowledgeBase | SourceKnowledgeNode => Boolean(target)))
-// 可见性看「当前所在节点」的登录用户角色；可用与否看所选对象类型
-const batchContextNode = computed(() => nodePath.value.at(-1) ?? selected.value)
-const batchContextRole = computed(() => batchContextNode.value ? effectiveResourceRole(batchContextNode.value) : null)
-const canManageBatchContext = computed(() => Boolean(batchContextRole.value && canConfigureKnowledge(batchContextRole.value)))
-const canDownloadBatchContext = computed(() => canDownloadKnowledge(batchContextRole.value))
-const canManageResource = (target: SourceKnowledgeBase | SourceKnowledgeNode) => {
-  const role = effectiveResourceRole(target)
-  return Boolean(role && canConfigureKnowledge(role))
-}
-const batchActions = computed(() => {
-  const targets = selectedResolvable.value
-  const complete = targets.length === selectedIds.value.size
-  const allFiles = complete && targets.every(isKnowledgeFile)
-  const sameKnowledgeBase = new Set(selectedTargets.value.map(item => item.kbId)).size <= 1
-  const deletable = complete && targets.every(target => canResourceAction('delete', target))
-  if (!selected.value) {
-    return {
-      move: { visible: false, enabled: false },
-      download: { visible: false, enabled: false },
-      delete: { visible: targets.some(canManageResource), enabled: deletable },
-    }
-  }
-  return {
-    move: { visible: canManageBatchContext.value, enabled: allFiles && sameKnowledgeBase },
-    download: { visible: canDownloadBatchContext.value, enabled: allFiles && targets.every(target => canResourceAction('download', target)) },
-    delete: { visible: canManageBatchContext.value, enabled: deletable },
-  }
-})
 function downloadFiles(files: SourceKnowledgeNode[]) {
   let started = 0
   files.forEach((file) => {
@@ -277,10 +284,93 @@ function downloadFiles(files: SourceKnowledgeNode[]) {
   if (started) toast.info(`已开始下载 ${started} 个文件`)
   else toast.error('暂无可下载的文件')
 }
-function downloadSelection() {
-  if (!batchActions.value.download.enabled) return
-  const files = selectedResolvable.value.filter(target => isKnowledgeFile(target) && canResourceAction('download', target)) as SourceKnowledgeNode[]
-  if (files.length) downloadFiles(files)
+/** 批量下载的可下载内容：本地文档取正文，外链取响应体，两者都没有则返回 null。 */
+async function readDownloadData(file: SourceKnowledgeNode): Promise<Blob | string | null> {
+  if (file.content !== undefined) return file.content
+  const url = file.downloadUrl?.trim()
+  if (!url) return null
+  try {
+    const response = await fetch(new URL(url, window.location.origin).href)
+    return response.ok ? await response.blob() : null
+  } catch { /* 取不到内容时该项在结果弹窗记为失败 */ }
+  return null
+}
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  if (typeof URL.createObjectURL !== 'function') return
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  anchor.rel = 'noopener noreferrer'
+  anchor.click()
+  if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
+}
+function zipEntryName(name: string, used: Set<string>) {
+  if (!used.has(name)) return name
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const extension = dot > 0 ? name.slice(dot) : ''
+  let index = 2
+  while (used.has(`${stem} (${index})${extension}`)) index += 1
+  return `${stem} (${index})${extension}`
+}
+/** 批量下载：逐项校验下载权限，多文件打包为 zip，单文件直下，结果在弹窗逐项展示。 */
+async function downloadSelection() {
+  if (!selectedIds.value.size) return
+  const targets = selectedResolvable.value
+  const files = targets.filter(isKnowledgeFile) as SourceKnowledgeNode[]
+  if (!files.length) {
+    toast.error('仅支持下载文件，请取消选择知识库或文件夹后重试')
+    return
+  }
+  const permitted = files.filter(file => canResourceAction('download', file))
+  if (!permitted.length) {
+    toast.error('所选文件都没有下载权限')
+    return
+  }
+  const deniedCount = files.length - permitted.length
+  if (deniedCount) toast.warning(`有 ${deniedCount} 个文件没有下载权限，已跳过`)
+
+  const results: MoveResult[] = []
+  const entries: { file: SourceKnowledgeNode; data: Blob | string }[] = []
+  for (const file of files) {
+    if (!permitted.includes(file)) {
+      results.push({ id: file.id, name: file.name, status: 'failed', reason: '你没有该文件的下载权限，未加入下载', request: { targetId: '' } })
+      continue
+    }
+    const data = await readDownloadData(file)
+    if (data === null) {
+      results.push({ id: file.id, name: file.name, status: 'failed', reason: '该文件没有可下载的内容', request: { targetId: '' } })
+      continue
+    }
+    entries.push({ file, data })
+  }
+
+  let targetName = ''
+  if (entries.length === 1) {
+    const { file, data } = entries[0]!
+    triggerBlobDownload(data instanceof Blob ? data : new Blob([data], { type: 'text/plain;charset=utf-8' }), file.name)
+    targetName = file.name
+  } else if (entries.length > 1) {
+    const zip = new JSZip()
+    const used = new Set<string>()
+    for (const { file, data } of entries) {
+      const entryName = zipEntryName(file.name, used)
+      used.add(entryName)
+      zip.file(entryName, data)
+    }
+    targetName = `知识中心批量下载-${knowledgeTimestamp().replace(/[-:]/g, '').replace(' ', '-')}.zip`
+    triggerBlobDownload(await zip.generateAsync({ type: 'blob' }), targetName)
+  }
+  for (const { file } of entries) results.push({ id: file.id, name: file.name, status: 'success', request: { targetId: '' } })
+
+  batchResults.value = results
+  resultKind.value = 'download'
+  resultTitle.value = '下载结果'
+  resultTargetName.value = targetName
+  resultTargetLabel.value = entries.length > 1 ? '压缩包' : '文件'
+  resultNote.value = '没有下载权限或没有可下载内容的文件未加入下载，关闭后保持选中，可重新发起下载。'
+  resultOpen.value = true
 }
 watch(importTasks, tasks => {
   if (import.meta.env.MODE === 'test') return
@@ -794,13 +884,18 @@ function selectItem(item: SourceKnowledgeBase | string) {
 }
 
 function handleAction(payload: {
-  kind: 'preview' | 'edit-document' | 'rename' | 'permission' | 'delete' | 'download'
+  kind: 'preview' | 'edit-document' | 'rename' | 'move' | 'permission' | 'delete' | 'download'
   target: SourceKnowledgeBase | SourceKnowledgeNode
 }) {
   if (payload.kind === 'delete' && hasKnowledgeReferences(payload.target)) { toast.error('文档已被智能体引用，请先解除引用'); return }
   if (!canResourceAction(payload.kind, payload.target)) return
   if (payload.kind === 'download') {
     downloadFiles('kind' in payload.target && payload.target.kind === 'file' ? [payload.target] : [])
+    return
+  }
+  if (payload.kind === 'move') {
+    move.replaceSelection([payload.target.id])
+    openMoveDialog()
     return
   }
   if (payload.kind === 'preview' && 'kind' in payload.target) {
@@ -1312,7 +1407,6 @@ defineExpose({ importTasks })
           :filtered="listFiltered"
           :can-action="canResourceAction"
           :selected-ids="selectedIds"
-          :batch="batchActions"
           @select="selectItem"
           @navigate-node="navigateNode"
           @action="handleAction"
@@ -1388,6 +1482,8 @@ defineExpose({ importTasks })
       :results="batchResults"
       :title="resultTitle"
       :target-name="resultTargetName"
+      :target-label="resultTargetLabel || undefined"
+      :note="resultNote || undefined"
       @close="closeResult"
     />
     <div v-if="batchDeleteConfirmOpen" class="batch-delete-overlay" @mousedown.self="batchDeleteConfirmOpen = false">
