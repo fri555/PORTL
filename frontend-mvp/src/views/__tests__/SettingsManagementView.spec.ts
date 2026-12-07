@@ -6,6 +6,8 @@ import SettingsManagementView from '@/views/SettingsManagementView.vue'
 import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import { getExpertDraft, saveExpertDraft } from '@/utils/expertPrototypeStore'
+import { createQuickPromptCategory, quickPromptCategories } from '@/utils/quickPromptCategoryStore'
+import { prototypeCases } from '@/utils/casePrototypeStore'
 
 vi.mock('@/utils/caseAssets', async importOriginal => ({
   ...(await importOriginal<typeof import('@/utils/caseAssets')>()),
@@ -154,7 +156,7 @@ describe('SettingsManagementView', () => {
     await wrapper.get('[data-testid="agent-category-confirm"]').trigger('click')
     expect(wrapper.get('[data-testid="agent-category-经营分析"]').classes()).toContain('bg-blue-50')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
-    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v1')).toContain('经营分析')
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2')).toContain('经营分析')
 
     await wrapper.get('[data-testid="agent-category-协同办公"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
@@ -174,6 +176,81 @@ describe('SettingsManagementView', () => {
     expect(wrapper.find('input[aria-label="上传案例图片"]').exists()).toBe(true)
     expect(wrapper.find('input[aria-label="上传案例产物文件"]').exists()).toBe(true)
   })
+
+  async function openYehuQuickStart() {
+    const wrapper = await mountSettings('/settings/agents')
+    const row = wrapper.get('[data-testid="settings-agent-row-daily-assistant"]')
+    await row.get('button[aria-label="更多操作"]').trigger('click')
+    await row.findAll('[role="menuitem"]').find(button => button.text().includes('编辑'))!.trigger('click')
+    await wrapper.findAll('[role="tab"]').find(button => button.text().includes('快速上手'))!.trigger('click')
+    return wrapper
+  }
+
+  it('renames a shared category and its prompts and cases follow', async () => {
+    const wrapper = await openYehuQuickStart()
+    await wrapper.get('[data-testid="agent-category-数据分析"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-category-数据分析"]').classes()).toContain('bg-blue-50')
+    await wrapper.get('[data-testid="category-edit-数据分析"]').trigger('click')
+    expect(wrapper.get('[data-testid="category-rename-input"]').attributes('maxlength')).toBe('8')
+    await wrapper.get('[data-testid="category-rename-input"]').setValue('复盘分析')
+    await wrapper.get('[data-testid="category-rename-confirm"]').trigger('click')
+
+    expect(wrapper.find('[data-testid="agent-category-数据分析"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agent-category-复盘分析"]').classes()).toContain('bg-blue-50')
+    // 该分类下的 4 个案例跟着新分类走，选中态没有丢内容
+    expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(4)
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2')).toContain('复盘分析')
+
+    // 改名撞已有分类时拒绝：输入框保留可继续改，列表不变
+    await wrapper.get('[data-testid="category-edit-复盘分析"]').trigger('click')
+    await wrapper.get('[data-testid="category-rename-input"]').setValue('内容创作')
+    await wrapper.get('[data-testid="category-rename-confirm"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="category-rename-input"]')).toHaveLength(1)
+    // 经营分析是上一条用例新建的，这里只核对原有分类的顺序未被替换式改名打乱
+    expect([...quickPromptCategories].filter(name => name !== '经营分析')).toEqual(['协同办公', '复盘分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
+    await wrapper.get('[data-testid="category-rename-cancel"]').trigger('click')
+    expect(wrapper.find('[data-testid="category-rename-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-category-复盘分析"]').exists()).toBe(true)
+
+    // 改回原名，避免污染同文件后续用例
+    await wrapper.get('[data-testid="category-edit-复盘分析"]').trigger('click')
+    await wrapper.get('[data-testid="category-rename-input"]').setValue('数据分析')
+    await wrapper.get('[data-testid="category-rename-confirm"]').trigger('click')
+    expect(wrapper.find('[data-testid="agent-category-复盘分析"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-category-数据分析"]').exists()).toBe(true)
+  })
+
+  it('asks before deleting a category and removes its cases with it', async () => {
+    const categorySnapshot = [...quickPromptCategories]
+    const caseSnapshot = prototypeCases.map(item => ({ ...item }))
+    const wrapper = await openYehuQuickStart()
+    try {
+      await wrapper.get('[data-testid="category-delete-PPT制作"]').trigger('click')
+      const dialog = wrapper.get('[data-testid="category-delete-dialog"]')
+      expect(dialog.text()).toContain('删除分类「PPT制作」？')
+      expect(dialog.text()).toContain('个案例会同时删除')
+      expect(dialog.text()).toContain('不可恢复')
+
+      await wrapper.get('[data-testid="category-delete-cancel"]').trigger('click')
+      expect(wrapper.find('[data-testid="category-delete-dialog"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-category-PPT制作"]').exists()).toBe(true)
+
+      await wrapper.get('[data-testid="agent-category-PPT制作"]').trigger('click')
+      await wrapper.get('[data-testid="category-delete-PPT制作"]').trigger('click')
+      await wrapper.get('[data-testid="category-delete-confirm"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-category-PPT制作"]').exists()).toBe(false)
+      // 删掉当前选中分类后落到剩余第一个，页面不留空
+      expect(wrapper.get('[data-testid="agent-category-协同办公"]').classes()).toContain('bg-blue-50')
+      expect(quickPromptCategories).not.toContain('PPT制作')
+      expect((JSON.parse(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2') ?? '{}') as { categories: string[] }).categories).not.toContain('PPT制作')
+      expect(prototypeCases.filter(item => item.category === 'PPT制作')).toHaveLength(0)
+    } finally {
+      createQuickPromptCategory('PPT制作')
+      quickPromptCategories.splice(0, quickPromptCategories.length, ...categorySnapshot)
+      prototypeCases.splice(0, prototypeCases.length, ...caseSnapshot)
+    }
+  })
+
 
   it('prefills the prompt dialog category from the active filter and creates a category inside the dialog', async () => {
     const wrapper = await mountSettings('/settings/agents')
@@ -249,13 +326,13 @@ describe('SettingsManagementView', () => {
     expect(wrapper.get('[data-testid="agent-case-field-category-create"]').text()).toContain('临时输入')
     await field.trigger('blur')
     expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('数据分析')
-    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v1') ?? '').not.toContain('临时输入')
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2') ?? '').not.toContain('临时输入')
 
     await field.setValue('季度复盘')
     await field.trigger('keyup', { key: 'Enter' })
     await flushPromises()
     expect((wrapper.get('[data-testid="agent-case-field-category"]').element as HTMLInputElement).value).toBe('季度复盘')
-    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v1') ?? '').toContain('季度复盘')
+    expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2') ?? '').toContain('季度复盘')
   })
 
 
