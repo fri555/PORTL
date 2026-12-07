@@ -72,7 +72,7 @@ const pickerTree = computed<PickerNode[]>(() => {
     const children = sources.map(build).filter((node): node is PickerNode => node !== null)
     return children.length ? { id: source.id, name: source.label ?? source.id, children } : null
   }
-  return PICKER_ROOTS.map(root => {
+  return PICKER_ROOTS.map((root): PickerNode | null => {
     const children = root.sources.map(build).filter((node): node is PickerNode => node !== null)
     return children.length ? { id: root.id, name: root.name, children } : null
   }).filter((node): node is PickerNode => node !== null)

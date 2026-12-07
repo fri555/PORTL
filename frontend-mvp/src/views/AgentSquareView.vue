@@ -33,12 +33,11 @@ const router = useRouter()
 const sidebarOpen = ref(route.query.sidebar !== '0')
 const localSessions = ref(listPrototypeChatSessions())
 const additionalSessions = computed(() => localSessions.value.filter(item => item.createdLocally).map(item => ({ id: item.id, title: item.prompt, timestamp: item.timestamp, mode: item.mode })))
-function openChatAction(action: 'new' | 'search' | 'session' | 'share' | 'rename' | 'delete', id = '') {
+function openChatAction(action: 'new' | 'search' | 'session' | 'rename' | 'delete', id = '') {
   if (action === 'new') homeDraft.value = ''
   const query: Record<string, string> = { sidebar: sidebarOpen.value ? '1' : '0' }
   if (action === 'search' || action === 'rename' || action === 'delete') query.action = action
   if (action === 'rename' || action === 'delete') query.target = id
-  if (action === 'share') query.share = '1'
   router.push({ path: id ? '/chat/' + id : '/chat', query })
 }
 function headerAction(event: Event) {
@@ -197,7 +196,6 @@ function fileFormatInfo(format: string) {
       @search="openChatAction('search')"
       @open-session="id => openChatAction('session', id)"
       @open-files="router.push('/files')"
-      @share-session="id => openChatAction('share', id)"
       @rename-session="id => openChatAction('rename', id)"
       @delete-session="id => openChatAction('delete', id)"
     />

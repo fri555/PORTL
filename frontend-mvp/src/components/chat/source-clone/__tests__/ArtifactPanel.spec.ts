@@ -44,7 +44,7 @@ describe('产物栏文件标签', () => {
     const wrapper = mount(ArtifactPanel, { props: { sessionId: 'fs' }, attachTo: document.body })
     wrappers.push(wrapper)
     await wrapper.get('.artifact-row').trigger('click')
-    expect(wrapper.get('.artifact-panel__tabs [data-testid="artifact-fullscreen"]').exists()).toBe(true)
+    expect(wrapper.find('.artifact-panel__tabs [data-testid="artifact-fullscreen"]').exists()).toBe(true)
     expect(wrapper.find('.artifact-panel__head [data-testid="artifact-fullscreen"]').exists()).toBe(false)
     await wrapper.get('[data-testid="artifact-fullscreen"]').trigger('click')
     expect(wrapper.get('.artifact-panel').classes()).toContain('is-fullscreen')
