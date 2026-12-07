@@ -119,6 +119,43 @@ describe('DingTalk document import and task editing', () => {
     expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ destinationId: 'kb-public-1', documentDestinations: { onboarding: 'kb-public-1', expense: 'kb-public-2' } })
   })
 
+  it('submits without a default destination once every document has its own saved location', async () => {
+    vi.useFakeTimers()
+    const wrapper = open({ ...doc, initialPermissions: { complete: true, grants: [] } }, {
+      defaultDestinationId: '',
+      destinations: [{ id: 'kb-public-1', name: '制度库', space: 'personal' }, { id: 'kb-public-2', name: '商品库', space: 'personal' }],
+    })
+    await choose(wrapper)
+    expect(wrapper.get('[data-testid="submit-import"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="dingtalk-destination-hint"]').text()).toContain('1 篇文档还没有保存位置')
+    wrapper.findAllComponents(KnowledgeDestinationSelect).find(item => item.props('id') === 'document-destination-onboarding')!.vm.$emit('update:modelValue', 'kb-public-2')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dingtalk-destination-hint"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="submit-import"]').attributes('disabled')).toBeUndefined()
+    await submitImport(wrapper)
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ destinationId: 'kb-public-2', documentDestinations: { onboarding: 'kb-public-2' } })
+  })
+
+  it('keeps a per-document saved location when the default destination is chosen afterwards', async () => {
+    vi.useFakeTimers()
+    const wrapper = open({ ...doc, initialPermissions: { complete: true, grants: [] } }, {
+      defaultDestinationId: '',
+      destinations: [{ id: 'kb-public-1', name: '制度库', space: 'personal' }, { id: 'kb-public-2', name: '商品库', space: 'personal' }],
+    })
+    await choose(wrapper)
+    wrapper.findAllComponents(KnowledgeDestinationSelect).find(item => item.props('id') === 'document-destination-onboarding')!.vm.$emit('update:modelValue', 'kb-public-2')
+    await flushPromises()
+    wrapper.findAllComponents(KnowledgeDestinationSelect).find(item => item.props('label') === '默认导入至')!.vm.$emit('update:modelValue', 'kb-public-1')
+    await flushPromises()
+    expect(wrapper.findAllComponents(KnowledgeDestinationSelect).find(item => item.props('id') === 'document-destination-onboarding')!.props('modelValue')).toBe('kb-public-2')
+    await submitImport(wrapper)
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.emitted('complete')?.[0]?.[0]).toMatchObject({ destinationId: 'kb-public-1', documentDestinations: { onboarding: 'kb-public-2' } })
+  })
+
   it('excludes source documents with preview-only permission', async () => {
     const wrapper = open({ ...doc, sourceRole: 'READER' })
     await openPicker(wrapper)

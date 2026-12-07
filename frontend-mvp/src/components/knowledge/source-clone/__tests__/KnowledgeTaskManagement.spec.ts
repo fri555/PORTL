@@ -30,7 +30,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.get('[data-testid="dingtalk-connection-card"]').element.tagName).toBe('BUTTON')
     expect(wrapper.get('.records-tabs [aria-selected="true"]').text()).toBe('任务')
     expect(wrapper.findAll('.task-head span').map(cell => cell.text())).toEqual([
-      '任务 ID', '所有者', '来源文档', '默认保存位置', '同步规则', '最新执行时间', '状态', '操作',
+      '任务 ID', '所有者', '来源文档', '同步规则', '最新执行时间', '状态', '操作',
     ])
     expect(wrapper.get('[data-testid="dingtalk-sync-task"]').text()).toContain('每天 00:00')
     expect(wrapper.get('[data-testid="dingtalk-sync-task"]').find('[role="switch"]').exists()).toBe(true)
@@ -65,13 +65,15 @@ describe('DingTalk sync task management', () => {
     expect(menu.classes()).toContain('open-up')
   })
 
-  it('makes long task values discoverable', () => {
+  it('makes long task values discoverable', async () => {
     const destinationPath = '公共空间 / 集团制度知识库 / 人力资源中心 / 规章制度归档'
-    const wrapper = createPanel({ records: [{ ...baseTask, destinationPath }] })
+    const wrapper = createPanel({ records: [{ ...baseTask, destinationPath, documentMappings: [{ ...baseTask.documentMappings[0]!, currentDestinationPath: destinationPath }] }] })
     const row = wrapper.get('[data-testid="dingtalk-sync-task"]')
-    expect(row.get('.destination-cell').attributes('title')).toBe(destinationPath)
+    expect(row.find('.destination-cell').exists()).toBe(false)
     expect(row.get('.source-cell').attributes('title')).toBe('知识库 / 制度 A')
     expect(row.get('.exec-time').attributes('title')).toBe('2026-10-29 09:00')
+    await wrapper.get('[aria-label="查看任务25"]').trigger('click')
+    expect(wrapper.get('[data-testid="dingtalk-sync-detail"]').get('td[title="公共空间 / 集团制度知识库 / 人力资源中心 / 规章制度归档"]').text()).toBe(destinationPath)
   })
 
   it('filters tasks by source, destination and date', async () => {
@@ -83,7 +85,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(0)
   })
 
-  it('lists and filters tasks by the default destination only', async () => {
+  it('lists tasks without a default destination column but keeps the saved location searchable', async () => {
     const movedPath = '制度库 / 行政'
     const wrapper = createPanel({ records: [{
       ...baseTask,
@@ -93,12 +95,11 @@ describe('DingTalk sync task management', () => {
       ],
     }] })
 
-    expect(wrapper.get('[data-testid="task-destination"]').text()).toBe(baseTask.destinationPath)
-    expect(wrapper.get('[aria-label="筛选默认保存位置"]').findAll('option').map(option => option.text())).toEqual(['全部位置', baseTask.destinationPath])
-    await wrapper.get('[aria-label="筛选默认保存位置"]').setValue(baseTask.destinationPath)
-    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
-    await wrapper.get('[aria-label="筛选默认保存位置"]').setValue('all')
+    expect(wrapper.find('[data-testid="task-destination"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="筛选默认保存位置"]').exists()).toBe(false)
     await wrapper.get('[aria-label="搜索同步记录"]').setValue('行政')
+    expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(1)
+    await wrapper.get('[aria-label="搜索同步记录"]').setValue('归档')
     expect(wrapper.findAll('[data-testid="dingtalk-sync-task"]')).toHaveLength(0)
   })
 
@@ -135,7 +136,7 @@ describe('DingTalk sync task management', () => {
     expect(wrapper.findAll('[data-testid="dingtalk-sync-detail"]')).toHaveLength(1)
   })
 
-  it('lists records by default destination while the detail keeps each current destination', async () => {
+  it('lists records without a destination column while the detail keeps each current destination', async () => {
     const movedPath = '制度库 / 行政'
     const wrapper = createPanel({ records: [], executionRecords: [{
       ...baseTask,
@@ -146,8 +147,7 @@ describe('DingTalk sync task management', () => {
     }] })
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
 
-    expect(wrapper.get('[data-testid="record-destination"]').text()).toBe(baseTask.destinationPath)
-    expect(wrapper.get('[data-testid="record-destination"]').attributes('title')).toBe(baseTask.destinationPath)
+    expect(wrapper.find('[data-testid="record-destination"]').exists()).toBe(false)
     await wrapper.get('[aria-label="查看同步记录R1"]').trigger('click')
     const detail = wrapper.get('[data-testid="dingtalk-sync-detail"]')
     expect(detail.text()).toContain(movedPath)
@@ -165,7 +165,7 @@ describe('DingTalk sync task management', () => {
     const wrapper = createPanel({ records: [{ ...baseTask, referencedAgentIds: [], referenceRefreshResult: '无引用' }] })
     await wrapper.findAll('.records-tabs button').find(button => button.text() === '记录')!.trigger('click')
     expect(wrapper.findAll('.record-head span').map(cell => cell.text())).toEqual([
-      '记录 ID', '任务 ID', '人员', '来源文档', '默认保存位置', '同步规则', '执行时间', '状态',
+      '记录 ID', '任务 ID', '人员', '来源文档', '同步规则', '执行时间', '状态',
     ])
     expect(wrapper.get('[data-testid="dingtalk-sync-record"]').text()).not.toContain('无引用')
     expect(wrapper.find('[aria-label="查看同步记录R1"]').exists()).toBe(true)
