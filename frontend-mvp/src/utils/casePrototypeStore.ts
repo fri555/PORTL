@@ -89,6 +89,33 @@ export function incrementCaseClone(id: string) {
   persistCaseTemplates()
 }
 
+export function countDailyCasesByCategory(category: string) {
+  return prototypeCases.filter(item => isDailyCase(item) && item.category === category).length
+}
+
+/** 分类改名：只改写耶虎（日常办公）案例，专家案例沿用各自的历史分类名。 */
+export function renameCaseCategory(from: string, to: string) {
+  let changed = 0
+  for (const item of prototypeCases) {
+    if (isDailyCase(item) && item.category === from) {
+      item.category = to
+      changed += 1
+    }
+  }
+  if (changed) persistCaseTemplates()
+  return changed
+}
+
+/** 删除分类：连带移除该分类下的耶虎案例，返回删除条数。 */
+export function removeCasesByCategory(category: string) {
+  const removed = countDailyCasesByCategory(category)
+  if (!removed) return 0
+  const kept = prototypeCases.filter(item => !(isDailyCase(item) && item.category === category))
+  prototypeCases.splice(0, prototypeCases.length, ...kept)
+  persistCaseTemplates()
+  return removed
+}
+
 const slotOrder = ['首页主推', '本周推荐', '今日必看']
 
 function slotRank(item: PrototypeCase) {

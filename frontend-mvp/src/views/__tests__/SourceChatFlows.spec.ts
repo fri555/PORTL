@@ -9,8 +9,13 @@ import { agents } from '@/mock/agents'
 import { expertAgents } from '@/utils/expertPrototypeStore'
 import { getDailyCases } from '@/utils/casePrototypeStore'
 import { customQuickPromptLimit, defaultDailyQuickPrompts } from '@/utils/dailyQuickPromptStore'
+import { dailyQuickPrompts } from '@/utils/dailyQuickPromptListStore'
 
 const wrappers: ReturnType<typeof mount>[] = []
+/** 首页快捷提示词现在是共享持久化列表，逐条用例前恢复内置种子，避免上一条的新增泄漏。 */
+function restoreDefaultQuickPrompts() {
+  dailyQuickPrompts.splice(0, dailyQuickPrompts.length, ...defaultDailyQuickPrompts.map(item => ({ ...item })))
+}
 const defaultCaseTemplates = new Map(expertAgents.map(agent => [agent.id, agent.capabilities?.caseTemplateIds]))
 function restoreDefaultCaseTemplates() {
   expertAgents.forEach(agent => {
@@ -94,6 +99,7 @@ describe('authenticated source chat flows', () => {
     homeDraft.value = ''
     document.body.innerHTML = ''
     window.history.replaceState({}, '', '/')
+    restoreDefaultQuickPrompts()
     restoreDefaultCaseTemplates()
   })
   afterEach(() => {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CirclePlus, Copy, FileText, ImageIcon, MoreHorizontal, Pencil, Plus, Search, Settings2, Trash2, Upload, WandSparkles, X } from 'lucide-vue-next'
+import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CirclePlus, Copy, FileText, ImageIcon, MoreHorizontal, Pencil, Plus, Search, Settings2, SlidersHorizontal, Trash2, Upload, WandSparkles, X } from 'lucide-vue-next'
 import { createUsageForm, usageContentFromForm, usageFormFromContent, validateUsageForm, validateUsageInstructions, normalizeSystemTags, stripAutomaticSystemTags, USAGE_TEXT_MAX_LENGTH, USAGE_TEMPLATE } from '@/utils/agentUsage'
 import { expertDrafts, getExpertDraft, publishExpertDraft, setExpertStatus, deleteExpert, isExpertDeleted } from '@/utils/expertPrototypeStore'
 import { AGENT_CATEGORY_META, type Agent } from '@/types/agent'
 import { ElInputTag } from 'element-plus'
 import { dailyAssistant } from '@/mock/agents'
 import { sourceKnowledgeBases } from '@/mock/knowledge-source'
-import { prototypeCases, addCaseTemplate, updateCaseTemplate, removeCaseTemplate, isDailyCase, type PrototypeCase, type PrototypeCaseAsset } from '@/utils/casePrototypeStore'
+import { prototypeCases, addCaseTemplate, updateCaseTemplate, removeCaseTemplate, isDailyCase, renameCaseCategory, removeCasesByCategory, type PrototypeCase, type PrototypeCaseAsset } from '@/utils/casePrototypeStore'
+import { removeDailyQuickPromptsByGroup, renameDailyQuickPromptGroup } from '@/utils/dailyQuickPromptListStore'
 import CaseArt from '@/components/chat/source-clone/CaseArt.vue'
 import { formatCaseAssetSize, MAX_CASE_ARTIFACTS, readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
@@ -15,7 +16,7 @@ import ResourcePermissionDialog, { type PermissionMember } from '@/components/co
 import CategoryCombobox from './CategoryCombobox.vue'
 import { SKILL_DESCRIPTION_MISSING_HINT, useSkillDescription, type SkillInfo } from '@/composables/useSkillDescription'
 import { UPLOAD_FORMAT_OPTIONS, readAllowedFormats, writeAllowedFormats } from '@/utils/uploadFormats'
-import { categoryNameMaxLength, ensureQuickPromptCategory, quickPromptCategories } from '@/utils/quickPromptCategoryStore'
+import { categoryNameMaxLength, createQuickPromptCategory, deleteQuickPromptCategory, ensureQuickPromptCategory, quickPromptCategories, renameQuickPromptCategory } from '@/utils/quickPromptCategoryStore'
 
 type AgentStatus = 'active' | 'disabled'
 
@@ -188,6 +189,7 @@ const draft = reactive({
 const activeCategory = ref<string>(quickPromptCategories[0])
 const categoryAdding = ref(false)
 const newCategory = ref('')
+const categoryAddError = ref('')
 const visibleQuickPrompts = computed(() => isDailyAssistant.value
   ? draft.dailyQuickPrompts.filter(prompt => prompt.group === activeCategory.value)
   : draft.dailyQuickPrompts)
@@ -202,18 +204,94 @@ function syncCategories(prompts: QuickPromptDraft[]) {
 function closeCategoryAdding() {
   categoryAdding.value = false
   newCategory.value = ''
+  categoryAddError.value = ''
+}
+function categoryRejectHint(reason?: string) {
+  if (reason === 'too-long') return `分类名称不超过 ${categoryNameMaxLength} 个字`
+  if (reason === 'duplicate') return '已有同名分类'
+  if (reason === 'last-one') return '至少保留一个分类'
+  return '请输入分类名称'
 }
 function createCategory(raw: string) {
-  const name = raw.trim()
-  if (!name) { notify('请输入分类名称'); return '' }
-  if (name.length > categoryNameMaxLength) { notify(`分类名称不超过 ${categoryNameMaxLength} 个字`); return '' }
-  return ensureQuickPromptCategory(name)
+  const result = createQuickPromptCategory(raw)
+  if (!result.ok) { notify(categoryRejectHint(result.reason)); return '' }
+  return result.name
 }
-function addFilterCategory() {
-  const name = createCategory(newCategory.value)
-  if (!name) return
-  activeCategory.value = name
+
+/** 分类的新增 / 改名 / 删除都收在「管理分类」弹窗里，页签行只负责切换。 */
+const categoryManageOpen = ref(false)
+function openCategoryManage() {
+  categoryManageOpen.value = true
+}
+function closeCategoryManage() {
+  categoryManageOpen.value = false
   closeCategoryAdding()
+  closeCategoryRename()
+}
+function startCategoryAdding() {
+  closeCategoryRename()
+  categoryAdding.value = true
+}
+function addManageCategory() {
+  if (quickPromptCategories.includes(newCategory.value.trim())) {
+    categoryAddError.value = '已有同名分类'
+    return
+  }
+  const result = createQuickPromptCategory(newCategory.value)
+  if (!result.ok) { categoryAddError.value = categoryRejectHint(result.reason); return }
+  activeCategory.value = result.name
+  closeCategoryAdding()
+  notify(`已新增分类「${result.name}」`)
+}
+
+/** 分类改名：弹窗内该行就地变成输入框，提示词与案例的引用整批跟过去。 */
+const categoryRenaming = ref('')
+const categoryRenameValue = ref('')
+const categoryRenameError = ref('')
+function startCategoryRename(category: string) {
+  closeCategoryAdding()
+  categoryDeleteTarget.value = ''
+  categoryRenaming.value = category
+  categoryRenameValue.value = category
+  categoryRenameError.value = ''
+}
+function closeCategoryRename() {
+  categoryRenaming.value = ''
+  categoryRenameValue.value = ''
+  categoryRenameError.value = ''
+}
+function commitCategoryRename() {
+  const from = categoryRenaming.value
+  const result = renameQuickPromptCategory(from, categoryRenameValue.value)
+  if (!result.ok) { categoryRenameError.value = categoryRejectHint(result.reason); return }
+  const to = result.name
+  renameDailyQuickPromptGroup(from, to)
+  renameCaseCategory(from, to)
+  for (const qp of draft.dailyQuickPrompts) if (qp.group === from) qp.group = to
+  if (promptFormGroup.value === from) promptFormGroup.value = to
+  if (caseForm.category === from) caseForm.category = to
+  if (activeCategory.value === from) activeCategory.value = to
+  closeCategoryRename()
+  notify(`分类已改名为「${to}」`)
+}
+
+const categoryDeleteTarget = ref('')
+function confirmCategoryDelete() {
+  const name = categoryDeleteTarget.value
+  const result = deleteQuickPromptCategory(name)
+  if (!result.ok) {
+    categoryDeleteTarget.value = ''
+    notify(categoryRejectHint(result.reason))
+    return
+  }
+  const prompts = removeDailyQuickPromptsByGroup(name)
+  const cases = removeCasesByCategory(name)
+  draft.dailyQuickPrompts = draft.dailyQuickPrompts.filter(qp => qp.group !== name)
+  if (activeCategory.value === name) activeCategory.value = result.successor
+  if (promptFormGroup.value === name) promptFormGroup.value = result.successor
+  if (caseForm.category === name) caseForm.category = result.successor
+  categoryDeleteTarget.value = ''
+  notify(`已删除分类「${name}」及其 ${prompts} 条提示词、${cases} 个案例`)
 }
 
 
@@ -1319,23 +1397,20 @@ function toggleLimited(list: string[], value: string, limit: number) {
           </div>
 
           <div v-else-if="activeStep === 4" class="min-h-[450px] space-y-8" data-testid="agent-prompt-case-step">
-            <div v-if="isDailyAssistant" class="flex flex-wrap items-center gap-2" data-testid="agent-shared-categories">
-              <span class="text-xs text-zinc-400">分类</span>
-              <button
-                v-for="category in quickPromptCategories"
-                :key="category"
-                type="button"
-                class="h-7 rounded-full border px-3 text-xs transition"
-                :class="activeCategory === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
-                :data-testid="`agent-category-${category}`"
-                @click="activeCategory = category"
-              >{{ category }}</button>
-              <template v-if="categoryAdding">
-                <input v-model="newCategory" :maxlength="categoryNameMaxLength" class="h-7 w-24 rounded-full border border-zinc-300 px-3 text-xs outline-none focus:border-blue-400" placeholder="分类名称" data-testid="agent-new-category" @keyup.enter="addFilterCategory" />
-                <button type="button" class="h-7 rounded-full bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-category-confirm" @click="addFilterCategory">确定</button>
-                <button type="button" class="h-7 rounded-full px-2 text-xs text-zinc-500 hover:bg-zinc-100" @click="closeCategoryAdding">取消</button>
-              </template>
-              <button v-else type="button" class="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50" data-testid="agent-add-category" @click="categoryAdding = true"><Plus class="h-3 w-3" />新增分类</button>
+            <div v-if="isDailyAssistant" class="flex flex-wrap items-center justify-between gap-2" data-testid="agent-shared-categories">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs text-zinc-400">分类</span>
+                <button
+                  v-for="category in quickPromptCategories"
+                  :key="category"
+                  type="button"
+                  class="h-7 rounded-full border px-3 text-xs transition"
+                  :class="activeCategory === category ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'"
+                  :data-testid="`agent-category-${category}`"
+                  @click="activeCategory = category"
+                >{{ category }}</button>
+              </div>
+              <button type="button" class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-zinc-500 hover:bg-zinc-50" data-testid="agent-manage-categories" @click="openCategoryManage"><SlidersHorizontal class="h-3 w-3" />管理分类</button>
             </div>
 
             <section>
@@ -1593,6 +1668,87 @@ function toggleLimited(list: string[], value: string, limit: number) {
     <div v-if="caseCoverPreview" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-6" data-testid="agent-case-cover-lightbox" @mousedown.self="caseCoverPreview = null">
       <img :src="caseCoverPreview.src" :alt="caseCoverPreview.title" class="max-h-[86vh] max-w-[86vw] rounded-lg object-contain" />
       <button type="button" class="absolute right-6 top-6 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-zinc-700 hover:bg-white" aria-label="关闭案例封面预览" @click="caseCoverPreview = null"><X class="h-4 w-4" /></button>
+    </div>
+    <!-- 删除分类二次确认 -->
+    <div v-if="categoryManageOpen" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-6" data-testid="category-manage-dialog" @mousedown.self="closeCategoryManage">
+      <div role="dialog" aria-modal="true" aria-label="管理分类" class="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+        <h3 class="text-base font-semibold text-zinc-900">管理分类</h3>
+        <p class="mt-1 text-xs text-zinc-400">分类用于首页快捷提示词与案例的归类</p>
+        <div class="mt-3 max-h-[320px] overflow-y-auto">
+          <div
+            v-for="category in quickPromptCategories"
+            :key="category"
+            class="flex min-h-[44px] items-center gap-2 border-b border-zinc-100 py-1.5"
+            :data-testid="`category-manage-row-${category}`"
+          >
+            <template v-if="categoryRenaming === category">
+              <div class="min-w-0 flex-1">
+                <input
+                  v-model="categoryRenameValue"
+                  :maxlength="categoryNameMaxLength"
+                  class="h-8 w-full rounded-lg border px-2.5 text-sm outline-none"
+                  :class="categoryRenameError ? 'border-red-400' : 'border-zinc-300 focus:border-blue-400'"
+                  aria-label="分类名称"
+                  data-testid="category-rename-input"
+                  @keyup.enter="commitCategoryRename"
+                  @keyup.esc="closeCategoryRename"
+                />
+                <p v-if="categoryRenameError" class="mt-1 text-xs text-red-500" data-testid="category-rename-error">{{ categoryRenameError }}</p>
+              </div>
+              <button type="button" class="h-8 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="category-rename-confirm" @click="commitCategoryRename">保存</button>
+              <button type="button" class="h-8 shrink-0 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-600 hover:bg-zinc-50" data-testid="category-rename-cancel" @click="closeCategoryRename">取消</button>
+            </template>
+            <template v-else>
+              <span class="min-w-0 flex-1 truncate text-sm text-zinc-900">{{ category }}</span>
+              <button type="button" class="grid h-7 w-7 shrink-0 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" :aria-label="`改名分类：${category}`" :data-testid="`category-edit-${category}`" @click="startCategoryRename(category)"><Pencil class="h-3.5 w-3.5" /></button>
+              <button
+                type="button"
+                class="grid h-7 w-7 shrink-0 place-items-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-400"
+                :aria-label="`删除分类：${category}`"
+                :title="quickPromptCategories.length <= 1 ? '至少保留一个分类' : `删除分类：${category}`"
+                :disabled="quickPromptCategories.length <= 1"
+                :data-testid="`category-delete-${category}`"
+                @click="categoryDeleteTarget = category"
+              ><Trash2 class="h-3.5 w-3.5" /></button>
+            </template>
+          </div>
+        </div>
+        <div class="mt-3">
+          <div v-if="categoryAdding" class="flex items-start gap-2">
+            <div class="min-w-0 flex-1">
+              <input
+                v-model="newCategory"
+                :maxlength="categoryNameMaxLength"
+                class="h-9 w-full rounded-lg border px-3 text-sm outline-none"
+                :class="categoryAddError ? 'border-red-400' : 'border-zinc-300 focus:border-blue-400'"
+                placeholder="输入新分类名称，不超过 8 个字"
+                aria-label="新分类名称"
+                data-testid="agent-new-category"
+                @keyup.enter="addManageCategory"
+                @keyup.esc="closeCategoryAdding"
+              />
+              <p v-if="categoryAddError" class="mt-1 text-xs text-red-500" data-testid="category-add-error">{{ categoryAddError }}</p>
+            </div>
+            <button type="button" class="h-9 shrink-0 rounded-lg bg-[#111] px-3 text-xs font-medium text-white hover:bg-black" data-testid="agent-category-confirm" @click="addManageCategory">添加</button>
+            <button type="button" class="h-9 shrink-0 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-600 hover:bg-zinc-50" @click="closeCategoryAdding">取消</button>
+          </div>
+          <button v-else type="button" class="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-zinc-500 hover:bg-zinc-50" data-testid="agent-add-category" @click="startCategoryAdding"><Plus class="h-3.5 w-3.5" />新增分类</button>
+        </div>
+        <div class="mt-4 flex justify-end">
+          <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50" data-testid="category-manage-close" @click="closeCategoryManage">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="categoryDeleteTarget" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-6" data-testid="category-delete-dialog" @mousedown.self="categoryDeleteTarget = ''">
+      <div role="dialog" aria-modal="true" :aria-label="`删除分类${categoryDeleteTarget}`" class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+        <h3 class="text-base font-semibold text-zinc-900">删除分类「{{ categoryDeleteTarget }}」？</h3>
+        <p class="mt-2 text-sm leading-6 text-zinc-500">该分类下的快捷提示词和案例会同时删除，删除后不可恢复。</p>
+        <div class="mt-5 flex items-center justify-end gap-2">
+          <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50" data-testid="category-delete-cancel" @click="categoryDeleteTarget = ''">取消</button>
+          <button type="button" class="h-9 rounded-lg bg-red-500 px-4 text-sm font-medium text-white hover:bg-red-600" data-testid="category-delete-confirm" @click="confirmCategoryDelete">删除</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

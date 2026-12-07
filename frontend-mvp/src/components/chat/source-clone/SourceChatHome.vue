@@ -33,7 +33,8 @@ import { expertAgents as marketAgents } from '@/utils/expertPrototypeStore'
 import QuickPromptPanel from './QuickPromptPanel.vue'
 import CaseCard from './CaseCard.vue'
 import CaseTemplateDialogs from './CaseTemplateDialogs.vue'
-import { defaultDailyQuickPrompts, type DailyQuickPrompt } from '@/utils/dailyQuickPromptStore'
+import { type DailyQuickPrompt } from '@/utils/dailyQuickPromptStore'
+import { addDailyQuickPrompt, dailyQuickPrompts, removeDailyQuickPrompt, updateDailyQuickPrompt } from '@/utils/dailyQuickPromptListStore'
 import { quickPromptCategories } from '@/utils/quickPromptCategoryStore'
 import { getDailyCases, incrementCaseClone, prototypeCases, type PrototypeCase } from '@/utils/casePrototypeStore'
 import ApprovalModeControl, { type ApprovalMode } from './ApprovalModeControl.vue'
@@ -278,7 +279,6 @@ watch(approvalMode, (mode) => {
   localStorage.setItem('expert_approval_mode_snapshot', mode)
 })
 
-const quickPrompts = ref<DailyQuickPrompt[]>(defaultDailyQuickPrompts.map((item) => ({ ...item })))
 const activeGroup = ref<string>('')
 const managerOpen = ref(false)
 const promptGroups = computed<string[]>(() => [...quickPromptCategories])
@@ -286,7 +286,7 @@ const selectedGroup = computed<string>(() =>
   promptGroups.value.find((group) => group === activeGroup.value) ?? promptGroups.value[0] ?? '',
 )
 const activePrompts = computed(() => {
-  const groupPrompts = quickPrompts.value.filter((item) => item.group === selectedGroup.value)
+  const groupPrompts = dailyQuickPrompts.filter((item) => item.group === selectedGroup.value)
   return [...groupPrompts.filter((item) => item.isCustom), ...groupPrompts.filter((item) => !item.isCustom)]
 })
 
@@ -369,14 +369,13 @@ watch(visibleCaseList, async () => {
 }, { flush: 'post' })
 
 function createQuickPrompt(item: DailyQuickPrompt) {
-  quickPrompts.value.push(item)
+  addDailyQuickPrompt(item)
 }
 function updateQuickPrompt(item: DailyQuickPrompt) {
-  const index = quickPrompts.value.findIndex(promptItem => promptItem.id === item.id)
-  if (index >= 0) quickPrompts.value[index] = item
+  updateDailyQuickPrompt(item)
 }
 function deleteQuickPrompt(id: string) {
-  quickPrompts.value = quickPrompts.value.filter((item) => item.id !== id)
+  removeDailyQuickPrompt(id)
 }
 function insertPromptText(text: string, replace: boolean) {
   previewPrompt.value = null
@@ -903,7 +902,7 @@ function onKeydown(event: KeyboardEvent) {
 
     <QuickPromptPanel
       :open="managerOpen"
-      :prompts="quickPrompts"
+      :prompts="dailyQuickPrompts"
       @close="managerOpen = false"
       @created="createQuickPrompt"
       @updated="updateQuickPrompt"
