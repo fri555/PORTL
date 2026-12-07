@@ -89,7 +89,7 @@ describe('knowledge-center preview permissions', () => {
       await view.get('[data-testid="knowledge-batch-bar"]').get('button[aria-label="批量下载"]').trigger('click')
       await vi.waitFor(() => expect(view.findComponent(BatchMoveResultDialog).exists()).toBe(true))
 
-      expect(toast.warning).toHaveBeenCalledWith('有 1 个文件没有下载权限，已跳过')
+      expect(toast.warning).toHaveBeenCalledWith('有 1 个文件没有下载权限，未加入本次下载')
       const result = view.getComponent(BatchMoveResultDialog)
       expect(result.props('results')).toEqual([
         expect.objectContaining({ id: 'policy-leave', status: 'failed', reason: '你没有该文件的下载权限，未加入下载' }),

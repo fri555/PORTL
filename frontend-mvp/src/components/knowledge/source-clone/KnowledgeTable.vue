@@ -62,7 +62,7 @@ function toggleSort() {
   sortDirection.value = sortDirection.value === 'desc' ? 'asc' : 'desc'
 }
 
-// ─── 多选（跨位置保留本批选择，由父视图持有选中集合） ────────────────────────
+// ─── 多选（选择只在当前界面内有效，切换界面由父视图清空选中集合） ────────────────────────
 const currentIds = computed(() =>
   props.detail ? props.nodes.map((node) => node.id) : visibleItems.value.map((item) => item.id),
 )
@@ -74,9 +74,6 @@ const allVisibleSelected = computed(
 )
 const partiallySelected = computed(
   () => visibleSelectedCount.value > 0 && !allVisibleSelected.value,
-)
-const hasOtherLocationSelection = computed(
-  () => props.selectedIds.size > visibleSelectedCount.value,
 )
 function isSelected(id: string) {
   return props.selectedIds.has(id)
@@ -145,7 +142,6 @@ onBeforeUnmount(() => {
     <div v-if="selectedIds.size" class="knowledge-table__batch" data-testid="knowledge-batch-bar">
       <span class="knowledge-table__batch-count">
         已选 <strong>{{ selectedIds.size }}</strong> 项
-        <small v-if="hasOtherLocationSelection">（含其它位置或筛选外的已选项）</small>
       </span>
       <div class="knowledge-table__batch-actions">
         <button type="button" class="knowledge-table__batch-button" aria-label="批量移动" @click="emit('move')">移动</button>
