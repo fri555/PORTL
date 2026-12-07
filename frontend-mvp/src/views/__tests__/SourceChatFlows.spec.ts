@@ -117,7 +117,7 @@ describe('authenticated source chat flows', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toContain('/chat/')
     expect(wrapper.get('[data-testid="conversation-log"]').attributes('role')).toBe('log')
-    await wrapper.get('button[title="新对话"]').trigger('click')
+    await wrapper.get('[data-testid="sidebar-primary-nav"] button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/chat')
   })
@@ -454,6 +454,65 @@ describe('authenticated source chat flows', () => {
       (wrapper.get('textarea[aria-label="向小马提问"]').element as HTMLTextAreaElement).value,
     ).toBe('整理今天晨会的结论与待办。')
     expect(wrapper.find('[data-testid="conversation-log"]').exists()).toBe(false)
+  })
+
+  it('previews the quick prompt body in the composer on hover and only fills it on click', async () => {
+    const { wrapper, router } = await mountAt('/chat')
+    const composer = () => wrapper.get('textarea[aria-label="向小马提问"]')
+    await composer().setValue('我原来的草稿')
+    const bubble = wrapper.findAll('[data-testid="quick-prompt-bubble"]')[0]!
+    const body = bubble.attributes('title')!
+
+    await bubble.trigger('mouseenter')
+    expect((composer().element as HTMLTextAreaElement).value).toBe(body)
+    expect(composer().attributes('readonly')).toBeDefined()
+    expect(composer().classes()).toContain('is-preview')
+
+    await composer().trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/chat')
+
+    await bubble.trigger('mouseleave')
+    expect((composer().element as HTMLTextAreaElement).value).toBe('我原来的草稿')
+    expect(composer().attributes('readonly')).toBeUndefined()
+
+    await bubble.trigger('mouseenter')
+    await bubble.trigger('click')
+    expect((composer().element as HTMLTextAreaElement).value).toBe(`我原来的草稿 ${body}`)
+    expect(composer().attributes('readonly')).toBeUndefined()
+    expect(composer().classes()).not.toContain('is-preview')
+  })
+
+  it('previews an expert shortcut in the composer on hover and only fills it on click', async () => {
+    const { wrapper, router } = await mountAt('/chat')
+    await wrapper.get('button[data-mode="expert"]').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('[data-testid="expert-card"] button')[0]!.trigger('click')
+    await flushPromises()
+
+    const composer = () => wrapper.get('textarea[aria-label="向小马提问"]')
+    await composer().setValue('我原来的草稿')
+    const pill = wrapper.get('[data-testid="expert-shortcut-row"] button')
+    const shortcut = pill.attributes('title')!.replace('使用快捷入口：', '')
+
+    await pill.trigger('mouseenter')
+    expect((composer().element as HTMLTextAreaElement).value).toBe(shortcut)
+    expect(composer().attributes('readonly')).toBeDefined()
+    expect(composer().classes()).toContain('is-preview')
+
+    await composer().trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/chat')
+
+    await pill.trigger('mouseleave')
+    expect((composer().element as HTMLTextAreaElement).value).toBe('我原来的草稿')
+    expect(composer().attributes('readonly')).toBeUndefined()
+
+    await pill.trigger('mouseenter')
+    await pill.trigger('click')
+    expect((composer().element as HTMLTextAreaElement).value).toBe(shortcut)
+    expect(composer().attributes('readonly')).toBeUndefined()
+    expect(composer().classes()).not.toContain('is-preview')
   })
 
   it('lists custom quick prompts before the system presets of their category', async () => {

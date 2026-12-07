@@ -377,7 +377,7 @@ async function copyApproach(item: PrototypeCase) {
           <header class="case-head">
             <h3>{{ detail.title }}</h3>
             <div class="case-tags">
-              <span v-if="detail.subcategory" class="case-tag">{{ detail.subcategory }}</span>
+              <span v-if="detail.tag" class="case-tag">{{ detail.tag }}</span>
               <span
                 v-if="(detail.cloneCount ?? 0) > 0"
                 class="case-tag"

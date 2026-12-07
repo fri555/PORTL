@@ -4,11 +4,10 @@ import { toast } from 'vue-sonner'
 import { MessageSquareText, Pencil, Plus, Trash2, X } from 'lucide-vue-next'
 import {
   customQuickPromptLimit,
-  quickPromptGroupOptions,
   quickPromptLimit,
   type DailyQuickPrompt,
-  type QuickPromptGroup,
 } from '@/utils/dailyQuickPromptStore'
+import { quickPromptCategories } from '@/utils/quickPromptCategoryStore'
 
 const props = withDefaults(
   defineProps<{ open: boolean; prompts: DailyQuickPrompt[]; limit?: number; scopeLabel?: string }>(),
@@ -26,7 +25,7 @@ const BODY_MAX = 500
 
 const formOpen = ref(false)
 const draftName = ref('')
-const draftGroup = ref<QuickPromptGroup>(quickPromptGroupOptions[0])
+const draftGroup = ref<string>(quickPromptCategories[0])
 const draftBody = ref('')
 const editingId = ref<string | null>(null)
 const editing = computed(() => editingId.value !== null)
@@ -49,7 +48,7 @@ watch(
 
 function resetForm() {
   draftName.value = ''
-  draftGroup.value = quickPromptGroupOptions[0]
+  draftGroup.value = quickPromptCategories[0]
   draftBody.value = ''
   editingId.value = null
   formOpen.value = false
@@ -207,7 +206,7 @@ function remove(item: DailyQuickPrompt) {
             <span class="qp-field__label">提示词分类 <em>*</em></span>
             <div class="qp-field__control">
               <select v-model="draftGroup" aria-label="提示词分类">
-                <option v-for="group in quickPromptGroupOptions" :key="group" :value="group">{{ group }}</option>
+                <option v-for="group in quickPromptCategories" :key="group" :value="group">{{ group }}</option>
               </select>
             </div>
           </label>
@@ -218,7 +217,7 @@ function remove(item: DailyQuickPrompt) {
                 v-model="draftBody"
                 aria-label="提示词正文"
                 :maxlength="BODY_MAX"
-                placeholder="请输入提示词内容"
+                placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出"
               />
               <span class="qp-field__counter">{{ draftBody.length }}/{{ BODY_MAX }}</span>
             </div>

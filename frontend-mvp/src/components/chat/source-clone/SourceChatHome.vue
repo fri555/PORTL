@@ -33,7 +33,8 @@ import { expertAgents as marketAgents } from '@/utils/expertPrototypeStore'
 import QuickPromptPanel from './QuickPromptPanel.vue'
 import CaseCard from './CaseCard.vue'
 import CaseTemplateDialogs from './CaseTemplateDialogs.vue'
-import { defaultDailyQuickPrompts, quickPromptGroupOptions, type DailyQuickPrompt, type QuickPromptGroup } from '@/utils/dailyQuickPromptStore'
+import { defaultDailyQuickPrompts, type DailyQuickPrompt } from '@/utils/dailyQuickPromptStore'
+import { quickPromptCategories } from '@/utils/quickPromptCategoryStore'
 import { getDailyCases, incrementCaseClone, prototypeCases, type PrototypeCase } from '@/utils/casePrototypeStore'
 import ApprovalModeControl, { type ApprovalMode } from './ApprovalModeControl.vue'
 import { setPendingHomeAttachments, type HomeAttachmentMeta } from '@/composables/useHomeAttachments'
@@ -106,13 +107,19 @@ const visibleQuerySuggestions = computed(() => {
   return [...source.slice(offset), ...source.slice(0, offset)].slice(0, 4)
 })
 const input = ref<HTMLTextAreaElement | null>(null)
+/** 悬浮快捷提示词时的只读预填正文，点击胶囊后才真正写入 prompt。 */
+const previewPrompt = ref<string | null>(null)
 function resizeComposerInput() {
   const field = input.value
   if (!field) return
   field.style.height = 'auto'
   field.style.height = `${Math.min(field.scrollHeight, 160)}px`
 }
-watch(prompt, () => { void nextTick(resizeComposerInput) }, { flush: 'post' })
+watch([prompt, previewPrompt], () => { void nextTick(resizeComposerInput) }, { flush: 'post' })
+function onPromptInput(event: Event) {
+  prompt.value = (event.target as HTMLTextAreaElement).value
+  mention.inputChanged()
+}
 
 // ── 首页对话附件：图片发送前预览 ──
 const attachments = ref<HomeAttachmentMeta[]>([])
@@ -272,10 +279,10 @@ watch(approvalMode, (mode) => {
 })
 
 const quickPrompts = ref<DailyQuickPrompt[]>(defaultDailyQuickPrompts.map((item) => ({ ...item })))
-const activeGroup = ref<QuickPromptGroup | ''>('')
+const activeGroup = ref<string>('')
 const managerOpen = ref(false)
-const promptGroups = computed<QuickPromptGroup[]>(() => [...quickPromptGroupOptions])
-const selectedGroup = computed<' ' | QuickPromptGroup>(() =>
+const promptGroups = computed<string[]>(() => [...quickPromptCategories])
+const selectedGroup = computed<string>(() =>
   promptGroups.value.find((group) => group === activeGroup.value) ?? promptGroups.value[0] ?? '',
 )
 const activePrompts = computed(() => {
@@ -311,6 +318,7 @@ function movePillRow(row: HTMLElement | null, direction: -1 | 1) {
   row.scrollBy({ left: direction * Math.max(row.clientWidth * 0.8, 180), behavior: 'smooth' })
 }
 watch(activePrompts, async () => {
+  previewPrompt.value = null
   await nextTick()
   if (dailyPillRow.value) dailyPillRow.value.scrollLeft = 0
   updateDailyPillNav()
@@ -371,6 +379,7 @@ function deleteQuickPrompt(id: string) {
   quickPrompts.value = quickPrompts.value.filter((item) => item.id !== id)
 }
 function insertPromptText(text: string, replace: boolean) {
+  previewPrompt.value = null
   if (replace) {
     prompt.value = text
   } else {
@@ -456,11 +465,13 @@ const canSend = computed(() => !!prompt.value.trim() && (currentMode.value === '
 function pickExpert(agent: Agent) {
   selectedExpert.value = agent
   prompt.value = ''
+  previewPrompt.value = null
   emit('expert-selected', agent.id)
   nextTick(() => input.value?.focus())
 }
 
 function useShortcut(text: string) {
+  previewPrompt.value = null
   prompt.value = text
   nextTick(() => input.value?.focus())
 }
@@ -468,6 +479,7 @@ function useShortcut(text: string) {
 function send() {
   const value = prompt.value.trim()
   if (!value) return
+  previewPrompt.value = null
   const payload = attachments.value.map((item) => ({ ...item }))
   if (payload.length) {
     // 附件元信息落到共享状态，供会话详情页做灯箱与下载原图
@@ -484,6 +496,7 @@ function send() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (previewPrompt.value !== null) return
   if (mention.keydown(event)) return
   if (event.key !== 'Enter' || event.shiftKey) return
   event.preventDefault()
@@ -554,14 +567,16 @@ function onKeydown(event: KeyboardEvent) {
         <div class="source-chat-home__input-line" data-testid="expert-inline-input">
         <textarea
           ref="input"
-          v-model="prompt"
+          :value="previewPrompt ?? prompt"
+          :readonly="previewPrompt !== null"
+          :class="{ 'is-preview': previewPrompt !== null }"
           rows="1"
           maxlength="10000"
           :placeholder="placeholder"
           :aria-placeholder="placeholder"
           aria-label="向小马提问"
           role="combobox" aria-autocomplete="list" :aria-expanded="mentionOpen" aria-controls="home-expert-mentions" :aria-activedescendant="mentionOpen && mentionResults.length ? `home-expert-mentions-${mentionIndex}` : undefined"
-          @input="mention.inputChanged" @click="mention.update" @keyup="mention.caretChanged" @select="mention.update" @blur="mention.onBlur" @compositionstart="mention.startComposition" @compositionend="mention.endComposition"
+          @input="onPromptInput" @click="mention.update" @keyup="mention.caretChanged" @select="mention.update" @blur="mention.onBlur" @compositionstart="mention.startComposition" @compositionend="mention.endComposition"
           @keydown="onKeydown"
           @paste="onPaste"
         />
@@ -669,6 +684,8 @@ function onKeydown(event: KeyboardEvent) {
               data-testid="quick-prompt-bubble"
               :title="item.body"
               :aria-label="`${item.name}：${item.body}`"
+              @mouseenter="previewPrompt = item.body"
+              @mouseleave="previewPrompt = null"
               @click="useBubble(item)"
             >
               <span class="source-chat-home__prompt-pill-name">{{ item.name }}</span>
@@ -714,6 +731,8 @@ function onKeydown(event: KeyboardEvent) {
               class="source-chat-home__prompt-pill"
               :title="`使用快捷入口：${shortcut}`"
               :aria-label="`使用快捷入口：${shortcut}`"
+              @mouseenter="previewPrompt = shortcut"
+              @mouseleave="previewPrompt = null"
               @click="useShortcut(shortcut)"
             ><span>{{ shortcut }}</span><ArrowUpRight class="source-chat-home__prompt-pill-arrow" :size="13" /></button>
           </div>
@@ -1048,6 +1067,11 @@ function onKeydown(event: KeyboardEvent) {
 
 .source-chat-home__composer textarea::placeholder {
   color: #bebebe;
+}
+
+.source-chat-home__composer textarea.is-preview {
+  color: #bebebe;
+  cursor: default;
 }
 
 .source-chat-home__toolbar {

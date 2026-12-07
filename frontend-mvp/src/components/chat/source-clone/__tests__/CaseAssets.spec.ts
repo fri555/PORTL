@@ -64,7 +64,7 @@ describe('case image and artifact display', () => {
 
   it('shows intro, owner, clone count and downloadable artifacts in case detail', () => {
     const wrapper = mount(CaseTemplateDialogs, { props: { detail: item, allOpen: false, cases: [item] }, global: { stubs: { Teleport: true } } })
-    expect(wrapper.text()).toContain('文案创作')
+    expect(wrapper.text()).toContain('办公')
     expect(wrapper.get('[data-testid="case-detail-intro"]').text()).toContain('结构化纪要')
     expect(wrapper.get('[data-testid="case-clone-count"]').text()).toBe('128 人做同款')
     expect(wrapper.text()).toContain('落地人')

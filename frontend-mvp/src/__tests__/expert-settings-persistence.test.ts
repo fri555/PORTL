@@ -141,7 +141,7 @@ describe('source expert settings persistence', () => {
     expect(wrapper.text()).toContain(originalCommands[0])
     await wrapper.findAll('button').find(button => button.text().trim() === '添加提示词')!.trigger('click')
     await wrapper.get('input[placeholder="用于在列表中快速识别该提示词"]').setValue('自定义月报')
-    await wrapper.get('textarea[placeholder="详细的提示词内容..."]').setValue('分析本月营收并列出需复核的异常')
+    await wrapper.get('textarea[placeholder="填写用户可直接复用的提示词内容，需要用户调整的使用【】标出"]').setValue('分析本月营收并列出需复核的异常')
     await wrapper.findAll('button').find(button => button.text() === '确定')!.trigger('click')
     await publish(wrapper)
     expect(store.getPublishedExpert('biz-01')?.quickCommands).toEqual([...originalCommands, '分析本月营收并列出需复核的异常'])

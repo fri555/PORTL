@@ -28,8 +28,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Plus,
   Search,
-  SquarePen,
   Trash2,
   Users,
 } from 'lucide-vue-next'
@@ -449,9 +449,6 @@ onBeforeUnmount(() => {
         <button class="source-chat-sidebar__icon-button" type="button" aria-label="搜索会话" title="搜索会话" @click="emit('search')">
           <Search :size="17" :stroke-width="1.8" />
         </button>
-        <button class="source-chat-sidebar__icon-button" type="button" aria-label="新对话" title="新对话" @click="emit('new-chat')">
-          <SquarePen :size="17" :stroke-width="1.8" />
-        </button>
         <button class="source-chat-sidebar__icon-button" type="button" :aria-label="props.collapsed ? '展开侧边栏' : '折叠侧边栏'" :title="props.collapsed ? '展开侧边栏' : '折叠侧边栏'" @click="props.collapsed ? emit('expand') : emit('collapse')">
           <PanelLeftOpen v-if="props.collapsed" :size="17" :stroke-width="1.8" />
           <PanelLeftClose v-else :size="17" :stroke-width="1.8" />
@@ -524,7 +521,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section :style="{ order: 2 }" class="source-chat-sidebar__section" data-testid="project-group">
-        <div class="source-chat-sidebar__heading" id="project-session-heading">
+        <div v-if="orderedProjects.length" class="source-chat-sidebar__heading" id="project-session-heading">
           <button class="group-toggle" :aria-label="projectGroupOpen ? '收起项目' : '展开项目'" :aria-expanded="projectGroupOpen" @click="projectGroupOpen = !projectGroupOpen">
             <span>项目</span><span class="pinned-count">{{ orderedProjects.length }}</span>
             <ChevronDown :size="12" :class="{ closed: !projectGroupOpen }" />
@@ -532,7 +529,6 @@ onBeforeUnmount(() => {
           <button
             class="group-add"
             type="button"
-            :disabled="!orderedProjects.length"
             :title="allProjectsExpanded ? '全部收起' : '全部展开'"
             :aria-label="allProjectsExpanded ? '全部收起' : '全部展开'"
             data-testid="project-expand-all"
@@ -548,7 +544,10 @@ onBeforeUnmount(() => {
             <ListFilter :size="15" :stroke-width="1.8" />
           </button>
         </div>
-        <div v-if="projectGroupOpen" class="source-chat-sidebar__list project-list">
+        <div v-else class="source-chat-sidebar__heading source-chat-sidebar__heading--plain" id="project-session-heading">
+          <div class="group-label">项目</div>
+        </div>
+        <div v-if="projectGroupOpen || !orderedProjects.length" class="source-chat-sidebar__list project-list">
           <article
             v-for="project in orderedProjects"
             :key="project.id"
@@ -632,7 +631,10 @@ onBeforeUnmount(() => {
               <p v-if="!filteredProjectSessions(project).length" class="project-card__empty" data-testid="project-empty-folder">暂无任务</p>
             </div>
           </article>
-          <p v-if="!orderedProjects.length" class="sidebar-empty" data-testid="project-empty-group">还没有项目，点「新建项目」创建</p>
+          <button v-if="!orderedProjects.length" class="project-empty-create" type="button" aria-label="创建新项目" data-testid="project-empty-group" @click="emit('new-project', '')">
+            <Plus :size="16" :stroke-width="1.8" />
+            <span>创建新项目</span>
+          </button>
         </div>
         <Teleport to="body">
           <div
@@ -1037,6 +1039,10 @@ onBeforeUnmount(() => {
 .pinned-count{font-size:10px;color:#a0a5ad}.pinned-group{order:1;margin-bottom:0}.source-chat-sidebar__section[data-testid="project-group"]{order:2}.source-chat-sidebar__section[data-testid="all-sessions-group"]{order:3}
 .source-chat-sidebar__heading{position:sticky;top:0;z-index:3;background:#f9fafb;min-height:26px}.source-chat-sidebar__section{position:relative}.group-toggle{display:flex;align-items:center;gap:5px;width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:2px 0}.group-toggle svg.closed{transform:rotate(-90deg)}.group-pagination{display:flex;gap:14px;padding:4px 18px}.group-pagination button{border:0;background:transparent;color:#87909f;font-size:11px;cursor:pointer}
 /* 项目区：扁平项目行 + 缩进任务，无卡片描边。 */
+.source-chat-sidebar__heading--plain { justify-content: flex-start; }
+.project-empty-create { display: flex; width: 100%; align-items: center; gap: 10px; height: 36px; padding: 7px 12px; border: 0; border-radius: 8px; color: #8a9099; font-size: 13px; background: transparent; cursor: pointer; text-align: left; }
+.project-empty-create:hover { color: #111; background: #f1f2f4; }
+.project-empty-create > svg { flex: 0 0 16px; }
 .project-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 .project-card { position: relative; min-width: 0; }
 .project-card__row { display: flex; align-items: center; }
