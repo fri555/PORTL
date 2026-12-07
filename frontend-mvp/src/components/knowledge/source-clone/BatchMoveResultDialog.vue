@@ -7,6 +7,8 @@ const props = defineProps<{
   results: MoveResult[]
   title: string
   targetName?: string
+  targetLabel?: string
+  note?: string
 }>()
 
 const emit = defineEmits<{
@@ -69,10 +71,10 @@ const failedCount = computed(() => props.results.filter((result) => result.statu
             </ul>
           </section>
 
-          <p v-if="targetName" class="result-target">目标位置：{{ targetName }}</p>
+          <p v-if="targetName" class="result-target">{{ targetLabel ?? '目标位置' }}：{{ targetName }}</p>
 
           <p v-if="failedCount" class="partial-note">
-            成功的项已照常生效，失败/跳过的项留在原地，不会整批回滚。关闭后失败项保持选中，可重新发起原操作。
+            {{ note ?? '成功的项已照常生效，失败/跳过的项留在原地，不会整批回滚。关闭后失败项保持选中，可重新发起原操作。' }}
           </p>
         </div>
 

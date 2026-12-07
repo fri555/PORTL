@@ -1,22 +1,31 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { toast } from 'vue-sonner'
 import { useAppStore } from '@/stores/app'
 import { mockUser } from '@/mock/user'
 import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import KnowledgeDialogs from '@/components/knowledge/source-clone/KnowledgeDialogs.vue'
 import KnowledgeTable from '@/components/knowledge/source-clone/KnowledgeTable.vue'
+import MoveFilesDialog from '@/components/knowledge/source-clone/MoveFilesDialog.vue'
+import BatchMoveResultDialog from '@/components/knowledge/source-clone/BatchMoveResultDialog.vue'
 import DingTalkDocumentImport from '@/components/knowledge/source-clone/DingTalkDocumentImport.vue'
 import { personalDingTalkDocuments } from '@/components/knowledge/source-clone/dingtalkPrototype'
 import * as dingTalkPrototype from '@/components/knowledge/source-clone/dingtalkPrototype'
 import KnowledgeAccessPanel from '@/components/knowledge/source-clone/KnowledgeAccessPanel.vue'
+
+vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
 
 const routeQuery = vi.hoisted(() => ({} as Record<string, string>))
 vi.mock('vue-router', async importOriginal => ({ ...await importOriginal<typeof import('vue-router')>(), useRoute: () => ({ query: routeQuery }) }))
 
 describe('knowledge-center preview permissions', () => {
   let wrapper: ReturnType<typeof mount> | undefined
-  beforeEach(() => { for (const key of Object.keys(routeQuery)) delete routeQuery[key] })
+  beforeEach(() => {
+    for (const key of Object.keys(routeQuery)) delete routeQuery[key]
+    vi.mocked(toast.error).mockClear()
+    vi.mocked(toast.warning).mockClear()
+  })
   afterEach(() => { wrapper?.unmount(); vi.spyOn(dingTalkPrototype, 'personalDingTalkDocuments').mockRestore() })
   function mountView(role: string | undefined, userRole: 'admin' | 'user' = 'admin') {
     if (role) routeQuery.permissionRole = role
@@ -41,17 +50,57 @@ describe('knowledge-center preview permissions', () => {
     const preview = await previewFirstFile(mountView('DOWNLOADER'))
     expect(preview.get('button[aria-label="下载文件"]').attributes()).toHaveProperty('disabled')
   })
-  it('hides batch move and delete from view access and every batch action from preview-only access', async () => {
-    const barLabels = async (role: string) => {
-      const view = mountView(role)
-      await view.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
-      await view.get('input[aria-label="选择行政制度"]').setValue(true)
-      const labels = view.get('[data-testid="knowledge-batch-bar"]').findAll('.knowledge-table__batch-button').map(button => button.text())
-      view.unmount()
-      return labels
+  it('keeps every batch action clickable and explains a fully denied selection with a toast', async () => {
+    const view = mountView('READER')
+    await view.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await view.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    await view.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
+    const bar = view.get('[data-testid="knowledge-batch-bar"]')
+    expect(bar.findAll('.knowledge-table__batch-button').map(button => button.text())).toEqual(['移动', '下载', '删除', '取消选择'])
+    expect(bar.findAll('.knowledge-table__batch-button').some(button => button.attributes('disabled') !== undefined)).toBe(false)
+
+    await bar.get('button[aria-label="批量移动"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('所选文件都没有移动权限')
+    expect(view.findComponent(MoveFilesDialog).exists()).toBe(false)
+    await bar.get('button[aria-label="批量下载"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('所选文件都没有下载权限')
+    await bar.get('button[aria-label="批量删除"]').trigger('click')
+    expect(toast.error).toHaveBeenCalledWith('所选项都没有删除权限')
+    expect(view.find('[data-testid="batch-delete-dialog"]').exists()).toBe(false)
+  })
+  it('warns about the denied files and downloads the rest when only part of the selection may be downloaded', async () => {
+    const view = mountView(undefined, 'user')
+    await view.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await view.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    const nodes = view.getComponent(KnowledgeTable).props('nodes')!
+    const allowed = nodes.find(node => node.name === '员工手册2026版.docx')!
+    const denied = nodes.find(node => node.name === '员工休假管理细则.docx')!
+    allowed.content = 'handbook body'
+    denied.content = 'leave body'
+    allowed.permission = { owner: '其他创建者', members: [mockUser.displayName], roles: { [mockUser.displayName]: 'DOWNLOADER' }, inheritParent: false, revision: 1 }
+    denied.permission = { owner: '其他创建者', members: [mockUser.displayName], roles: { [mockUser.displayName]: 'READER' }, inheritParent: false, revision: 1 }
+    await view.get('input[aria-label="选择员工手册2026版.docx"]').setValue(true)
+    await view.get('input[aria-label="选择员工休假管理细则.docx"]').setValue(true)
+
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const createObjectURL = vi.fn(() => 'blob:mock')
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    try {
+      await view.get('[data-testid="knowledge-batch-bar"]').get('button[aria-label="批量下载"]').trigger('click')
+      await vi.waitFor(() => expect(view.findComponent(BatchMoveResultDialog).exists()).toBe(true))
+
+      expect(toast.warning).toHaveBeenCalledWith('有 1 个文件没有下载权限，已跳过')
+      const result = view.getComponent(BatchMoveResultDialog)
+      expect(result.props('results')).toEqual([
+        expect.objectContaining({ id: 'policy-leave', status: 'failed', reason: '你没有该文件的下载权限，未加入下载' }),
+        expect.objectContaining({ id: 'policy-handbook', status: 'success' }),
+      ])
+      expect(result.props('targetLabel')).toBe('文件')
+      expect(result.props('targetName')).toBe('员工手册2026版.docx')
+    } finally {
+      anchorClick.mockRestore()
+      Reflect.deleteProperty(URL, 'createObjectURL')
     }
-    expect(await barLabels('DOWNLOADER')).toEqual(['下载', '取消选择'])
-    expect(await barLabels('READER')).toEqual(['取消选择'])
   })
   it('makes the uploader the owner of the new file while retaining parent permission inheritance', async () => {
     const view = mountView('OWNER')
