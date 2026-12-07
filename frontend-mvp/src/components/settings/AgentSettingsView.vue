@@ -1396,7 +1396,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
                     :data-testid="`agent-category-${category}`"
                     @click="activeCategory = category"
                   >{{ category }}</button>
-                  <span class="hidden items-center gap-0.5 group-hover:inline-flex">
+                  <span class="hidden items-center gap-0.5 group-hover:inline-flex group-focus-within:inline-flex">
                     <button type="button" class="grid h-5 w-5 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" :aria-label="`改名分类：${category}`" :data-testid="`category-edit-${category}`" @click="startCategoryRename(category)"><Pencil class="h-3 w-3" /></button>
                     <button type="button" class="grid h-5 w-5 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" :aria-label="`删除分类：${category}`" :data-testid="`category-delete-${category}`" @click="categoryDeleteTarget = category"><Trash2 class="h-3 w-3" /></button>
                   </span>
