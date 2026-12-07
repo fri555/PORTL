@@ -131,7 +131,6 @@ function remove(item: DailyQuickPrompt) {
               <div class="qp-row__main">
                 <div class="qp-row__title">
                   <strong>{{ item.name }}</strong>
-                  <span v-if="item.isCustom" class="qp-custom-tag" data-testid="quick-prompt-custom-tag">自定义</span>
                   <span class="qp-row__group">{{ item.group }}</span>
                 </div>
                 <p class="qp-row__body">{{ item.body }}</p>
@@ -360,20 +359,6 @@ function remove(item: DailyQuickPrompt) {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.qp-custom-tag {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  height: 16px;
-  border-radius: 4px;
-  padding: 2px 4px;
-  background: #fff4e7;
-  color: #ee8700;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 12px;
 }
 
 .qp-row__group {

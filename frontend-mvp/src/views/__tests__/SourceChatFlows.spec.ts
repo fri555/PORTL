@@ -655,7 +655,7 @@ describe('authenticated source chat flows', () => {
     expect(tagged[0]!.get('[data-testid="quick-prompt-custom-tag"]').text()).toBe('自定义')
 
     const dialog = await openQuickPromptManager(wrapper)
-    expect(dialog.findAll('[data-testid="quick-prompt-custom-tag"]')).toHaveLength(seededCustomCount)
+    expect(dialog.findAll('[data-testid="quick-prompt-custom-tag"]')).toHaveLength(0)
   })
 
   it('moves the case row with triangle buttons instead of a visible scrollbar', async () => {
