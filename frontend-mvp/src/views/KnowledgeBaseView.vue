@@ -114,7 +114,7 @@ function openMoveDialog() {
     toast.error('所选文件都没有移动权限')
     return
   }
-  if (denied.length) toast.warning(`有 ${denied.length} 个文件没有移动权限，移动时会被跳过`)
+  if (denied.length) toast.warning(`有 ${denied.length} 个文件没有移动权限，将记为失败并留在原地`)
   closeCreateMenu()
   closeMobileSidebar()
   dialog.value = null
@@ -146,7 +146,7 @@ function openBatchDelete() {
     toast.error('所选项都没有删除权限')
     return
   }
-  if (denied.length) toast.warning(`有 ${denied.length} 项没有删除权限，删除时会被跳过`)
+  if (denied.length) toast.warning(`有 ${denied.length} 项没有删除权限，将记为失败`)
   closeCreateMenu()
   dialog.value = null
   dialogTarget.value = null
@@ -329,7 +329,7 @@ async function downloadSelection() {
     return
   }
   const deniedCount = files.length - permitted.length
-  if (deniedCount) toast.warning(`有 ${deniedCount} 个文件没有下载权限，已跳过`)
+  if (deniedCount) toast.warning(`有 ${deniedCount} 个文件没有下载权限，未加入本次下载`)
 
   const results: MoveResult[] = []
   const entries: { file: SourceKnowledgeNode; data: Blob | string }[] = []
