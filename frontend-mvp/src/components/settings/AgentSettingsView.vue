@@ -7,8 +7,8 @@ import { AGENT_CATEGORY_META, type Agent } from '@/types/agent'
 import { ElInputTag } from 'element-plus'
 import { dailyAssistant } from '@/mock/agents'
 import { sourceKnowledgeBases } from '@/mock/knowledge-source'
-import { prototypeCases, addCaseTemplate, updateCaseTemplate, removeCaseTemplate, isDailyCase, countDailyCasesByCategory, renameCaseCategory, removeCasesByCategory, type PrototypeCase, type PrototypeCaseAsset } from '@/utils/casePrototypeStore'
-import { countDailyQuickPromptsByGroup, removeDailyQuickPromptsByGroup, renameDailyQuickPromptGroup } from '@/utils/dailyQuickPromptListStore'
+import { prototypeCases, addCaseTemplate, updateCaseTemplate, removeCaseTemplate, isDailyCase, renameCaseCategory, removeCasesByCategory, type PrototypeCase, type PrototypeCaseAsset } from '@/utils/casePrototypeStore'
+import { removeDailyQuickPromptsByGroup, renameDailyQuickPromptGroup } from '@/utils/dailyQuickPromptListStore'
 import CaseArt from '@/components/chat/source-clone/CaseArt.vue'
 import { formatCaseAssetSize, MAX_CASE_ARTIFACTS, readCaseArtifacts, readCaseImage } from '@/utils/caseAssets'
 import type { SourceKnowledgeBase, SourceKnowledgeNode } from '@/types/knowledge-source'
@@ -251,14 +251,6 @@ function commitCategoryRename() {
 }
 
 const categoryDeleteTarget = ref('')
-const categoryDeleteUsage = computed(() => {
-  const name = categoryDeleteTarget.value
-  if (!name) return { prompts: 0, cases: 0 }
-  return {
-    prompts: countDailyQuickPromptsByGroup(name) + draft.dailyQuickPrompts.filter(qp => qp.group === name).length,
-    cases: countDailyCasesByCategory(name),
-  }
-})
 function confirmCategoryDelete() {
   const name = categoryDeleteTarget.value
   const result = deleteQuickPromptCategory(name)
@@ -1670,7 +1662,7 @@ function toggleLimited(list: string[], value: string, limit: number) {
     <div v-if="categoryDeleteTarget" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-6" data-testid="category-delete-dialog" @mousedown.self="categoryDeleteTarget = ''">
       <div role="dialog" aria-modal="true" :aria-label="`删除分类${categoryDeleteTarget}`" class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
         <h3 class="text-base font-semibold text-zinc-900">删除分类「{{ categoryDeleteTarget }}」？</h3>
-        <p class="mt-2 text-sm leading-6 text-zinc-500">该分类下的 {{ categoryDeleteUsage.prompts }} 条快捷提示词和 {{ categoryDeleteUsage.cases }} 个案例会同时删除，删除后不可恢复。</p>
+        <p class="mt-2 text-sm leading-6 text-zinc-500">该分类下的快捷提示词和案例会同时删除，删除后不可恢复。</p>
         <div class="mt-5 flex items-center justify-end gap-2">
           <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50" data-testid="category-delete-cancel" @click="categoryDeleteTarget = ''">取消</button>
           <button type="button" class="h-9 rounded-lg bg-red-500 px-4 text-sm font-medium text-white hover:bg-red-600" data-testid="category-delete-confirm" @click="confirmCategoryDelete">删除</button>

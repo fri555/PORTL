@@ -228,7 +228,7 @@ describe('SettingsManagementView', () => {
       await wrapper.get('[data-testid="category-delete-PPT制作"]').trigger('click')
       const dialog = wrapper.get('[data-testid="category-delete-dialog"]')
       expect(dialog.text()).toContain('删除分类「PPT制作」？')
-      expect(dialog.text()).toContain('个案例会同时删除')
+      expect(dialog.text()).toContain('该分类下的快捷提示词和案例会同时删除')
       expect(dialog.text()).toContain('不可恢复')
 
       await wrapper.get('[data-testid="category-delete-cancel"]').trigger('click')
