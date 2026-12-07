@@ -528,6 +528,8 @@ function resetListFilters() {
   query.value = ''
 }
 watch(() => [activeSpace.value, selected.value?.id, nodePath.value.map(node => node.id).join('/')], resetListFilters)
+// 选择只在本界面内有效：搜索词会改变可见列表，切换界面或改搜索词都清空已选。
+watch(query, () => move.clearSelection())
 watch(() => appStore?.user?.id, (next, previous) => {
   if (next === previous) return
   items.value = loadKnowledgeItems()
@@ -597,6 +599,7 @@ function openPanel(panel: Exclude<KnowledgePanel, 'list'>) {
   closeCreateMenu()
   closeUploadMenu()
   previewNode.value = null
+  move.clearSelection()
   activePanel.value = panel
   closeMobileSidebar()
 }
@@ -876,6 +879,7 @@ function selectItem(item: SourceKnowledgeBase | string) {
   closeCreateMenu()
   closeUploadMenu()
   activePanel.value = 'list'
+  move.clearSelection()
   const next = typeof item === 'string' ? items.value.find((entry) => entry.id === item) : item
   selected.value = next ?? null
   nodePath.value = []
@@ -956,6 +960,7 @@ function handleSidebarNodeAction(payload: { kind: SidebarNodeAction; target: Sou
   if (!canSidebarNodeAction(payload.kind, payload.target, payload.kbId)) return
   const base = items.value.find(item => item.id === payload.kbId)
   if (!base) return
+  move.clearSelection()
   activeSpace.value = base.space
   selected.value = base
   activePanel.value = 'list'
@@ -1019,6 +1024,7 @@ function navigateNode(node: SourceKnowledgeNode) {
     closeQaPanel()
     return
   }
+  move.clearSelection()
   nodePath.value = findNodePath(selected.value.nodes ?? [], node.id) ?? []
   previewNode.value = null
 }
@@ -1029,6 +1035,7 @@ function navigateSidebar(payload: SourceKnowledgeNavigation) {
   activePanel.value = 'list'
   const knowledgeBase = items.value.find((item) => item.id === payload.kbId)
   if (!knowledgeBase) return
+  move.clearSelection()
   selected.value = knowledgeBase
   nodePath.value = []
   previewNode.value = null
@@ -1048,6 +1055,7 @@ function switchSpace(space: KnowledgeSpace) {
   closeCreateMenu()
   closeUploadMenu()
   activePanel.value = 'list'
+  move.clearSelection()
   activeSpace.value = space
   selected.value = null
   nodePath.value = []
@@ -1059,6 +1067,7 @@ function goRoot() {
   closeCreateMenu()
   closeUploadMenu()
   activePanel.value = 'list'
+  move.clearSelection()
   selected.value = null
   nodePath.value = []
   previewNode.value = null
@@ -1066,6 +1075,7 @@ function goRoot() {
 }
 
 function goBreadcrumb(index: number) {
+  move.clearSelection()
   nodePath.value = nodePath.value.slice(0, index + 1)
   previewNode.value = null
 }
@@ -1325,7 +1335,7 @@ defineExpose({ importTasks })
             <div v-if="isMainPanelOpen" class="breadcrumb" data-testid="knowledge-panel-breadcrumb"><button @click="goRoot">全部知识库</button><span>›</span><strong>{{ activePanelTitle }}</strong></div>
             <div v-else-if="selected" data-testid="knowledge-breadcrumb" class="breadcrumb">
               <button @click="goRoot">全部知识库</button><span>›</span>
-              <button v-if="nodePath.length" @click="nodePath = []; previewNode = null">{{ selected.name }}</button>
+              <button v-if="nodePath.length" @click="goBreadcrumb(-1)">{{ selected.name }}</button>
               <strong v-else>{{ selected.name }}</strong>
               <template v-for="(node, index) in nodePath" :key="node.id">
                 <span>›</span>

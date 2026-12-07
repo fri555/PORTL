@@ -238,6 +238,20 @@ describe('KnowledgeBaseView source clone', () => {
     ])
   })
 
+  it('clears the selection on every view change so items can never be picked across views', async () => {
+    await wrapper.findAll('[data-testid="knowledge-kb-row"]')[0].trigger('click')
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].get('input[type="checkbox"]').setValue(true)
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(true)
+
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].trigger('click')
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(false)
+
+    await wrapper.findAll('[data-testid="knowledge-node-row"]')[0].get('input[type="checkbox"]').setValue(true)
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="knowledge-breadcrumb"]').findAll('button')[0].trigger('click')
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(false)
+  })
+
   it('keeps the current sidebar knowledge base visible while choosing a move target', async () => {
     const sidebar = wrapper.get('[data-testid="knowledge-sidebar"]')
     await sidebar.get('button[aria-label="展开集团制度知识库"]').trigger('click')

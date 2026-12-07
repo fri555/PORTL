@@ -194,18 +194,19 @@ describe('knowledge list search', () => {
     expect(wrapper.get('[data-testid="knowledge-node-row"]').text()).toContain('关键词检索验证')
   })
 
-  it('preserves hidden selected items and limits select-all to the filtered result', async () => {
+  it('drops the selection when the current-level query changes and limits select-all to the filtered result', async () => {
     const wrapper = await knowledge()
     await wrapper.get('[data-testid="knowledge-kb-row"]').trigger('click')
     await wrapper.get('[data-testid="knowledge-node-row"]').trigger('click')
     await wrapper.get('[data-testid="knowledge-node-row"]').get('input[type="checkbox"]').setValue(true)
+    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('1')
     await wrapper.get('[aria-label="搜索当前知识列表"]').setValue('员工')
     expect(wrapper.findAll('[data-testid="knowledge-node-row"]')).toHaveLength(3)
-    expect(wrapper.get('[data-testid="knowledge-batch-bar"]').text()).toContain('筛选外的已选项')
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(false)
     await wrapper.get('[aria-label="全选"]').setValue(true)
-    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('4')
+    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('3')
     await wrapper.get('[aria-label="全选"]').setValue(false)
-    expect(wrapper.get('[data-testid="knowledge-batch-bar"] strong').text()).toBe('1')
+    expect(wrapper.find('[data-testid="knowledge-batch-bar"]').exists()).toBe(false)
   })
 
   it('resets the previous user keyword filter when the account changes at the root list', async () => {
