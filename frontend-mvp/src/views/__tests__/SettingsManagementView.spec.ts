@@ -147,16 +147,28 @@ describe('SettingsManagementView', () => {
     const categories = wrapper.get('[data-testid="agent-shared-categories"]')
     expect(categories.findAll('button[data-testid^="agent-category-"]').map(button => button.text()).slice(0, 6)).toEqual(['协同办公', '数据分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
     expect(wrapper.get('[data-testid="agent-category-协同办公"]').classes()).toContain('bg-blue-50')
+    // 页签行只负责切换：改名、删除、新增都不在行内
+    expect(categories.find('[data-testid^="category-edit-"]').exists()).toBe(false)
+    expect(categories.find('[data-testid^="category-delete-"]').exists()).toBe(false)
+    expect(categories.find('[data-testid="agent-add-category"]').exists()).toBe(false)
+    expect(categories.find('[data-testid="agent-manage-categories"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(7)
     await wrapper.get('[data-testid="agent-category-数据分析"]').trigger('click')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(4)
 
+    await wrapper.get('[data-testid="agent-manage-categories"]').trigger('click')
     await wrapper.get('[data-testid="agent-add-category"]').trigger('click')
+    await wrapper.get('[data-testid="agent-new-category"]').setValue('协同办公')
+    await wrapper.get('[data-testid="agent-category-confirm"]').trigger('click')
+    expect(wrapper.get('[data-testid="category-add-error"]').text()).toContain('已有同名分类')
+    expect(wrapper.find('[data-testid="agent-new-category"]').exists()).toBe(true)
     await wrapper.get('[data-testid="agent-new-category"]').setValue('经营分析')
     await wrapper.get('[data-testid="agent-category-confirm"]').trigger('click')
     expect(wrapper.get('[data-testid="agent-category-经营分析"]').classes()).toContain('bg-blue-50')
     expect(wrapper.findAll('[data-testid^="agent-case-option-"]')).toHaveLength(0)
     expect(localStorage.getItem('tianma.prototype.quick-prompt-categories.v2')).toContain('经营分析')
+    await wrapper.get('[data-testid="category-manage-close"]').trigger('click')
+    expect(wrapper.find('[data-testid="category-manage-dialog"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="agent-category-协同办公"]').trigger('click')
     await wrapper.get('[data-testid="agent-case-add"]').trigger('click')
@@ -190,6 +202,7 @@ describe('SettingsManagementView', () => {
     const wrapper = await openYehuQuickStart()
     await wrapper.get('[data-testid="agent-category-数据分析"]').trigger('click')
     expect(wrapper.get('[data-testid="agent-category-数据分析"]').classes()).toContain('bg-blue-50')
+    await wrapper.get('[data-testid="agent-manage-categories"]').trigger('click')
     await wrapper.get('[data-testid="category-edit-数据分析"]').trigger('click')
     expect(wrapper.get('[data-testid="category-rename-input"]').attributes('maxlength')).toBe('8')
     await wrapper.get('[data-testid="category-rename-input"]').setValue('复盘分析')
@@ -206,6 +219,7 @@ describe('SettingsManagementView', () => {
     await wrapper.get('[data-testid="category-rename-input"]').setValue('内容创作')
     await wrapper.get('[data-testid="category-rename-confirm"]').trigger('click')
     expect(wrapper.findAll('[data-testid="category-rename-input"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="category-rename-error"]').text()).toContain('已有同名分类')
     // 经营分析是上一条用例新建的，这里只核对原有分类的顺序未被替换式改名打乱
     expect([...quickPromptCategories].filter(name => name !== '经营分析')).toEqual(['协同办公', '复盘分析', '内容创作', 'PPT制作', '选品找货', '知识检索'])
     await wrapper.get('[data-testid="category-rename-cancel"]').trigger('click')
@@ -218,6 +232,7 @@ describe('SettingsManagementView', () => {
     await wrapper.get('[data-testid="category-rename-confirm"]').trigger('click')
     expect(wrapper.find('[data-testid="agent-category-复盘分析"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="agent-category-数据分析"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="category-manage-close"]').trigger('click')
   })
 
   it('asks before deleting a category and removes its cases with it', async () => {
@@ -225,6 +240,7 @@ describe('SettingsManagementView', () => {
     const caseSnapshot = prototypeCases.map(item => ({ ...item }))
     const wrapper = await openYehuQuickStart()
     try {
+      await wrapper.get('[data-testid="agent-manage-categories"]').trigger('click')
       await wrapper.get('[data-testid="category-delete-PPT制作"]').trigger('click')
       const dialog = wrapper.get('[data-testid="category-delete-dialog"]')
       expect(dialog.text()).toContain('删除分类「PPT制作」？')
